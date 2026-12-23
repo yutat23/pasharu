@@ -114,7 +114,8 @@ export interface OcrLine {
 }
 
 export type ImageInput = Pick<Shot, 'id' | 'editedAt'>;
-export type PictureSource = { kind: 'clipboard' | 'file' } | { kind: 'history'; shot: ImageInput };
+export type PictureSource = { kind: 'clipboard' | 'file' } | { kind: 'history'; shot: ImageInput }
+  | { kind: 'dropped'; ticket: number };
 export interface Picture { id: number; width: number; height: number; reduced: boolean }
 export type Transform =
   | { kind: 'cut'; rows: boolean; start: number; end: number }
@@ -132,6 +133,8 @@ export const api = {
   saveBatch: (ids: number[], jpeg: boolean, ticket: number, report: (n: number) => void) =>
     invoke<number | null>('save_batch', { ids, jpeg, ticket, progress: new Channel<number>(report) }),
   importImage: (clipboard: boolean) => invoke<number | null>('import_image', { clipboard }),
+  importDropped: (ticket: number, report: (n: number) => void) =>
+    invoke<{ ids: number[]; error: string | null }>('import_dropped', { ticket, progress: new Channel<number>(report) }),
   addPicture: (source: PictureSource) => invoke<Picture | null>('add_picture', { source }),
   transform: (input: ImageInput, op: Transform) => invoke<number>('transform_image', { input, op }),
   loadEdits: (id: number) => invoke<string | null>('load_edits', { id }),

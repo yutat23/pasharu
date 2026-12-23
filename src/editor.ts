@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, find, imageUrl, type Font, type PictureSource, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
+import { dropImages } from './drop-images';
 import * as m from './edit/model';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from './edit/arrange';
 import { layout } from './edit/layout';
@@ -212,7 +213,7 @@ const viewport = () => tool === 'crop' ? fullRect() : output().outer;
 const outputScale = () => tool === 'crop' ? 1 : output().scale;
 
 const toScreen = (p: Point): Point => ({ x: view.x + p.x * view.scale, y: view.y + p.y * view.scale });
-const toImage = (e: MouseEvent): Point => {
+const toImage = (e: Pick<MouseEvent, 'clientX' | 'clientY'>): Point => {
   const box = canvas.getBoundingClientRect();
   return { x: (e.clientX - box.left - view.x) / view.scale, y: (e.clientY - box.top - view.y) / view.scale };
 };
@@ -502,7 +503,14 @@ async function transform() {
 }
 
 let inserting = false;
-async function insertPicture(from: PictureSource) {
+dropImages(say, async (drop) => {
+  if (!source || inserting) return say('画像の読み込み後にもう一度ドロップしてください');
+  const point = toImage(drop);
+  const r = region();
+  const inside = point.x >= r.x && point.x <= r.x + r.width && point.y >= r.y && point.y <= r.y + r.height;
+  await insertPicture({ kind: 'dropped', ticket: drop.ticket }, inside ? point : undefined);
+});
+async function insertPicture(from: PictureSource, center?: Point) {
   if (!source || inserting) return false;
   const target = source;
   inserting = true;
@@ -521,8 +529,10 @@ async function insertPicture(from: PictureSource) {
     item.id = m.nextId(before);
     item.width = Math.max(1, width * scale);
     item.height = Math.max(1, height * scale);
-    item.x = r.x + Math.round((r.width - item.width) / 2);
-    item.y = r.y + Math.round((r.height - item.height) / 2);
+    const x = center?.x ?? r.x + r.width / 2;
+    const y = center?.y ?? r.y + r.height / 2;
+    item.x = Math.max(r.x, Math.min(r.x + r.width - item.width, Math.round(x - item.width / 2)));
+    item.y = Math.max(r.y, Math.min(r.y + r.height - item.height, Math.round(y - item.height / 2)));
     history.doc = { ...before, items: [...before.items, item] };
     choose(item.id);
     commit(before);
@@ -699,7 +709,7 @@ function buildInspector() {
     guideToggle.setAttribute('aria-checked', String(snap));
     aside.append(
       el('div', { className: 'group' },
-        el('button', { id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I）', onclick: () => run(choosePicture) }),
+        el('button', { id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I またはドロップ）', onclick: () => run(choosePicture) }),
         el('button', { id: 'copy-color', textContent: '色をコピー', title: '色をコピー（Y）', onclick: copyColor }),
         el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) })),
       ...frameControls(history.doc, fullRect(), (doc, final) => {

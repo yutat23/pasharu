@@ -157,6 +157,7 @@ fn pick_image(app: &AppHandle, clipboard: bool) -> CommandResult<Option<(image::
 pub enum PictureSource {
     Clipboard,
     File,
+    Dropped { ticket: u64 },
     History { shot: crate::transform::Input },
 }
 
@@ -169,6 +170,7 @@ pub fn add_picture(window: WebviewWindow, source: PictureSource) -> CommandResul
     let state = window.state::<AppState>();
     let image = match source {
         PictureSource::History { shot } => shot.read(&state.store).map_err(text)?,
+        PictureSource::Dropped { ticket } => state.drops.picture(ticket).map_err(text)?,
         _ => {
             let Some((image, _)) = pick_image(window.app_handle(), matches!(source, PictureSource::Clipboard))?
                 else { return Ok(None) };

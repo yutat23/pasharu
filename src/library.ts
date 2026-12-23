@@ -3,6 +3,7 @@ import { api, find, imageUrl, keyLabel, type CaptureMode, type Shot, type Status
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
+import { dropImages } from './drop-images';
 import { showPlayer } from './player';
 import { durationLabel, filterShots, ShotSelection, timeLabel, type View } from './shots';
 
@@ -144,7 +145,7 @@ function renderNav() {
       return button;
     }),
     el('div', { className: 'imports' },
-      el('button', { title: 'PNG または JPEG を開く', onclick: () => importImage(false) }, icon('open'), '画像を開く'),
+      el('button', { title: 'PNG または JPEG を開く（履歴へのドロップも可能）', onclick: () => importImage(false) }, icon('open'), '画像を開く'),
       el('button', { title: 'クリップボードの画像を開く', onclick: () => importImage(true) }, icon('paste'), 'クリップボードから'),
       el('button', { id: 'preferences', onclick: () => run(preferences) }, icon('settings'), '撮影の設定')),
     updateFooter(),
@@ -457,6 +458,19 @@ const trash = (ids: number[]) => run(() => api.setTrashed(ids, true), `${ids.len
 const importImage = (clipboard: boolean) => run(async () => {
   const id = await api.importImage(clipboard);
   if (id !== null) await openImported(id);
+});
+
+dropImages(say, async ({ ticket, count, progress }) => {
+  const { ids, error } = await api.importDropped(ticket, progress);
+  if (ids.length === 0) return say(error ?? '画像を読み込めませんでした');
+  if (count === 1) return openImported(ids[0]!);
+  view = 'all';
+  search.value = query = '';
+  selection.only(ids[ids.length - 1]!);
+  selection.ids = new Set(ids);
+  grid.scrollTop = savedScroll = 0;
+  await refresh();
+  say(`${ids.length} 枚追加しました` + (error ? `（${count - ids.length} 件を読み込めませんでした）` : ''));
 });
 
 async function openImported(id: number) {

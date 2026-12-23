@@ -2,6 +2,7 @@ mod batch;
 mod capture;
 mod commands;
 mod delay;
+mod drops;
 mod idle;
 mod image_io;
 mod ocr;
@@ -90,6 +91,7 @@ pub struct AppState {
     settings: settings::Settings,
     session: Mutex<Option<Session>>,
     timer: Mutex<Option<delay::Timer>>,
+    drops: drops::Pending,
     last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
     recorder: recording::Recorder,
@@ -112,6 +114,7 @@ impl AppState {
             settings,
             session: Mutex::default(),
             timer: Mutex::default(),
+            drops: drops::Pending::default(),
             last_region: Mutex::default(),
             next_session: AtomicU64::new(1),
             recorder: recording::Recorder::default(),
@@ -409,6 +412,7 @@ fn quit(app: &AppHandle) {
 
 fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
+        .on_window_event(|window, event| drops::on_event(window.app_handle(), window.label(), event))
         .register_asynchronous_uri_scheme_protocol("shot", |ctx, request, responder| {
             // 履歴を速くスクロールしても画像ごとに OS スレッドを作らない。
             // 許可待ちはワーカースレッドを占有せず、同期 I/O と PNG 変換は既存のプールで行う。
@@ -432,6 +436,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::save_shot,
             batch::save_batch,
             commands::import_image,
+            drops::import_dropped,
             commands::add_picture,
             transform::transform_image,
             commands::copy_text,

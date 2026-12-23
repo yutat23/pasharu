@@ -284,6 +284,54 @@ fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resul
     Ok(())
 }
 
+/// OS のドロップイベントを合成し、受取番号から画面の操作・保存までを通す。
+fn check_drop(handle: &tauri::AppHandle, cut: i64) -> Result<()> {
+    use tauri::{DragDropEvent, PhysicalPosition, WindowEvent};
+    let state = handle.state::<AppState>();
+    let dir = tempfile::tempdir()?;
+    let green = dir.path().join("緑の見本.png");
+    let blue = dir.path().join("青の見本.jpg");
+    let color = [14, 210, 32, 255];
+    image::RgbaImage::from_pixel(44, 42, image::Rgba(color)).save(&green)?;
+    image::RgbImage::from_pixel(72, 84, image::Rgb([12, 20, 220])).save(&blue)?;
+    let send = |label, paths| {
+        let event = DragDropEvent::Drop {
+            paths,
+            position: PhysicalPosition::new(0., 0.),
+        };
+        crate::drops::on_event(handle, label, &WindowEvent::DragDrop(event));
+    };
+    // ツールバー上に置くと画像中央に配置される。
+    send("editor", vec![green.clone()]);
+    let start = std::time::Instant::now();
+    loop {
+        let output = image::open(state.store.output_path(cut)?)?.to_rgba8();
+        if output.get_pixel(160, 95).0 == color {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(12) {
+            return Err("編集画面へのドロップが反映されません".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    send("library", vec![green, blue]);
+    let start = std::time::Instant::now();
+    loop {
+        let shots = state.store.list()?;
+        if shots.iter().any(|s| s.name == "青の見本" && s.width == 72)
+            && shots.iter().any(|s| s.name == "緑の見本" && s.height == 42)
+        {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(12) {
+            return Err("履歴へのドロップが反映されません".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("WebView: ドロップイベントから挿入画像の保存と PNG・JPEG の同時取り込みに成功");
+    Ok(())
+}
+
 fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
     use crate::{capture, photo, Action, Overlay, Session};
     use std::sync::Arc;
@@ -624,6 +672,7 @@ pub fn run() -> Result<()> {
                         return Err("選択した 2 件がお気に入りに追加されませんでした".into());
                     }
                     println!("WebView: 挿入画像の再編集、500 ミリ秒の切り出し、録画の複数選択に成功");
+                    check_drop(&handle, cut.id)?;
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], true)?;
                     let error = crate::commands::delete_forever(handle.clone(), handle.state(), cut.id)
