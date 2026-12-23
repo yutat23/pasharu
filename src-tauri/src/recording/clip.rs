@@ -4,14 +4,10 @@
 mod gif_export;
 
 use serde::Deserialize;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::Recorder;
-use crate::{lock, store::Store, AppState, Result};
+use crate::{store::Store, AppState, Result};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct Rect {
@@ -210,52 +206,10 @@ fn export(_: &Store, _: i64, _: Edit, _: &AtomicBool, _: impl Fn(u8)) -> Result<
     Err("動画の編集には macOS または Windows が必要です".into())
 }
 
-pub(super) struct Job {
-    ticket: u64,
-    cancel: Arc<AtomicBool>,
-    pub(super) quit: bool,
-}
-
 enum Output {
     History(i64),
     File,
     Cancelled,
-}
-
-impl Recorder {
-    fn begin_clip(&self, ticket: u64) -> Result<Arc<AtomicBool>> {
-        let mut inner = lock(&self.inner);
-        if inner.active.is_some() || inner.clip.is_some() || inner.leaving {
-            return Err("録画やほかの書き出しが完了してからお試しください".into());
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        inner.clip = Some(Job {
-            ticket,
-            cancel: cancel.clone(),
-            quit: false,
-        });
-        Ok(cancel)
-    }
-
-    fn end_clip(&self, ticket: u64) -> bool {
-        lock(&self.inner)
-            .clip
-            .take_if(|j| j.ticket == ticket)
-            .is_some_and(|j| j.quit)
-    }
-
-    fn stop_clip(&self, ticket: u64) {
-        if let Some(job) = lock(&self.inner).clip.as_ref().filter(|j| j.ticket == ticket) {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-    }
-}
-
-#[tauri::command]
-pub fn cancel_clip(window: WebviewWindow, ticket: u64) {
-    if window.label() == "library" {
-        window.state::<AppState>().recorder.stop_clip(ticket);
-    }
 }
 
 #[tauri::command]
@@ -272,7 +226,7 @@ pub async fn make_clip(
         return Err("履歴から録画を選んでください".into());
     }
     let state = app.state::<AppState>();
-    let cancel = state.recorder.begin_clip(ticket).map_err(|e| e.to_string())?;
+    let cancel = state.recorder.begin_export(ticket).map_err(|e| e.to_string())?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = worker.state::<AppState>();
@@ -290,7 +244,7 @@ pub async fn make_clip(
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r.map_err(|e| e.to_string()));
-    let quit = state.recorder.end_clip(ticket);
+    let quit = state.recorder.end_export(ticket);
     if let Ok(Output::History(id)) = result {
         let _ = app.emit("shots-changed", ());
         let _ = app.emit_to("library", "recording-finished", id);
@@ -392,24 +346,6 @@ mod tests {
             masks: vec![crop; 33],
             ..selection()
         }));
-    }
-
-    #[test]
-    fn 操作を取り違えず動画の確定までアプリを終了しない() {
-        let recorder = Recorder::default();
-        let cancel = recorder.begin_clip(17).unwrap();
-        assert!(recorder.reserve(3, None).is_err());
-        assert!(recorder.begin_clip(19).is_err());
-        assert!(recorder.before_restart().is_err());
-        recorder.stop_clip(16);
-        assert!(!cancel.load(Ordering::Relaxed));
-        recorder.stop_clip(17);
-        assert!(cancel.load(Ordering::Relaxed));
-        assert!(!recorder.request_quit());
-        assert!(!recorder.end_clip(28));
-        assert!(recorder.end_clip(17));
-        assert!(recorder.request_quit());
-        assert!(recorder.begin_clip(18).is_err());
     }
 
     #[cfg(any(target_os = "macos", windows))]

@@ -54,19 +54,23 @@ pub fn rename_shot(app: AppHandle, state: State<AppState>, id: i64, name: String
 }
 
 #[tauri::command(async)]
-pub fn set_favorite(app: AppHandle, state: State<AppState>, id: i64, on: bool) -> CommandResult<()> {
-    changed(&app, state.store.set_favorite(id, on))
+pub fn set_favorite(app: AppHandle, state: State<AppState>, ids: Vec<i64>, on: bool) -> CommandResult<()> {
+    changed(&app, state.store.set_favorite(&ids, on))
 }
 
 #[tauri::command(async)]
-pub fn set_trashed(app: AppHandle, state: State<AppState>, id: i64, on: bool) -> CommandResult<()> {
+pub fn set_trashed(app: AppHandle, state: State<AppState>, ids: Vec<i64>, on: bool) -> CommandResult<()> {
     if on {
-        windows::save_editor(&app, Some(id)).map_err(text)?;
+        let target = if ids.len() == 1 { ids.first().copied() } else { None };
+        windows::save_editor(&app, target).map_err(text)?;
     }
-    state.store.set_trashed(id, on).map_err(text)?;
+    state.store.set_trashed(&ids, on).map_err(text)?;
     if on {
-        crate::pin::close(&app, id);
-        let _ = windows::close_preview(&app, Some(id));
+        crate::pin::close(&app, &ids);
+        let preview = lock(&state.preview).as_ref().map(|p| p.shot.id);
+        if let Some(id) = preview.filter(|id| ids.contains(id)) {
+            let _ = windows::close_preview(&app, Some(id));
+        }
     }
     app.emit("shots-changed", ()).map_err(text)
 }

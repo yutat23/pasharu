@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { between, isUsable, move, placeRegion, recordingSize, rescaleRect, resize } from '../src/selection.ts';
-import { dayLabel, durationLabel, filterShots, groupByDay } from '../src/shots.ts';
+import { dayLabel, durationLabel, filterShots, groupByDay, ShotSelection } from '../src/shots.ts';
 
 const screen = { x: 1000, y: 800 };
 const rect = { x: 100, y: 100, width: 200, height: 100 };
@@ -38,6 +38,32 @@ test('クリックだけでは撮影できない', () => {
 const now = new Date(2026, 0, 1, 9);
 const shot = (id: number, date: Date, extra = {}) => ({
   id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, editedAt: null, video: null, ...extra,
+});
+test('履歴選択は表示順に伸縮し、絞り込みで見えなくなった項目を操作しない', () => {
+  const list = [5, 2, 8, 3, 4].map(id => shot(id, now));
+  const choice = new ShotSelection();
+  choice.reconcile(list);
+  assert.equal(choice.current, 5);
+  choice.only(3);
+  choice.extend(list, 5);
+  assert.deepEqual([...choice.ids], [5, 2, 8, 3]);
+  choice.extend(list, 8);
+  assert.deepEqual([...choice.ids], [8, 3]);
+  choice.toggle(4);
+  choice.toggle(8);
+  assert.deepEqual([...choice.ids], [3, 4]);
+  assert.ok(choice.reconcile(list.slice(0, 4)));
+  assert.equal(choice.current, 3);
+  choice.toggle(3);
+  assert.deepEqual([...choice.ids], [3]);
+  choice.all(list);
+  choice.reconcile(list.slice(1,3));
+  assert.deepEqual([...choice.ids], [2, 8]);
+  choice.extend(list.slice(1, 3), 8);
+  assert.deepEqual([...choice.ids], [2, 8]);
+  choice.reconcile([]);
+  assert.equal(choice.current, null);
+  assert.equal(choice.ids.size, 0);
 });
 test('録画の絞り込みと経過時間の表示', () => {
   const video = { durationMs: 3602000, fps: 30, bytes: 2345 };

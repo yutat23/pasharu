@@ -124,11 +124,13 @@ export type Transform =
 export const api = {
   listShots: (current?: number) => invoke<Shot[]>('list_shots', { current }),
   rename: (id: number, name: string) => invoke<void>('rename_shot', { id, name }),
-  setFavorite: (id: number, on: boolean) => invoke<void>('set_favorite', { id, on }),
-  setTrashed: (id: number, on: boolean) => invoke<void>('set_trashed', { id, on }),
+  setFavorite: (ids: number[], on: boolean) => invoke<void>('set_favorite', { ids, on }),
+  setTrashed: (ids: number[], on: boolean) => invoke<void>('set_trashed', { ids, on }),
   deleteForever: (id: number) => invoke<void>('delete_forever', { id }),
   copy: (id: number) => invoke<void>('copy_shot', { id }),
   save: (id: number, jpeg = false) => invoke<boolean>('save_shot', { id, jpeg }),
+  saveBatch: (ids: number[], jpeg: boolean, ticket: number, report: (n: number) => void) =>
+    invoke<number | null>('save_batch', { ids, jpeg, ticket, progress: new Channel<number>(report) }),
   importImage: (clipboard: boolean) => invoke<number | null>('import_image', { clipboard }),
   addPicture: (source: PictureSource) => invoke<Picture | null>('add_picture', { source }),
   transform: (input: ImageInput, op: Transform) => invoke<number>('transform_image', { input, op }),
@@ -140,7 +142,7 @@ export const api = {
   extractFrame: (data: Uint8Array) => invoke<number>('extract_frame', data),
   makeClip: (id: number, edit: Clip, ticket: number, gif: boolean, report: (n: number) => void) =>
     invoke<boolean>('make_clip', { id, edit, ticket, gif, progress: new Channel<number>(report) }),
-  cancelClip: (ticket: number) => invoke<void>('cancel_clip', { ticket }),
+  cancelExport: (ticket: number) => invoke<void>('cancel_export', { ticket }),
   pin: (id: number) => invoke<void>('pin_shot', { id }),
   pinnedShot: () => invoke<Shot>('pinned_shot'),
   sizePin: (scale: number | null) => invoke<number>('size_pin', { scale }),

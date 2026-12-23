@@ -4,7 +4,7 @@ import { groupByDay } from './shots';
 import { adjacent, firstRow, timeline, type Row } from './timeline';
 
 /** 見える範囲の上下に少し余分に用意し、残りは読まずにスクロールできるようにする。 */
-export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonElement) {
+export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonElement, selected: (id: number) => boolean) {
   const surface = el('div', { className: 'timeline' });
   let shots: Shot[] = [];
   let groups: [string, Shot[]][] = [];
@@ -27,7 +27,7 @@ export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonEleme
         && cached.querySelector('b')?.textContent === shot.name && cached.dataset.trash === String(shot.trashed)
         ? cached : card(shot);
       b.dataset.trash = String(shot.trashed);
-      b.setAttribute('aria-pressed', String(shot.id === highlighted));
+      b.setAttribute('aria-pressed', String(selected(shot.id)));
       cells.append(b);
     }
     box.append(cells);
@@ -74,7 +74,7 @@ export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonEleme
     grid.scrollTop = scroll;
     if (seek) reveal(shots.findIndex((s) => s.id === highlighted));
     paint();
-    if (focus) surface.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+    if (focus) surface.querySelector<HTMLButtonElement>(`[data-id="${highlighted}"]`)?.focus({ preventScroll: true });
   }
 
   function update(list: Shot[], id: number | null, scroll: number, seek: boolean) {
@@ -91,7 +91,7 @@ export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonEleme
     paint();
     for (const c of surface.querySelectorAll<HTMLButtonElement>('.card')) {
       const on = c.dataset.id === String(id);
-      c.setAttribute('aria-pressed', String(on));
+      c.setAttribute('aria-pressed', String(selected(Number(c.dataset.id))));
       if (on) c.focus({ preventScroll: true });
     }
   }

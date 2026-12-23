@@ -240,14 +240,28 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_favorite(&self, id: i64, on: bool) -> Result<()> {
-        self.conn().execute("UPDATE shots SET favorite = ?2 WHERE id = ?1", params![id, on])?;
-        Ok(())
+    pub fn set_favorite(&self, ids: &[i64], on: bool) -> Result<()> {
+        self.update_selection(ids, "UPDATE shots SET favorite = ?2 WHERE id = ?1", on)
     }
 
-    pub fn set_trashed(&self, id: i64, on: bool) -> Result<()> {
+    pub fn set_trashed(&self, ids: &[i64], on: bool) -> Result<()> {
         let at = on.then(|| chrono::Utc::now().timestamp_millis());
-        self.conn().execute("UPDATE shots SET deleted_at = ?2 WHERE id = ?1", params![id, at])?;
+        self.update_selection(ids, "UPDATE shots SET deleted_at = ?2 WHERE id = ?1", at)
+    }
+
+    /// 件数にかかわらず 1 回のトランザクション。対象がなくなっていたらすべて取り消す。
+    fn update_selection(&self, ids: &[i64], sql: &str, value: impl rusqlite::ToSql) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut update = tx.prepare(sql)?;
+            for id in ids {
+                if update.execute(params![id, value])? == 0 {
+                    return Err("履歴が変更されました。選び直してください".into());
+                }
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -465,7 +479,7 @@ mod tests {
         assert!(s.output_path(id).is_err());
         assert!(s.save_edits(id, "{}", &encode_png(&preview).unwrap()).is_err());
         assert!(s.delete_forever(id).is_err());
-        s.set_trashed(id, true).unwrap();
+        s.set_trashed(&[id], true).unwrap();
         s.delete_forever(id).unwrap();
         assert!(!s.video_path(id).exists() && !s.thumb_path(id).exists());
     }
@@ -489,7 +503,7 @@ mod tests {
         for n in 2..=15 {
             s.insert(&img, "新しい画像", n).unwrap();
         }
-        s.set_trashed(14, true).unwrap();
+        s.set_trashed(&[14], true).unwrap();
         let recent = s.recent(first.id).unwrap();
         assert_eq!(recent.len(), 13);
         assert_eq!(recent[0].id, 15);
@@ -565,7 +579,7 @@ mod tests {
         assert_eq!(s.get(id)?, before);
         assert_eq!(s.edits(id)?.as_deref(), Some("old"));
         assert_eq!(std::fs::read(s.output_path(id)?)?, old);
-        s.set_trashed(id, true)?;
+        s.set_trashed(&[id], true)?;
         assert!(s.delete_forever(id).is_err());
         assert!(s.get(id)?.trashed);
         assert!(s.original_path(id).exists());
@@ -630,7 +644,7 @@ mod tests {
         assert!(s.delete_forever(id).is_err());
         assert!(s.original_path(id).exists());
 
-        s.set_trashed(id, true).unwrap();
+        s.set_trashed(&[id], true).unwrap();
         assert!(s.get(id).unwrap().trashed);
         s.delete_forever(id).unwrap();
         assert!(!s.original_path(id).exists() && !s.thumb_path(id).exists());
@@ -642,7 +656,7 @@ mod tests {
         let (dir, s) = store();
         let id = s.insert(&RgbaImage::new(4, 4), "x", 1).unwrap().id;
         s.rename(id, "  手順書 ").unwrap();
-        s.set_favorite(id, true).unwrap();
+        s.set_favorite(&[id], true).unwrap();
         assert!(s.rename(id, "  ").is_err());
         drop(s);
         let shot = Store::open(dir.path()).unwrap().get(id).unwrap();

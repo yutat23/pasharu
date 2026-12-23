@@ -62,7 +62,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const cancel = el('button', { id: 'clip-cancel', hidden: true, textContent: '中止', onclick: () => {
     cancel.disabled = true;
     warning.textContent = '中止しています…';
-    void api.cancelClip(ticket).catch(() => { cancel.disabled = false; });
+    void api.cancelExport(ticket).catch(() => { cancel.disabled = false; });
   } });
   const panel = el('div', { className: 'clip-panel' },
     el('div', { className: 'clip-timeline' }, play, now, timeline, reset),

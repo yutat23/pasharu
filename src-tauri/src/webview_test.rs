@@ -80,6 +80,14 @@ const MAKE_CLIP: &str = r#"
     }
     query('#clip-save').click();
     await wait(() => !query('#player') && document.querySelectorAll('.card em').length === 2);
+    const videos = [...document.querySelectorAll('.card em')].map(b => b.closest('button'));
+    videos[0].click();
+    videos[1].dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}));
+    if (document.querySelectorAll('.card[aria-pressed=true]').length !== 2) throw Error('複数選択できません');
+    const favorite = label => [...document.querySelectorAll('.batch button')].find(e => e.textContent === label);
+    favorite('お気に入りに追加').click();
+    await wait(() => favorite('お気に入りから外す'));
+    query('.batch .clear').click();
     await report('clip');
   } catch (e) { await report(String(e)); }
 })();
@@ -591,16 +599,19 @@ pub fn run() -> Result<()> {
                     {
                         return Err("編集後の動画の長さまたは色が一致しません".into());
                     }
-                    println!("WebView: 挿入画像の再編集と、録画からの 500 ミリ秒の切り出しに成功");
+                    if !state.store.get(recording)?.favorite || !state.store.get(clip.id)?.favorite {
+                        return Err("選択した 2 件がお気に入りに追加されませんでした".into());
+                    }
+                    println!("WebView: 挿入画像の再編集、500 ミリ秒の切り出し、録画の複数選択に成功");
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
-                    crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, true)?;
+                    crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], true)?;
                     let error = crate::commands::delete_forever(handle.clone(), handle.state(), cut.id)
                         .expect_err("編集中の画像が完全に削除されました");
                     if !error.contains("編集画面") || !state.store.original_path(cut.id).exists() {
                         return Err(format!("編集中の削除の確認に失敗: {error}").into());
                     }
-                    crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, false)?;
-                    crate::commands::set_trashed(handle.clone(), handle.state(), id, true)?;
+                    crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], false)?;
+                    crate::commands::set_trashed(handle.clone(), handle.state(), vec![id], true)?;
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     check_photo(&handle, &wait)?;
                     if test_keys {

@@ -56,7 +56,7 @@ pub fn export(source: &Path, dest: &Path, jpeg: bool) -> Result<()> {
     Ok(())
 }
 
-fn encode_jpeg(source: &Path, output: &mut std::fs::File) -> Result<()> {
+pub(crate) fn encode_jpeg(source: &Path, output: &mut std::fs::File) -> Result<()> {
     use std::io::{BufWriter, Write};
     // JPEG に透明度はないので、透明な画素は白地に合成してから保存する
     let mut rgba = image::open(source)?.into_rgba8();

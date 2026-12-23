@@ -4,7 +4,7 @@ import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
 import { showPlayer } from './player';
-import { durationLabel, filterShots, timeLabel, type View } from './shots';
+import { durationLabel, filterShots, ShotSelection, timeLabel, type View } from './shots';
 
 const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画', trash: 'ごみ箱' };
 
@@ -16,7 +16,8 @@ let postponed = '';
 const recording = Number(new URLSearchParams(location.search).get('recording'));
 let view: View = recording ? 'videos' : 'all';
 let query = '';
-let selected: number | null = recording || null;
+const selection = new ShotSelection();
+selection.only(recording || null);
 let suspended = false;
 let refreshing = 0;
 let savedScroll = 0;
@@ -121,7 +122,7 @@ async function preferences(keysFirst = false) {
 }
 
 let filtered: Shot[] = [];
-const cards = gallery(grid, card);
+const cards = gallery(grid, card, (id) => selection.ids.has(id));
 
 function renderNav() {
   nav.replaceChildren(
@@ -130,6 +131,7 @@ function renderNav() {
         'button',
         {
           onclick: () => {
+            if (view !== v) selection.only(selection.current);
             view = v;
             render(true);
           },
@@ -255,21 +257,27 @@ function renderNotices() {
 
 function card(shot: Shot) {
   const image = el('img', { alt: '', loading: 'lazy', src: imageUrl('thumb', shot.id, shot.editedAt) });
+  const tick = el('i', { title: '選択に追加・選択を解除' });
+  tick.setAttribute('aria-hidden', 'true');
   const button = el(
     'button',
-    { className: 'card', onclick: () => select(shot.id), ondblclick: () => openShot(shot) },
-    el('span', {}, image, ...(shot.video ? [el('em', {}, icon('play'), durationLabel(Math.ceil(shot.video.durationMs / 1000)))] : [])),
+    { className: 'card',
+      onclick: (e: MouseEvent) => select(shot.id, e.shiftKey, e.ctrlKey || e.metaKey || e.target === tick),
+      ondblclick: (e: MouseEvent) => {
+        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && e.target !== tick) openShot(shot);
+      },
+    },
+    el('span', {}, image, tick, ...(shot.video ? [el('em', {}, icon('play'), durationLabel(Math.ceil(shot.video.durationMs / 1000)))] : [])),
     el('b', { textContent: shot.name }),
     el('small', { textContent: timeLabel(shot.createdAt) + (shot.editedAt ? '　編集済み' : '') }),
   );
   button.dataset.id = String(shot.id);
   button.dataset.version = String(shot.editedAt);
-  button.setAttribute('aria-pressed', String(shot.id === selected));
   return button;
 }
 
 function renderGrid(seek: boolean, scroll: number) {
-  if (filtered.length) return cards.update(filtered, selected, scroll, seek);
+  if (filtered.length) return cards.update(filtered, selection.current, scroll, seek);
   cards.clear();
   const key = shortcut('region');
   const [head, body] = query
@@ -289,7 +297,13 @@ function renderGrid(seek: boolean, scroll: number) {
 }
 
 function renderDetail() {
-  const shot = filtered.find((s) => s.id === selected);
+  grid.classList.toggle('multiple', selection.ids.size > 1);
+  if (selection.ids.size > 1) {
+    aside.dataset.id = '';
+    renderMultiple(filtered.filter(s => selection.ids.has(s.id)));
+    return;
+  }
+  const shot = filtered.find((s) => s.id === selection.current);
   aside.dataset.id = String(shot?.id ?? '');
   if (!shot) {
     aside.replaceChildren();
@@ -311,7 +325,7 @@ function renderDetail() {
 
   const star = el(
     'button',
-    { onclick: () => run(() => api.setFavorite(id, !shot.favorite)) },
+    { onclick: () => run(() => api.setFavorite([id], !shot.favorite)) },
     icon('favorite'),
     'お気に入り',
   );
@@ -325,10 +339,10 @@ function renderDetail() {
   );
   const removal = shot.trashed
     ? [
-        el('button', { textContent: '元に戻す', onclick: () => run(() => api.setTrashed(id, false)) }),
+        el('button', { textContent: '元に戻す', onclick: () => run(() => api.setTrashed([id], false)) }),
         confirmButton('完全に削除', 'もう一度押すと削除します', () => run(() => api.deleteForever(id), '削除しました')),
       ]
-    : [el('button', { textContent: 'ごみ箱に入れる', onclick: () => trash(id) })];
+    : [el('button', { textContent: 'ごみ箱に入れる', onclick: () => trash([id]) })];
   const row = (k: string, v: string) =>
     el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }));
   aside.replaceChildren(
@@ -355,7 +369,65 @@ function renderDetail() {
       ] : []),
     ),
     ...removal,
+    el('small', { className: 'selection-hint', textContent: `${status?.mac ? '⌘' : 'Ctrl'}＋クリックで複数選択、Shift で範囲選択` }),
   );
+}
+
+function renderMultiple(list: Shot[]) {
+  const ids = list.map(s => s.id);
+  const videos = list.filter(s => s.video).length;
+  const allFavorite = list.every(s => s.favorite);
+  const jpeg = el('input', { type: 'checkbox' });
+  const button = (label: string, symbol: 'save' | 'favorite' | 'trash' | 'undo', action: () => void) =>
+    el('button', { onclick: action }, icon(symbol), label);
+  const save = button('まとめて保存', 'save', () => void run(() => saveMultiple(ids, jpeg.checked)));
+  save.className = 'primary';
+  const toggle = () => void run(() => api.setFavorite(ids, !allFavorite),
+    allFavorite ? 'お気に入りから外しました' : 'お気に入りに追加しました');
+  const restore = () => void run(() => api.setTrashed(ids, false), '元に戻しました');
+  const pictures = list.slice(0, 4).map(s => el('img', { alt: '', src: imageUrl('thumb', s.id, s.editedAt) }));
+  aside.replaceChildren(
+    el('div', { className: 'batch' },
+      el('div', { className: 'samples' }, ...pictures),
+      el('h2', { textContent: `${list.length} 件を選択中` }),
+      el('small', { textContent: [list.length > videos ? `画像 ${list.length - videos} 枚` : '', videos ? `録画 ${videos} 本` : ''].filter(Boolean).join(' ・ ') }),
+      save,
+      ...(list.length === videos ? [] : [el('label', {}, jpeg, '画像を JPEG で保存')]),
+      el('small', { textContent: '表示順に連番を付けます。同名のファイルは上書きしません。' }),
+      el('hr'),
+      ...(view === 'trash' ? [button('元に戻す', 'undo', restore)] : [
+        button(allFavorite ? 'お気に入りから外す' : 'お気に入りに追加', 'favorite', toggle),
+        button('ごみ箱に入れる', 'trash', () => trash(ids)),
+      ]),
+      el('button', { className: 'clear', textContent: '複数選択を解除　Esc', onclick: () => select(selection.current!) }),
+    ),
+  );
+}
+
+async function saveMultiple(ids: number[], jpeg: boolean) {
+  const ticket = Date.now();
+  const bar = el('progress', { max: ids.length, value: 0 });
+  const status = el('p', { textContent: '保存先のフォルダーを選んでください' });
+  const stop = el('button', { textContent: '中止', disabled: true });
+  const dialog = el('dialog', { className: 'writing batch-save' }, el('h2', { textContent: 'まとめて保存' }), status, bar, stop);
+  stop.onclick = () => {
+    stop.disabled = true;
+    void api.cancelExport(ticket).catch(() => { stop.disabled = false; });
+  };
+  dialog.oncancel = e => { e.preventDefault(); stop.click(); };
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    const done = await api.saveBatch(ids, jpeg, ticket, n => {
+      if (n === 0) stop.disabled = false;
+      status.textContent = `${n} / ${ids.length} 件を保存しました`;
+      bar.value = n;
+    });
+    if (done !== null) say(done === ids.length ? `${done} 件を保存しました` : `${done} 件を保存して中止しました`);
+  } finally {
+    dialog.close();
+    dialog.remove();
+  }
 }
 
 /** 取り消せない操作は 2 回押して実行する */
@@ -380,7 +452,7 @@ const openShot = (shot: Shot) => {
   else void run(() => api.openEditor(shot.id));
 };
 const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
-const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
+const trash = (ids: number[]) => run(() => api.setTrashed(ids, true), `${ids.length} 件をごみ箱に入れました`);
 
 const importImage = (clipboard: boolean) => run(async () => {
   const id = await api.importImage(clipboard);
@@ -390,23 +462,22 @@ const importImage = (clipboard: boolean) => run(async () => {
 async function openImported(id: number) {
   view = 'all';
   search.value = query = '';
-  selected = id;
+  selection.only(id);
   await refresh();
   await api.openEditor(id);
 }
 
-function select(id: number) {
-  selected = id;
-  cards.focus(id, filtered.findIndex((s) => s.id === id));
+function select(id: number, extend = false, toggle = false) {
+  if (extend) selection.extend(filtered, id);
+  else if (toggle) selection.toggle(id);
+  else selection.only(id);
+  if (selection.current !== null) cards.focus(selection.current, filtered.findIndex(s => s.id === selection.current));
   renderDetail();
 }
 
 function render(seek = false, scroll = grid.scrollTop) {
   filtered = filterShots(shots, view, query);
-  if (!filtered.some((s) => s.id === selected)) {
-    selected = filtered[0]?.id ?? null;
-    seek = true;
-  }
+  if (selection.reconcile(filtered)) seek = true;
   title.textContent = VIEWS[view];
   renderNav();
   renderDetail();
@@ -422,8 +493,8 @@ async function refresh() {
   shots = next;
   // 新しく撮影した画像を選んだ状態にする
   const added = shots[0] && shots[0].id !== before && !shots[0].trashed;
-  if (added && (before !== undefined || !selected)) selected = shots[0]!.id;
-  render(false, added && selected === shots[0]?.id ? 0 : savedScroll || grid.scrollTop);
+  if (added && selection.ids.size < 2 && (before !== undefined || !selection.current)) selection.only(shots[0]!.id);
+  render(false, added && selection.current === shots[0]?.id ? 0 : savedScroll || grid.scrollTop);
   savedScroll = 0;
 }
 
@@ -452,28 +523,44 @@ addEventListener('keydown', (e) => {
     search.select();
     return;
   }
-  if (e.target instanceof HTMLInputElement) return;
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') return;
   if (command && (e.key === 'o' || e.key === 'v')) {
     e.preventDefault();
     if (!e.repeat) void importImage(e.key === 'v');
     return;
   }
   const list = filtered;
-  const index = list.findIndex((s) => s.id === selected);
+  const index = list.findIndex((s) => s.id === selection.current);
   const current = list[index];
   if (!current) return;
-  if (command && e.key === 'c') void copy(current.id);
+  const multiple = selection.ids.size > 1;
+  if (command && e.key === 'a') {
+    selection.all(list);
+    cards.focus(current.id, index);
+    renderDetail();
+  }
+  else if (multiple && e.key === 'Escape') select(current.id);
+  else if (multiple && command && e.key.toLowerCase() === 's') {
+    const jpeg = e.shiftKey || !!aside.querySelector('.batch input:checked');
+    if (!e.repeat) void run(() => saveMultiple(list.filter(s => selection.ids.has(s.id)).map(s => s.id), jpeg));
+  }
+  else if (multiple && command && ['c','t','p'].includes(e.key.toLowerCase())) say('1 件だけ選択してください');
+  else if (command && e.key === 'c') void copy(current.id);
   else if (command && e.shiftKey && e.key.toLowerCase() === 't' && !current.trashed && !current.video) showOcr({ kind: 'shot', id: current.id });
   else if (command && e.key === 'p' && !current.trashed && !current.video) void run(() => api.pin(current.id));
   else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
-  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) openShot(current);
-  else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
+  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) {
+    if (!multiple) openShot(current);
+  }
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) {
+    if (!e.repeat) void trash([...selection.ids]);
+  }
   else if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1
       : e.key === 'ArrowRight' ? index + 1 : e.key === 'ArrowLeft' ? index - 1
       : cards.adjacent(index, e.key === 'ArrowDown' ? 1 : -1);
     const next = list[to];
-    if (next) select(next.id);
+    if (next) select(next.id, e.shiftKey);
   } else return;
   e.preventDefault();
 });
@@ -482,7 +569,7 @@ void listen('shots-changed', () => run(refresh));
 void listen<number>('recording-finished', ({ payload: id }) => {
   view = 'videos';
   search.value = query = '';
-  selected = id;
+  selection.only(id);
   savedScroll = grid.scrollTop = 0;
   void run(refresh);
 });

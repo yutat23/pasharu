@@ -158,7 +158,7 @@ mod tests {
         drop(s);
         let s = Store::open(dir.path())?;
         assert!(path.exists());
-        s.set_trashed(b, true)?;
+        s.set_trashed(&[b], true)?;
         s.delete_forever(b)?;
         s.collect_pictures(|| false)?;
         assert!(!path.exists());

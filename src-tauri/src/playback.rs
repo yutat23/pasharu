@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(std::fs::read(store.video_path(id))?, b"mp4");
         assert!(save_frame(&store, &pack(1201)).is_err());
         assert!(save_frame(&store, &pack(100)[..32]).is_err());
-        store.set_trashed(id, true)?;
+        store.set_trashed(&[id], true)?;
         assert!(save_frame(&store, &pack(200)).is_err());
         assert_eq!(store.list()?.len(), 2);
         Ok(())

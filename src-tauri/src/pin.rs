@@ -10,9 +10,12 @@ fn label(id: i64) -> String {
     format!("pin-{id}")
 }
 
-pub fn close(app: &AppHandle, id: i64) {
-    if let Some(pin) = app.get_webview_window(&label(id)) {
-        let _ = pin.destroy();
+pub fn close(app: &AppHandle, ids: &[i64]) {
+    for (name, window) in app.webview_windows() {
+        let Some(id) = name.strip_prefix("pin-").and_then(|s| s.parse().ok()) else { continue };
+        if ids.contains(&id) {
+            let _ = window.destroy();
+        }
     }
 }
 

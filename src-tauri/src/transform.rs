@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(out.get_pixel(2, 1)[3], 0);
         assert!(join(&store, [a, b], true, 257).is_err());
         assert!(join(&store, [a, a], true, 0).is_err());
-        store.set_trashed(b.id, true)?;
+        store.set_trashed(&[b.id], true)?;
         assert!(join(&store, [a, b], true, 0).is_err());
         Ok(())
     }

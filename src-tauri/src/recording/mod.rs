@@ -1,6 +1,7 @@
 //! 画面の録画。動画や生のフレームを WebView に渡さず、OS のエンコーダへ送る。
 
 pub mod clip;
+pub mod export;
 #[cfg(any(target_os = "macos", windows))]
 pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
@@ -86,7 +87,7 @@ struct Active {
 #[derive(Default)]
 struct Inner {
     active: Option<Active>,
-    clip: Option<clip::Job>,
+    export: Option<export::Job>,
     /// 終了や入れ替え中には録画開始を受け付けない。
     leaving: bool,
 }
@@ -99,8 +100,8 @@ pub struct Recorder {
 impl Recorder {
     fn reserve(&self, id: u64, limit_seconds: Option<u64>) -> Result<mpsc::Receiver<Control>> {
         let mut inner = lock(&self.inner);
-        if inner.active.is_some() || inner.clip.is_some() || inner.leaving {
-            return Err("動画の保存や終了処理が進行中です".into());
+        if inner.active.is_some() || inner.export.is_some() || inner.leaving {
+            return Err("書き出しや終了処理が進行中です".into());
         }
         let (sender, receiver) = mpsc::channel();
         let state = Status {
@@ -122,7 +123,7 @@ impl Recorder {
     }
 
     pub fn exporting(&self) -> bool {
-        lock(&self.inner).clip.is_some()
+        lock(&self.inner).export.is_some()
     }
 
     pub fn control(&self, session: Option<u64>, control: Control) -> bool {
@@ -149,7 +150,7 @@ impl Recorder {
     /// 録画中の終了は、MP4 の確定が済むまで保留する。
     pub fn request_quit(&self) -> bool {
         let mut inner = lock(&self.inner);
-        if let Some(job) = &mut inner.clip {
+        if let Some(job) = &mut inner.export {
             job.quit = true;
             return false;
         }
@@ -163,8 +164,8 @@ impl Recorder {
 
     pub fn before_restart(&self) -> Result<()> {
         let mut inner = lock(&self.inner);
-        if inner.active.is_some() || inner.clip.is_some() || inner.leaving {
-            return Err("録画や動画の書き出しが完了してから再起動してください".into());
+        if inner.active.is_some() || inner.export.is_some() || inner.leaving {
+            return Err("録画や書き出しが完了してから再起動してください".into());
         }
         inner.leaving = true;
         Ok(())

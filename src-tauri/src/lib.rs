@@ -1,3 +1,4 @@
+mod batch;
 mod capture;
 mod commands;
 mod delay;
@@ -421,6 +422,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::delete_forever,
             commands::copy_shot,
             commands::save_shot,
+            batch::save_batch,
             commands::import_image,
             commands::add_picture,
             transform::transform_image,
@@ -433,7 +435,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::play_video,
             playback::extract_frame,
             recording::clip::make_clip,
-            recording::clip::cancel_clip,
+            recording::export::cancel_export,
             pin::pin_shot,
             pin::pinned_shot,
             pin::size_pin,
