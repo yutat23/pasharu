@@ -11,7 +11,8 @@ use serde::Serialize;
 use crate::Result;
 
 const THUMB_MAX: u32 = 520;
-const COLUMNS: &str = "id, name, created_at, width, height, favorite, deleted_at IS NOT NULL";
+const COLUMNS: &str =
+    "id, name, created_at, width, height, favorite, deleted_at IS NOT NULL, edited_at";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,8 @@ pub struct Shot {
     pub height: u32,
     pub favorite: bool,
     pub trashed: bool,
+    /// 最後に編集した時刻。編集していなければ `None`
+    pub edited_at: Option<i64>,
 }
 
 pub struct Store {
@@ -33,8 +36,9 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir.join("images"))?;
-        std::fs::create_dir_all(dir.join("thumbs"))?;
+        for sub in ["images", "thumbs", "edited"] {
+            std::fs::create_dir_all(dir.join(sub))?;
+        }
         let conn = Connection::open(dir.join("history.db"))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -48,6 +52,7 @@ impl Store {
                 deleted_at INTEGER
              );",
         )?;
+        migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn), dir: dir.to_owned() })
     }
 
@@ -55,8 +60,21 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn image_path(&self, id: i64) -> PathBuf {
+    /// 撮影したままの画像。モザイクで隠した部分も残っている。
+    pub fn original_path(&self, id: i64) -> PathBuf {
         self.dir.join("images").join(format!("{id}.png"))
+    }
+
+    fn edited_path(&self, id: i64) -> PathBuf {
+        self.dir.join("edited").join(format!("{id}.png"))
+    }
+
+    /// コピーや書き出しに使う画像。編集していれば、編集を焼き込んだもの。
+    pub fn output_path(&self, id: i64) -> Result<PathBuf> {
+        Ok(match self.get(id)?.edited_at {
+            Some(_) => self.edited_path(id),
+            None => self.original_path(id),
+        })
     }
 
     pub fn thumb_path(&self, id: i64) -> PathBuf {
@@ -77,10 +95,19 @@ impl Store {
             params![name, created_at, width, height],
         )?;
         let id = tx.last_insert_rowid();
-        std::fs::write(self.image_path(id), png)?;
+        std::fs::write(self.original_path(id), png)?;
         std::fs::write(self.thumb_path(id), thumb)?;
         tx.commit()?;
-        Ok(Shot { id, name: name.to_owned(), created_at, width, height, favorite: false, trashed: false })
+        Ok(Shot {
+            id,
+            name: name.to_owned(),
+            created_at,
+            width,
+            height,
+            favorite: false,
+            trashed: false,
+            edited_at: None,
+        })
     }
 
     pub fn list(&self) -> Result<Vec<Shot>> {
@@ -127,9 +154,71 @@ impl Store {
         if removed == 0 {
             return Err("ごみ箱にない画像は完全に削除できません".into());
         }
-        std::fs::remove_file(self.image_path(id))?;
+        std::fs::remove_file(self.original_path(id))?;
         std::fs::remove_file(self.thumb_path(id))?;
+        remove_if_exists(&self.edited_path(id))
+    }
+
+    /// 編集内容（画面側が決める JSON）。編集していなければ `None`。
+    pub fn edits(&self, id: i64) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT edits FROM shots WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// 編集内容と、それを焼き込んだ画像を保存する。元の画像は変えない。
+    pub fn save_edits(&self, id: i64, edits: &str, png: &[u8]) -> Result<()> {
+        let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.to_rgba8();
+        let thumb = encode_png(&thumbnail(&image))?;
+        self.get(id)?;
+        write_replacing(&self.edited_path(id), png)?;
+        write_replacing(&self.thumb_path(id), &thumb)?;
+        self.set_edits(id, Some(edits), image.dimensions())
+    }
+
+    /// 編集をすべて取り消し、撮影したままの状態に戻す。
+    pub fn clear_edits(&self, id: i64) -> Result<()> {
+        let image = image::open(self.original_path(id))?.to_rgba8();
+        write_replacing(&self.thumb_path(id), &encode_png(&thumbnail(&image))?)?;
+        self.set_edits(id, None, image.dimensions())?;
+        remove_if_exists(&self.edited_path(id))
+    }
+
+    fn set_edits(&self, id: i64, edits: Option<&str>, (width, height): (u32, u32)) -> Result<()> {
+        let at = edits.map(|_| chrono::Utc::now().timestamp_millis());
+        self.conn().execute(
+            "UPDATE shots SET edits = ?2, edited_at = ?3, width = ?4, height = ?5 WHERE id = ?1",
+            params![id, edits, at, width, height],
+        )?;
         Ok(())
+    }
+}
+
+/// 古い版で作られた履歴に、足りない列を加える。
+fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE shots ADD COLUMN edits TEXT;
+             ALTER TABLE shots ADD COLUMN edited_at INTEGER;
+             PRAGMA user_version = 1;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
+}
+
+/// 書き込みの途中で止まっても、前の内容が壊れないようにする。
+fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(temp, path)?;
+    Ok(())
+}
+
+fn remove_if_exists(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
 }
 
@@ -142,6 +231,7 @@ fn to_shot(row: &Row) -> rusqlite::Result<Shot> {
         height: row.get(4)?,
         favorite: row.get(5)?,
         trashed: row.get(6)?,
+        edited_at: row.get(7)?,
     })
 }
 
@@ -185,8 +275,59 @@ mod tests {
         let a = s.insert(&img, "a", 1).unwrap();
         let b = s.insert(&img, "b", 2).unwrap();
         assert_eq!(s.list().unwrap(), vec![b, a.clone()]);
-        assert_eq!(image::open(s.image_path(a.id)).unwrap().to_rgba8(), img);
+        assert_eq!(image::open(s.original_path(a.id)).unwrap().to_rgba8(), img);
         assert_eq!(image::image_dimensions(s.thumb_path(a.id)).unwrap(), (520, 50));
+    }
+
+    #[test]
+    fn 編集しても元の画像は残り元に戻せる() {
+        let (_dir, s) = store();
+        let original = RgbaImage::from_pixel(40, 30, image::Rgba([9, 9, 9, 255]));
+        let id = s.insert(&original, "x", 1).unwrap().id;
+        assert_eq!(s.edits(id).unwrap(), None);
+
+        let edited = RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255]));
+        s.save_edits(id, "{}", &encode_png(&edited).unwrap()).unwrap();
+        let shot = s.get(id).unwrap();
+        assert_eq!((shot.width, shot.height, shot.edited_at.is_some()), (20, 10, true));
+        assert_eq!(s.edits(id).unwrap().as_deref(), Some("{}"));
+        assert_eq!(image::open(s.output_path(id).unwrap()).unwrap().to_rgba8(), edited);
+        assert_eq!(image::open(s.original_path(id)).unwrap().to_rgba8(), original);
+        assert_eq!(image::image_dimensions(s.thumb_path(id)).unwrap(), (20, 10));
+
+        s.clear_edits(id).unwrap();
+        let shot = s.get(id).unwrap();
+        assert_eq!((shot.width, shot.height, shot.edited_at), (40, 30, None));
+        assert_eq!(s.output_path(id).unwrap(), s.original_path(id));
+        assert!(!s.edited_path(id).exists());
+    }
+
+    #[test]
+    fn 壊れた画像では編集を保存しない() {
+        let (_dir, s) = store();
+        let id = s.insert(&RgbaImage::new(4, 4), "x", 1).unwrap().id;
+        assert!(s.save_edits(id, "{}", b"not a png").is_err());
+        assert_eq!(s.get(id).unwrap().edited_at, None);
+    }
+
+    #[test]
+    fn 編集機能がない版の履歴を引き継ぐ() {
+        let dir = tempfile::tempdir().unwrap();
+        Connection::open(dir.path().join("history.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE shots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER);
+                 INSERT INTO shots (name, created_at, width, height, favorite) VALUES ('旧', 5, 4, 3, 1);",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let shots = Store::open(dir.path()).unwrap().list().unwrap();
+            assert_eq!((shots.len(), shots[0].name.as_str(), shots[0].favorite), (1, "旧", true));
+            assert_eq!(shots[0].edited_at, None);
+        }
     }
 
     #[test]
@@ -201,12 +342,12 @@ mod tests {
         let (_dir, s) = store();
         let id = s.insert(&RgbaImage::new(4, 4), "x", 1).unwrap().id;
         assert!(s.delete_forever(id).is_err());
-        assert!(s.image_path(id).exists());
+        assert!(s.original_path(id).exists());
 
         s.set_trashed(id, true).unwrap();
         assert!(s.get(id).unwrap().trashed);
         s.delete_forever(id).unwrap();
-        assert!(!s.image_path(id).exists() && !s.thumb_path(id).exists());
+        assert!(!s.original_path(id).exists() && !s.thumb_path(id).exists());
         assert!(s.list().unwrap().is_empty());
     }
 

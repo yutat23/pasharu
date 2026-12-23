@@ -1,13 +1,14 @@
 /** 履歴の絞り込みと日付ごとのまとめ */
 import type { Shot } from './api';
 
-export type View = 'all' | 'favorite' | 'trash';
+export type View = 'all' | 'favorite' | 'edited' | 'trash';
 
 export function filterShots(shots: Shot[], view: View, query: string): Shot[] {
   const words = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
   return shots.filter((s) => {
     if (s.trashed !== (view === 'trash')) return false;
     if (view === 'favorite' && !s.favorite) return false;
+    if (view === 'edited' && !s.editedAt) return false;
     const name = s.name.normalize('NFKC').toLowerCase();
     return words.every((w) => name.includes(w));
   });

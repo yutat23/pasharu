@@ -1,37 +1,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Shot, type Status } from './api';
+import { el, icon, toaster } from './dom';
 import { filterShots, groupByDay, timeLabel, type View } from './shots';
 
-const ICONS = {
-  all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
-  favorite: 'M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.3L12 17.1l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z',
-  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
-  search: 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L21 21',
-  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
-  save: 'M12 4v11M8 11l4 4 4-4M5 20h14',
-};
-const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', trash: 'ごみ箱' };
-
-type Child = Node | string;
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-function icon(name: keyof typeof ICONS): SVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', ICONS[name]);
-  svg.append(path);
-  return svg;
-}
+const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', trash: 'ごみ箱' };
 
 let shots: Shot[] = [];
 let status: Status | null = null;
@@ -46,8 +18,6 @@ search.setAttribute('aria-label', '履歴を検索');
 const notices = el('div');
 const grid = el('div', { id: 'grid' });
 const aside = el('aside');
-const toast = el('div', { id: 'toast', className: 'chip', hidden: true });
-toast.setAttribute('role', 'status');
 const header = el(
   'header',
   {},
@@ -58,24 +28,7 @@ const header = el(
 header.dataset.tauriDragRegion = '';
 nav.dataset.tauriDragRegion = '';
 find('#app').append(nav, el('main', {}, header, notices, grid), aside);
-document.body.append(toast);
-
-let toastTimer = 0;
-function say(text: string) {
-  toast.textContent = text;
-  toast.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.hidden = true), 2500);
-}
-
-async function run(action: () => Promise<unknown>, done?: string) {
-  try {
-    const result = await action();
-    if (done && result !== false) say(done);
-  } catch (e) {
-    say(String(e));
-  }
-}
+const { run } = toaster();
 
 const visible = () => filterShots(shots, view, query);
 
@@ -131,13 +84,13 @@ function renderNotices() {
 }
 
 function card(shot: Shot) {
-  const image = el('img', { alt: '', loading: 'lazy', src: imageUrl('thumb', shot.id) });
+  const image = el('img', { alt: '', loading: 'lazy', src: imageUrl('thumb', shot.id, shot.editedAt) });
   const button = el(
     'button',
-    { className: 'card', onclick: () => select(shot.id) },
+    { className: 'card', onclick: () => select(shot.id), ondblclick: () => edit(shot) },
     el('span', {}, image),
     el('b', { textContent: shot.name }),
-    el('small', { textContent: timeLabel(shot.createdAt) }),
+    el('small', { textContent: timeLabel(shot.createdAt) + (shot.editedAt ? '　編集済み' : '') }),
   );
   button.dataset.id = String(shot.id);
   button.setAttribute('aria-pressed', String(shot.id === selected));
@@ -162,6 +115,8 @@ function renderGrid() {
     ? ['見つかりません', '別の名前で検索してください。']
     : view === 'favorite'
       ? ['お気に入りはまだありません', '画像を選び、星を押すとここに並びます。']
+      : view === 'edited'
+        ? ['編集した画像はまだありません', '画像を選び、「編集」を押すと文字や矢印を入れられます。']
       : view === 'trash'
         ? ['ごみ箱は空です', '']
         : ['まだ撮影していません', `${key ?? ''} を押すと、範囲を選んで撮影できます。`];
@@ -214,8 +169,11 @@ function renderDetail() {
   const row = (k: string, v: string) =>
     el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }));
   aside.replaceChildren(
-    el('div', { className: 'picture' }, el('img', { alt: shot.name, src: imageUrl('image', id) })),
+    el('div', { className: 'picture' }, el('img', { alt: shot.name, src: imageUrl('image', id, shot.editedAt) })),
     name,
+    ...(shot.trashed
+      ? []
+      : [el('button', { className: 'primary', textContent: shot.editedAt ? '編集を続ける' : '編集', onclick: () => edit(shot) })]),
     tools,
     el(
       'dl',
@@ -243,6 +201,9 @@ function confirmButton(label: string, confirm: string, action: () => void) {
   return button;
 }
 
+const edit = (shot: Shot) => {
+  if (!shot.trashed) void run(() => api.openEditor(shot.id));
+};
 const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
 const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
 
@@ -300,6 +261,7 @@ addEventListener('keydown', (e) => {
   const current = list[index];
   if (!current) return;
   if (command && e.key === 'c') void copy(current.id);
+  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) edit(current);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
   else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     const next = list[index + (e.key === 'ArrowRight' ? 1 : -1)];

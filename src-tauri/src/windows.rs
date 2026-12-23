@@ -8,6 +8,7 @@ use tauri::{
 use crate::{platform, Result};
 
 const LIBRARY: &str = "library";
+const EDITOR: &str = "editor";
 const PREVIEW: &str = "preview";
 const OVERLAY_PREFIX: &str = "overlay-";
 const PREVIEW_SIZE: (f64, f64) = (304.0, 282.0);
@@ -17,28 +18,58 @@ pub fn show_library(app: &AppHandle) -> Result<()> {
     let window = match app.get_webview_window(LIBRARY) {
         Some(w) => w,
         None => {
-            let b = WebviewWindowBuilder::new(app, LIBRARY, WebviewUrl::App("index.html".into()))
-                .title("pasharu")
-                .inner_size(1120.0, 740.0)
-                .min_inner_size(820.0, 520.0)
-                .center();
-            #[cfg(target_os = "macos")]
-            let b = b
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(20.0, 26.0))
-                .transparent(true)
-                .effects(
-                    tauri::window::EffectsBuilder::new()
-                        .effect(tauri::window::Effect::Sidebar)
-                        .build(),
-                );
-            b.build()?
+            main_window(app, LIBRARY, "index.html", (1120.0, 740.0), (820.0, 520.0))?
         }
     };
+    bring_to_front(&window)
+}
+
+/// 編集画面を開く。対象の画像は `AppState::editing` に入れておく。
+pub fn show_editor(app: &AppHandle) -> Result<()> {
+    let window = match app.get_webview_window(EDITOR) {
+        Some(w) => {
+            app.emit_to(EDITOR, "editor-open", ())?;
+            w
+        }
+        None => main_window(app, EDITOR, "editor.html", (1240.0, 820.0), (900.0, 600.0))?,
+    };
+    bring_to_front(&window)
+}
+
+/// 編集画面があれば保存を頼む。なければ `false`。
+pub fn flush_editor(app: &AppHandle) -> bool {
+    app.get_webview_window(EDITOR).is_some() && app.emit_to(EDITOR, "editor-flush", ()).is_ok()
+}
+
+/// 半透明のサイドバーを持つ、通常のウィンドウ。
+fn main_window(
+    app: &AppHandle,
+    label: &str,
+    page: &str,
+    size: (f64, f64),
+    min: (f64, f64),
+) -> Result<WebviewWindow> {
+    let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title("pasharu")
+        .inner_size(size.0, size.1)
+        .min_inner_size(min.0, min.1)
+        .center();
+    #[cfg(target_os = "macos")]
+    let b = b
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(20.0, 26.0))
+        .transparent(true)
+        .effects(
+            tauri::window::EffectsBuilder::new().effect(tauri::window::Effect::Sidebar).build(),
+        );
+    Ok(b.build()?)
+}
+
+fn bring_to_front(window: &WebviewWindow) -> Result<()> {
     window.unminimize()?;
     window.show()?;
-    platform::activate_self(app);
+    platform::activate_self(window.app_handle());
     window.set_focus()?;
     Ok(())
 }

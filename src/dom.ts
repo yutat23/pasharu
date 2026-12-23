@@ -1,0 +1,67 @@
+/** 画面の部品を作る補助 */
+export const ICONS = {
+  all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  favorite: 'M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.3L12 17.1l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
+  search: 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L21 21',
+  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
+  edited: 'M4 20l1-5L16 4l4 4L9 19z',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3',
+  redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
+  select: 'M5 3l14 8-6 2-3 6z',
+  crop: 'M6 2v16h16M2 6h16v16',
+  text: 'M5 6V4h14v2M12 4v16M9 20h6',
+  arrow: 'M5 19L19 5M9 5h10v10',
+  shape: 'M4 5h16v14H4z',
+  pen: 'M4 20l1-5L16 4l4 4L9 19z',
+  marker: 'M9 13l7-9 4 3-6 9-4 1zM9 13l1 4-3 3H4zM13 21h8',
+  step: 'M12 3a9 9 0 100 18 9 9 0 000-18M10 9l2-1v8',
+  mosaic: 'M4 4h16v16H4zM12 4v16M4 12h16',
+  spot: 'M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2',
+  save: 'M12 4v11M8 11l4 4 4-4M5 20h14',
+};
+
+type Child = Node | string;
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+export function icon(name: keyof typeof ICONS): SVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+/** 画面の下に短いお知らせを出す */
+export function toaster() {
+  const toast = el('div', { id: 'toast', className: 'chip', hidden: true });
+  toast.setAttribute('role', 'status');
+  document.body.append(toast);
+  let timer = 0;
+  const say = (text: string) => {
+    toast.textContent = text;
+    toast.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => (toast.hidden = true), 2500);
+  };
+  /** 失敗したら理由を知らせる。`done` は成功したときのお知らせ */
+  const run = async (action: () => Promise<unknown>, done?: string) => {
+    try {
+      const result = await action();
+      if (done && result !== false) say(done);
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return { say, run };
+}

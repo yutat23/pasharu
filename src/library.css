@@ -8,7 +8,6 @@ nav button { display: flex; align-items: center; gap: 9px; height: 34px; padding
 nav button[aria-current='true'] { background: var(--fill); font-weight: 600; }
 nav svg { color: light-dark(var(--accent), #5aa5ff); }
 nav small { margin-left: auto; color: var(--sub); font-size: 12px; font-weight: 400; }
-svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 main { display: flex; flex-direction: column; background: var(--panel); min-width: 0; }
 header { display: flex; align-items: center; gap: 12px; height: 60px; flex: none; padding: 0 16px 0 28px; }
@@ -44,4 +43,3 @@ dl { margin: 0; }
 dl div { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); }
 dt { color: var(--sub); }
 dd { margin: 0; }
-#toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); }

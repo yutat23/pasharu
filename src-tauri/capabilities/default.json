@@ -2,10 +2,11 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "全ウィンドウ共通の権限",
-  "windows": ["library", "overlay-*", "preview"],
+  "windows": ["library", "editor", "overlay-*", "preview"],
   "permissions": [
     "core:event:default",
     "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize"
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-destroy"
   ]
 }

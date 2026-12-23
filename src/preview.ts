@@ -32,6 +32,10 @@ async function show() {
 document.documentElement.addEventListener('pointerenter', stopTimer);
 document.documentElement.addEventListener('pointerleave', startTimer);
 find('#close').addEventListener('click', () => void api.closePreview());
+find('#edit').addEventListener('click', () => {
+  void api.openEditor(id);
+  void api.closePreview();
+});
 find('#history').addEventListener('click', () => {
   void api.openLibrary();
   void api.closePreview();

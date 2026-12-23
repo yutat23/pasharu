@@ -8,9 +8,9 @@
     <link rel="stylesheet" href="/src/preview.css" />
   </head>
   <body>
-    <div id="picture"><img alt="撮影した画像" /></div>
+    <div id="picture"><img alt="撮影した画像" /><button id="close" aria-label="閉じる">×</button></div>
     <p id="message" role="status"></p>
-    <div id="actions"><button id="save">保存</button><button id="history">履歴</button><button id="close">閉じる</button></div>
+    <div id="actions"><button id="edit" class="primary">編集</button><button id="save">保存</button><button id="history">履歴</button></div>
     <script type="module" src="/src/preview.ts"></script>
   </body>
 </html>

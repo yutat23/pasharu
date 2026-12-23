@@ -8,6 +8,8 @@ export interface Shot {
   height: number;
   favorite: boolean;
   trashed: boolean;
+  /** 最後に編集した時刻。編集していなければ null */
+  editedAt: number | null;
 }
 
 export interface Preview {
@@ -38,6 +40,12 @@ export const api = {
   deleteForever: (id: number) => invoke<void>('delete_forever', { id }),
   copy: (id: number) => invoke<void>('copy_shot', { id }),
   save: (id: number) => invoke<boolean>('save_shot', { id }),
+  loadEdits: (id: number) => invoke<string | null>('load_edits', { id }),
+  saveEdits: (id: number, json: string, png: Uint8Array) => invoke<void>('save_edits', packEdits(id, json, png)),
+  clearEdits: (id: number) => invoke<void>('clear_edits', { id }),
+  openEditor: (id: number) => invoke<void>('open_editor', { id }),
+  editorTarget: () => invoke<number | null>('editor_target'),
+  editorFlushed: () => invoke<void>('editor_flushed'),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
   startCapture: () => invoke<void>('start_capture'),
   status: () => invoke<Status>('status'),
@@ -53,9 +61,24 @@ export const api = {
   openLibrary: () => invoke<void>('open_library'),
 };
 
-/** アプリ内の画像の URL。OS によって形式が違うので Tauri に作らせる */
-export const imageUrl = (kind: 'frame' | 'thumb' | 'image', id: number) =>
-  `${convertFileSrc('', 'shot')}${kind}/${id}`;
+/** 並びは commands.rs の save_edits を参照 */
+function packEdits(id: number, json: string, png: Uint8Array): Uint8Array {
+  const text = new TextEncoder().encode(json);
+  const body = new Uint8Array(12 + text.length + png.length);
+  const view = new DataView(body.buffer);
+  view.setBigInt64(0, BigInt(id), true);
+  view.setUint32(8, text.length, true);
+  body.set(text, 12);
+  body.set(png, 12 + text.length);
+  return body;
+}
+
+/**
+ * アプリ内の画像の URL。OS によって形式が違うので Tauri に作らせる。
+ * `version` に編集時刻を渡すと、編集後に古い画像が残らない
+ */
+export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original', id: number, version: number | null = null) =>
+  `${convertFileSrc('', 'shot')}${kind}/${id}${version ? `?v=${version}` : ''}`;
 
 export function find<T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T {
   const element = root.querySelector<T>(selector);

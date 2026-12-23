@@ -37,3 +37,5 @@ button.primary { background: var(--accent); color: #fff; font-weight: 600; }
   font-weight: 600;
   white-space: nowrap;
 }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 9; }

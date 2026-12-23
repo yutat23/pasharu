@@ -24,7 +24,7 @@ test('クリックだけでは撮影できない', () => {
 
 const now = new Date(2026, 0, 1, 9);
 const shot = (id: number, date: Date, extra = {}) => ({
-  id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, ...extra,
+  id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, editedAt: null, ...extra,
 });
 test('年をまたいでも昨日を判定できる', () => {
   assert.equal(dayLabel(new Date(2026, 0, 1, 0, 0).getTime(), now), '今日');

@@ -52,6 +52,8 @@ pub struct AppState {
     next_session: AtomicU64,
     preview: Mutex<Option<commands::Preview>>,
     failed_shortcuts: Mutex<Vec<String>>,
+    /// 編集画面で開いている画像
+    editing: Mutex<Option<i64>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -188,7 +190,7 @@ pub(crate) fn copy_image(image: &RgbaImage) -> Result<()> {
     Ok(())
 }
 
-/// `shot://localhost/{frame|thumb|image}/{番号}` で画像を返す。
+/// `shot://localhost/{frame|thumb|image|original}/{番号}` で画像を返す。
 fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let mut parts = request.uri().path().trim_start_matches('/').split('/');
     let (kind, number) = (parts.next(), parts.next().and_then(|n| n.parse::<i64>().ok()));
@@ -203,7 +205,11 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             std::fs::read(state.store.thumb_path(n)).ok().map(|b| ("image/png", b))
         }
         (Some("image"), Some(n)) => {
-            std::fs::read(state.store.image_path(n)).ok().map(|b| ("image/png", b))
+            let path = state.store.output_path(n);
+            path.ok().and_then(|p| std::fs::read(p).ok()).map(|b| ("image/png", b))
+        }
+        (Some("original"), Some(n)) => {
+            std::fs::read(state.store.original_path(n)).ok().map(|b| ("image/png", b))
         }
         _ => None,
     };
@@ -240,13 +246,26 @@ fn build_tray(app: &AppHandle) -> Result<()> {
     tray.on_menu_event(|app, event| {
         let id = event.id().as_ref();
         if id == "quit" {
-            app.exit(0);
+            quit(app);
         } else if let Some((action, ..)) = ACTIONS.iter().find(|a| a.1 == id) {
             perform(app, *action);
         }
     })
     .build(app)?;
     Ok(())
+}
+
+/// 編集中の内容を保存してから終了する。
+fn quit(app: &AppHandle) {
+    if !windows::flush_editor(app) {
+        return app.exit(0);
+    }
+    // 画面側が応答しなくても終了できるようにする
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        app.exit(0);
+    });
 }
 
 fn register_shortcuts(app: &AppHandle) {
@@ -281,6 +300,12 @@ pub fn run() {
             commands::copy_shot,
             commands::save_shot,
             commands::copy_text,
+            commands::load_edits,
+            commands::save_edits,
+            commands::clear_edits,
+            commands::open_editor,
+            commands::editor_target,
+            commands::editor_flushed,
             commands::start_capture,
             commands::status,
             commands::request_access,
@@ -312,6 +337,7 @@ pub fn run() {
                 next_session: AtomicU64::new(1),
                 preview: Mutex::default(),
                 failed_shortcuts: Mutex::default(),
+                editing: Mutex::default(),
             });
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;

@@ -1,5 +1,6 @@
 body { display: flex; flex-direction: column; gap: 10px; padding: 11px; }
 #picture {
+  position: relative;
   flex: 1;
   min-height: 0;
   border-radius: 12px;
@@ -12,3 +13,4 @@ img { display: block; width: 100%; height: 100%; object-fit: contain; }
 #actions { display: flex; gap: 6px; }
 #actions button { flex: 1; padding: 0; }
 body:not(.mac) { background: var(--panel); }
+#close { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; padding: 0; border-radius: 12px; background: rgb(20 22 26 / 0.7); color: #fff; font-size: 15px; line-height: 24px; }

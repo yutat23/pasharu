@@ -61,7 +61,7 @@ pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> Comman
 
 #[tauri::command(async)]
 pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
-    let image = image::open(state.store.image_path(id)).map_err(text)?.to_rgba8();
+    let image = image::open(state.store.output_path(id).map_err(text)?).map_err(text)?.to_rgba8();
     crate::copy_image(&image).map_err(text)
 }
 
@@ -77,8 +77,55 @@ pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64) -> CommandResu
         .add_filter("PNG", &["png"])
         .blocking_save_file();
     let Some(path) = chosen else { return Ok(false) };
-    std::fs::copy(state.store.image_path(id), path.into_path().map_err(text)?).map_err(text)?;
+    let source = state.store.output_path(id).map_err(text)?;
+    std::fs::copy(source, path.into_path().map_err(text)?).map_err(text)?;
     Ok(true)
+}
+
+#[tauri::command(async)]
+pub fn load_edits(state: State<AppState>, id: i64) -> CommandResult<Option<String>> {
+    state.store.edits(id).map_err(text)
+}
+
+/// 本文は、画像 ID（8 バイト）、JSON の長さ（4 バイト）、JSON、PNG の順。数値はリトルエンディアン。
+/// 大きな画像を JSON に変換せずに受け取るため、独自の並びにしている。
+#[tauri::command(async)]
+pub fn save_edits(app: AppHandle, state: State<AppState>, request: tauri::ipc::Request) -> CommandResult<()> {
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("編集内容の形式が正しくありません".into());
+    };
+    let (id, edits, png) = parse_edits(body).ok_or("編集内容の形式が正しくありません")?;
+    changed(&app, state.store.save_edits(id, edits, png))
+}
+
+fn parse_edits(body: &[u8]) -> Option<(i64, &str, &[u8])> {
+    let (id, rest) = body.split_first_chunk::<8>()?;
+    let (length, rest) = rest.split_first_chunk::<4>()?;
+    let (json, png) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+    Some((i64::from_le_bytes(*id), std::str::from_utf8(json).ok()?, png))
+}
+
+#[tauri::command(async)]
+pub fn clear_edits(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
+    changed(&app, state.store.clear_edits(id))
+}
+
+#[tauri::command(async)]
+pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
+    *lock(&state.editing) = Some(id);
+    windows::show_editor(&app).map_err(text)
+}
+
+/// 編集画面で開く画像。
+#[tauri::command]
+pub fn editor_target(state: State<AppState>) -> Option<i64> {
+    *lock(&state.editing)
+}
+
+/// 終了の前に、編集画面の保存が終わったことを伝える。
+#[tauri::command]
+pub fn editor_flushed(app: AppHandle) {
+    app.exit(0);
 }
 
 /// ファイル名に使えない文字を置き換える。
@@ -177,6 +224,19 @@ pub fn close_preview(window: WebviewWindow) -> CommandResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn 編集内容の本文を読み取る() {
+        let json = r#"{"a":"文字"}"#;
+        let mut body = 7i64.to_le_bytes().to_vec();
+        body.extend((json.len() as u32).to_le_bytes());
+        body.extend(json.as_bytes());
+        body.extend(b"PNG");
+        assert_eq!(super::parse_edits(&body), Some((7, json, &b"PNG"[..])));
+        for end in [0, 7, 11, 15] {
+            assert_eq!(super::parse_edits(&body[..end]), None);
+        }
+    }
+
     #[test]
     fn ファイル名に使えない文字を置き換える() {
         assert_eq!(super::file_name("a/b:c 予約?"), "a_b_c 予約_");
