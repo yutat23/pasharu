@@ -9,6 +9,7 @@ import { layout } from './edit/layout';
 import { frameControls } from './edit/frame-controls';
 import { layerList } from './edit/layers';
 import { restyle, type Style } from './edit/appearance';
+import { guideTargets, type Guides } from './edit/guides';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -108,13 +109,16 @@ let history = new m.History(m.emptyDoc());
 let tool: Tool = 'select';
 let selected = new Set<number>();
 let marquee: Rect | null = null;
+let guides: Guides = {};
+let snap = localStorage.getItem('pasharu.snap') !== 'off';
 let copiedItems: m.Item[] = [];
 let panning = false;
 let view = { x: 0, y: 0, scale: 1 };
 let fitted = true;
 /** 入力中の文字 */
 let typing: { id: number; before: m.Doc } | null = null;
-let drag: ((p: Point, square: boolean) => void) | null = null;
+type Drag = (p: Point, square: boolean, free: boolean) => void;
+let drag: Drag | null = null;
 let endDrag: (() => void) | null = null;
 
 const selectedItems = () => history.doc.items.filter((i) => selected.has(i.id) && m.editable(i));
@@ -328,6 +332,26 @@ function drawSelection() {
     ctx.fillRect(r.x, r.y, r.width, r.height);
     ctx.strokeRect(r.x, r.y, r.width, r.height);
   }
+  if (guides.x !== undefined || guides.y !== undefined) {
+    const r = screenRect(region());
+    ctx.save();
+    ctx.strokeStyle = '#ff237d';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    if (guides.x !== undefined) {
+      const x = view.x + guides.x * view.scale;
+      ctx.moveTo(x, r.y);
+      ctx.lineTo(x, r.y + r.height);
+    }
+    if (guides.y !== undefined) {
+      const y = view.y + guides.y * view.scale;
+      ctx.moveTo(r.x, y);
+      ctx.lineTo(r.x + r.width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawCrop(crop: Rect) {
@@ -536,6 +560,10 @@ function buildInspector() {
     aside.append(el('div', { className: 'pair' }, reset, el('button', { className: 'primary', textContent: '完了', onclick: () => setTool('select') })));
   } else {
     aside.replaceChildren(el('h2', { textContent: '画像' }));
+    const guideToggle = el('button', { className: 'switch', id: 'guide-toggle', onclick: toggleGuides });
+    guideToggle.setAttribute('role', 'switch');
+    guideToggle.setAttribute('aria-label', '位置合わせガイド');
+    guideToggle.setAttribute('aria-checked', String(snap));
     aside.append(
       ...frameControls(history.doc, fullRect(), (doc, final) => {
         styling ??= history.doc;
@@ -544,6 +572,7 @@ function buildInspector() {
         if (final) finishStyling();
         else renderHeader();
       }),
+      el('div', { className: 'row' }, '位置合わせガイド', guideToggle),
       el('p', { textContent: 'Shift ＋ クリック、またはドラッグで囲んで複数選択できます。編集は自動で保存されます。' }),
       ...(copiedItems.length ? [el('button', { textContent: '注釈を貼り付け', onclick: () => paste(copiedItems) })] : []),
       el('button', {
@@ -1151,9 +1180,9 @@ function finishText() {
 const GRAB = 9;
 const near = (a: Point, p: Point) => Math.hypot(a.x - p.x, a.y - p.y) * view.scale <= GRAB;
 
-function track(onMove: (p: Point, square: boolean) => void, before: m.Doc, onEnd: () => void = () => undefined) {
-  drag = (p, square) => {
-    onMove(p, square);
+function track(onMove: Drag, before: m.Doc, onEnd: () => void = () => undefined) {
+  drag = (p, square, free) => {
+    onMove(p, square, free);
     requestDraw();
   };
   endDrag = () => {
@@ -1169,9 +1198,17 @@ function put(changed: m.Item) {
   history.doc = exists ? m.replaceItem(doc, item) : { ...doc, items: [...doc.items, item] };
 }
 
+function toggleGuides() {
+  snap = !snap;
+  localStorage.setItem('pasharu.snap', snap ? 'on' : 'off');
+  say(snap ? '位置合わせガイドをオンにしました' : '位置合わせガイドをオフにしました');
+  renderInspector();
+}
+
 function startMove(from: Point, before: m.Doc, duplicate = false) {
   let origin = history.doc;
-  track((p, straight) => {
+  let targets: ReturnType<typeof guideTargets> | undefined;
+  track((p, straight, free) => {
     let [dx, dy] = [p.x - from.x, p.y - from.y];
     if (duplicate) {
       if (Math.hypot(dx, dy) * view.scale < 3) return;
@@ -1183,6 +1220,11 @@ function startMove(from: Point, before: m.Doc, duplicate = false) {
     if (straight) {
       if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
       else dx = 0;
+    }
+    guides = {};
+    if (snap && !free && Math.hypot(dx, dy) * view.scale > 3) {
+      if (targets === undefined) targets = guideTargets(origin, selected, region(), measureText);
+      if (targets) ({ dx, dy, guides } = targets(dx, dy, 4 / view.scale));
     }
     history.doc = moveItems(origin, selected, dx, dy);
   }, before);
@@ -1369,10 +1411,11 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
 
 canvas.addEventListener('pointermove', (e) => {
   const p = toImage(e);
-  if (drag) return drag(p, e.shiftKey);
+  if (drag) return drag(p, e.shiftKey, e.metaKey || e.ctrlKey);
   canvas.style.cursor = cursorAt(p);
 });
 function finishDrag() {
+  guides = {};
   const end = endDrag;
   drag = endDrag = null;
   end?.();
@@ -1432,6 +1475,7 @@ function showKeys() {
       list('編集と表示', [
         ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
         ['注釈の一覧', 'Q'], ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
+        ['位置合わせガイド', 'G'], ['一時的に自由に移動', command + ' + ドラッグ'],
         ['注釈をコピー', command + ' Shift C'], ['注釈を貼り付け', command + ' V'],
         ['元に戻す', command + ' Z'], ['やり直す', command + ' Shift Z'],
         ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
@@ -1482,6 +1526,7 @@ addEventListener('keydown', (e) => {
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
   else if (key === 'q') layers.toggle();
+  else if (key === 'g') toggleGuides();
   else if ((key === '[' || key === ']') && selected.size) {
     changeSelection((d) => m.reorder(d, selected, key === ']' ? 'up' : 'down'));
   }

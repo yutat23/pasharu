@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as m from '../src/edit/model.ts';
 import { restyle } from '../src/edit/appearance.ts';
+import { guideTargets } from '../src/edit/guides.ts';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from '../src/edit/arrange.ts';
 
 const measure = (t: m.TextItem) => ({ width: t.text.length * t.size, height: t.size });
@@ -264,4 +265,21 @@ test('番号の種類をリセットしても選択外の色や大きさは変�
   const d = doc(step(1), { ...step(2), size: 80, color: '#222222' });
   const next = restyle(d, new Set([1]), 'step', { label: 'kana', color: '#ffcc00', size: 44 }, { width: 400, height: 300 });
   assert.deepEqual(next.items[1], { ...d.items[1], label: 'kana' });
+});
+
+test('位置合わせは複数の外枠から最寄りの印を選び、固定した方向は動かさない', () => {
+  const d = doc(step(1), step(2), { ...step(3), x: 302, y: 130, locked: true });
+  const snap = guideTargets(d, new Set([1, 2]), { x: 0, y: 0, width: 800, height: 480 }, measure)!;
+  assert.deepEqual(snap(252, 0, 4), { dx: 250, dy: 0, guides: { x: 400, y: undefined } });
+  assert.equal(snap(100, 0, 4).dx, 102);
+  assert.equal(snap(0, 79, 4).dy, 80);
+  assert.equal(snap(0, 79, 0.5).dy, 79);
+});
+
+test('非表示の注釈に吸い付かず、隠す領域は手で決めた位置に置ける', () => {
+  const fill: m.MosaicItem = { id: 9, type: 'mosaic', x: 0, y: 0, width: 50, height: 50, mode: 'fill', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', ...common };
+  const d = doc(step(1), { ...step(2), hidden: true }, fill);
+  const area = { x: 0, y: 0, width: 800, height: 480 };
+  assert.equal(guideTargets(d, new Set([9]), area, measure), null);
+  assert.equal(guideTargets(d, new Set([1]), area, measure)!(98, 0, 4).dx, 98);
 });
