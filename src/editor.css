@@ -40,6 +40,7 @@ kbd { background: var(--fill); padding: 2px 8px; border-radius: 5px; font: inher
 #tools svg { width: 20px; height: 20px; }
 
 aside { position: absolute; right: 16px; top: 8px; width: 248px; max-height: calc(100% - 24px); overflow-y: auto; padding: 18px; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(20 30 40 / 0.14); display: flex; flex-direction: column; gap: 18px; }
+aside > * { flex: none; }
 aside h2 { margin: 0; font-size: 15px; }
 aside small { font-size: 11px; color: var(--sub); }
 .bare { padding: 0 10px; height: 24px; font-size: 12px; }

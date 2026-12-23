@@ -75,7 +75,9 @@ pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> Comman
     if windows::save_editor(&app, Some(id)).map_err(text)? == Some(id) {
         return Err("この画像を編集画面で閉じてから、完全に削除してください".into());
     }
-    changed(&app, state.store.delete_forever(id))
+    changed(&app, state.store.delete_forever(id))?;
+    crate::collect_pictures(&app);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -125,7 +127,16 @@ pub fn save_shot(window: WebviewWindow, app: AppHandle, state: State<AppState>, 
 /// 読み込んだ画像は元ファイルやクリップボードを変更せずに履歴へ追加する。
 #[tauri::command(async)]
 pub fn import_image(app: AppHandle, state: State<AppState>, clipboard: bool) -> CommandResult<Option<i64>> {
-    let (image, name) = if clipboard {
+    let Some((image, name)) = pick_image(&app, clipboard)? else { return Ok(None) };
+    let now = chrono::Local::now();
+    let name = name.unwrap_or_else(|| now.format("クリップボード %Y-%m-%d %H.%M.%S").to_string());
+    let shot = state.store.insert(&image, &name, now.timestamp_millis()).map_err(text)?;
+    app.emit("shots-changed", ()).map_err(text)?;
+    Ok(Some(shot.id))
+}
+
+fn pick_image(app: &AppHandle, clipboard: bool) -> CommandResult<Option<(image::RgbaImage, Option<String>)>> {
+    Ok(Some(if clipboard {
         (image_io::clipboard().map_err(text)?, None)
     } else {
         let picked = app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg"]).blocking_pick_file();
@@ -133,12 +144,33 @@ pub fn import_image(app: AppHandle, state: State<AppState>, clipboard: bool) -> 
         let path = path.into_path().map_err(text)?;
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         (image_io::read(&path).map_err(text)?, name)
+    }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PictureSource {
+    Clipboard,
+    File,
+    History { shot: crate::transform::Input },
+}
+
+/// 最近の画像も必ず注釈を反映した状態で取り込む。取り込み自体では履歴に別の画像を増やさない。
+#[tauri::command(async)]
+pub fn add_picture(window: WebviewWindow, source: PictureSource) -> CommandResult<Option<crate::store::Picture>> {
+    if window.label() != "editor" {
+        return Err("編集画面から画像を選んでください".into());
+    }
+    let state = window.state::<AppState>();
+    let image = match source {
+        PictureSource::History { shot } => shot.read(&state.store).map_err(text)?,
+        _ => {
+            let Some((image, _)) = pick_image(window.app_handle(), matches!(source, PictureSource::Clipboard))?
+                else { return Ok(None) };
+            image
+        }
     };
-    let now = chrono::Local::now();
-    let name = name.unwrap_or_else(|| now.format("クリップボード %Y-%m-%d %H.%M.%S").to_string());
-    let shot = state.store.insert(&image, &name, now.timestamp_millis()).map_err(text)?;
-    app.emit("shots-changed", ()).map_err(text)?;
-    Ok(Some(shot.id))
+    state.store.add_picture(image).map(Some).map_err(text)
 }
 
 #[tauri::command(async)]

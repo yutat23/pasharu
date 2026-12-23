@@ -143,12 +143,23 @@ export interface LoupeItem extends Base {
   link: boolean;
 }
 
-export type Item = TextItem | ArrowItem | RulerItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem | LoupeItem;
+export interface PictureItem extends Base, Rect {
+  type: 'picture';
+  asset: number;
+  naturalWidth: number;
+  naturalHeight: number;
+  color: string;
+  borderWidth: number;
+  radius: number;
+  keepRatio: boolean;
+}
+
+export type Item = TextItem | ArrowItem | RulerItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem | LoupeItem | PictureItem;
 export type ItemType = Item['type'];
 export const isText = (item: Item | null | undefined): item is TextItem => item?.type === 'text' || item?.type === 'bubble';
 
 export interface Doc {
-  version: 3;
+  version: 4;
   crop: Rect | null;
   items: Item[];
   frame?: Frame;
@@ -156,7 +167,7 @@ export interface Doc {
   scale?: number;
 }
 
-export const emptyDoc = (): Doc => ({ version: 3, crop: null, items: [] });
+export const emptyDoc = (): Doc => ({ version: 4, crop: null, items: [] });
 export const isEmpty = (doc: Doc) => !doc.crop && !doc.frame && (doc.scale ?? 1) === 1 && doc.items.length === 0;
 
 /** 白や黄色の上では黒、それ以外では白 */
@@ -168,12 +179,11 @@ export function readableOn(color: string): string {
 export function parseDoc(json: string | null): Doc {
   if (!json) return emptyDoc();
   const doc = JSON.parse(json) as { version: number; crop: Rect | null; items: Record<string, unknown>[] };
-  if (doc.version === 1) return { version: 3, crop: doc.crop, items: doc.items.map(upgrade) };
-  if (doc.version === 2) return { ...doc, version: 3, items: doc.items as unknown as Item[] };
+  if (doc.version === 1) return { version: 4, crop: doc.crop, items: doc.items.map(upgrade) };
   // 新しい版で作られた内容を、気付かずに壊さない
-  if (doc.version !== 3) throw new Error('新しい版の pasharu で編集された画像です');
+  if (![2, 3, 4].includes(doc.version)) throw new Error('新しい版の pasharu で編集された画像です');
   if (!('crop' in doc) || !Array.isArray(doc.items)) throw new Error('編集内容の形式が正しくありません');
-  return doc as unknown as Doc;
+  return { ...doc, version: 4, items: doc.items as unknown as Item[] };
 }
 
 /** 細かい設定がなかった版の内容に、当時と同じ見た目になる値を補う */
@@ -222,6 +232,7 @@ export const removeItem = (doc: Doc, id: number): Doc => ({ ...doc, items: doc.i
 
 /** 塗りで隠した場所を後から重ねたぼかしで上書きしない。 */
 export function layer(item: Item): number {
+  if (item.type === 'picture') return -1;
   if (item.type === 'mosaic') return item.mode === 'fill' ? (item.cover ? 4 : 1) : 0;
   return item.type === 'spot' ? 2 : 3;
 }
@@ -230,9 +241,15 @@ export const visible = (item: Item) => item.type === 'mosaic' || !item.hidden;
 export const editable = (item: Item) => visible(item) && !item.locked;
 
 /** 同じ描画順の注釈だけを動かす。番号の順序は置いた順のまま保つ。 */
-export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: 'front' | 'back' | 'up' | 'down'): Doc {
+type Direction = 'front' | 'back' | 'up' | 'down';
+export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: Direction): Doc {
   const ids = typeof selection === 'number' ? new Set([selection]) : selection;
-  const foreground = doc.items.filter((i) => layer(i) === 3);
+  // 挿入画像は常にモザイクより下で、ほかの挿入画像とだけ入れ替える。
+  return reorderLayer(reorderLayer(doc, ids, to, 3), ids, to, -1);
+}
+
+function reorderLayer(doc: Doc, ids: ReadonlySet<number>, to: Direction, level: number): Doc {
+  const foreground = doc.items.filter((i) => layer(i) === level);
   const chosen = (i: Item) => ids.has(i.id) && editable(i);
   if (!foreground.some(chosen)) return doc;
   if (to === 'front' || to === 'back') {
@@ -250,7 +267,7 @@ export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: '
     }
   }
   let index = 0;
-  return { ...doc, items: doc.items.map((i) => layer(i) === 3 ? foreground[index++]! : i) };
+  return { ...doc, items: doc.items.map((i) => layer(i) === level ? foreground[index++]! : i) };
 }
 
 const KANA = [...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン'];
@@ -503,7 +520,8 @@ export function gripsOf(item: Item, measure: Measure): { grip: Grip; at: Point }
       { grip: 'se', at: { x: r.x + r.width, y: r.y + r.height } },
     ];
   }
-  const only: Handle[] | null = isText(item) || item.type === 'step' ? ['se'] : null;
+  const only: Handle[] | null = isText(item) || item.type === 'step' ? ['se']
+    : item.type === 'picture' && item.keepRatio ? ['ne', 'nw', 'se', 'sw'] : null;
   const grips = rectGrips(boundsOf(item, measure)).filter((g) => !only || only.includes(g.grip));
   return item.type === 'bubble' ? [{ grip: 'tip', at: item.tip }, ...grips] : grips;
 }
@@ -549,6 +567,17 @@ export function dragGrip(origin: Item, grip: Grip, from: Point, to: Point, squar
     return { ...origin, size: Math.max(8, Math.round(origin.size * Math.max(0.05, (width + dx) / width))) };
   }
   if (origin.type === 'pen' || origin.type === 'marker') return origin;
+  if (origin.type === 'picture' && origin.keepRatio && !square) {
+    // 対角の角を固定し、ドラッグした距離を対角線方向に射影する。
+    const { width: w, height: h } = origin;
+    const left = grip.includes('w');
+    const top = grip.includes('n');
+    const delta = (left ? -dx : dx) * w + (top ? -dy : dy) * h;
+    const scale = Math.max(1 / Math.min(w, h), 1 + delta / (w * w + h * h));
+    const width = w * scale;
+    const height = h * scale;
+    return { ...origin, width, height, x: origin.x + (left ? w - width : 0), y: origin.y + (top ? h - height : 0) };
+  }
   // 画像の外に少しはみ出すことは許す
   const shifted = { x: origin.x + FAR / 2, y: origin.y + FAR / 2, width: origin.width, height: origin.height };
   const r = resize(shifted, grip as Handle, dx, dy, { x: FAR, y: FAR });

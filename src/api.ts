@@ -106,6 +106,8 @@ export interface OcrLine {
 }
 
 export type ImageInput = Pick<Shot, 'id' | 'editedAt'>;
+export type PictureSource = { kind: 'clipboard' | 'file' } | { kind: 'history'; shot: ImageInput };
+export interface Picture { id: number; width: number; height: number; reduced: boolean }
 export type Transform =
   | { kind: 'cut'; rows: boolean; start: number; end: number }
   | { kind: 'left' | 'right' | 'flipX' | 'flipY' }
@@ -120,6 +122,7 @@ export const api = {
   copy: (id: number) => invoke<void>('copy_shot', { id }),
   save: (id: number, jpeg = false) => invoke<boolean>('save_shot', { id, jpeg }),
   importImage: (clipboard: boolean) => invoke<number | null>('import_image', { clipboard }),
+  addPicture: (source: PictureSource) => invoke<Picture | null>('add_picture', { source }),
   transform: (input: ImageInput, op: Transform) => invoke<number>('transform_image', { input, op }),
   loadEdits: (id: number) => invoke<string | null>('load_edits', { id }),
   saveEdits: (id: number, json: string, png: Uint8Array) => invoke<void>('save_edits', packEdits(id, json, png)),
@@ -182,7 +185,7 @@ function packEdits(id: number, json: string, png: Uint8Array): Uint8Array {
  * アプリ内の画像の URL。OS によって形式が違うので Tauri に作らせる。
  * `version` に編集時刻を渡すと、編集後に古い画像が残らない
  */
-export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original' | 'video', id: number, version: number | null = null) =>
+export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original' | 'video' | 'picture', id: number, version: number | null = null) =>
   `${convertFileSrc('', 'shot')}${kind}/${id}${version ? `?v=${version}` : ''}`;
 
 export function find<T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T {

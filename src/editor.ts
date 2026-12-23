@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { api, find, imageUrl, type Font, type Shot } from './api';
+import { api, find, imageUrl, type Font, type PictureSource, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import * as m from './edit/model';
@@ -15,7 +15,7 @@ import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, ty
 import { move, resize, type Point, type Rect } from './selection';
 
 type HeadStyle = m.HeadStyle;
-type Tool = 'select' | 'crop' | m.ItemType;
+type Tool = 'select' | 'crop' | Exclude<m.ItemType, 'picture'>;
 
 const TOOLS: [Tool, string, string][] = [
   ['select', '選択', 'V'],
@@ -32,7 +32,7 @@ const TOOLS: [Tool, string, string][] = [
   ['mosaic', 'モザイク', 'M'],
   ['spot', '強調', 'S'],
 ];
-const toolName = (t: Tool) => TOOLS.find(([k]) => k === t)?.[1] ?? '';
+const toolName = (t: Tool | 'picture') => t === 'picture' ? '挿入画像' : TOOLS.find(([k]) => k === t)?.[1] ?? '';
 
 const COLORS: [string, string][] = [
   ['白', '#ffffff'],
@@ -54,6 +54,7 @@ const TEXT: Style = {
   box: false, boxColor: '#1d1d1f', boxOpacity: 100, boxPadding: 4, boxRadius: 8, shadow: false, opacity: 100,
 };
 const INITIAL: Record<m.ItemType, Style> = {
+  picture: { color: '#ffffff', radius: 0, borderWidth: 0, shadow: false, opacity: 100, keepRatio: true },
   text: TEXT,
   bubble: { ...TEXT, size: 20, outline: false, box: true, boxColor: '#0066e6', boxPadding: 9, boxRadius: 12, shadow: true },
   ruler: { width: 2, color: '#0066e6', size: 15, opacity: 100, shadow: false },
@@ -498,6 +499,45 @@ async function transform() {
   });
 }
 
+let inserting = false;
+async function insertPicture(from: PictureSource) {
+  if (!source || inserting) return false;
+  const target = source;
+  inserting = true;
+  try {
+    const picture = await api.addPicture(from);
+    if (!picture || target !== source) return false;
+    const { id, width, height } = picture;
+    const item = { ...styleFor('picture'), type: 'picture', asset: id, naturalWidth: width, naturalHeight: height } as m.PictureItem;
+    await (await import('./edit/picture')).loadPictures(target, [item]);
+    if (target !== source) return false;
+    finishDrag();
+    setTool('select');
+    const before = history.doc;
+    const r = region();
+    const scale = Math.min(1, r.width * 0.65 / width, r.height * 0.65 / height);
+    item.id = m.nextId(before);
+    item.width = Math.max(1, width * scale);
+    item.height = Math.max(1, height * scale);
+    item.x = r.x + Math.round((r.width - item.width) / 2);
+    item.y = r.y + Math.round((r.height - item.height) / 2);
+    history.doc = { ...before, items: [...before.items, item] };
+    choose(item.id);
+    commit(before);
+    if (picture.reduced) say(`大きな画像を ${width} × ${height} に縮小して取り込みました`);
+    return true;
+  } finally {
+    inserting = false;
+  }
+}
+
+async function choosePicture() {
+  if (!shot || inserting) return;
+  const id = shot.id;
+  const [module, recent] = await Promise.all([import('./edit/picture'), api.listShots(id)]);
+  if (shot?.id === id) module.choosePicture(id, recent, insertPicture);
+}
+
 // ---------- 設定
 function setTool(next: Tool) {
   finishText();
@@ -567,7 +607,7 @@ function buildInspector() {
   if (selected.size > 1) {
     const items = selectedItems();
     const mixed = items.some((i) => i.type !== items[0]?.type);
-    const targets = mixed ? items.filter((i) => m.layer(i) === 3) : items;
+    const targets = mixed ? items.filter((i) => m.layer(i) === 3 || i.type === 'picture') : items;
     const first = targets[0];
     aside.replaceChildren(
       el('h2', { textContent: `${selected.size} 個の注釈を選択中` }),
@@ -604,7 +644,9 @@ function buildInspector() {
     guideToggle.setAttribute('aria-label', '位置合わせガイド');
     guideToggle.setAttribute('aria-checked', String(snap));
     aside.append(
-      el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) }),
+      el('div', { className: 'group' },
+        el('button', { id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I）', onclick: () => run(choosePicture) }),
+        el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) })),
       ...frameControls(history.doc, fullRect(), (doc, final) => {
         styling ??= history.doc;
         history.doc = doc;
@@ -675,7 +717,8 @@ function selectionControls() {
 /** 位置と大きさを数値で決める。単位は画像のピクセル */
 function placement(item: m.Item): HTMLElement {
   const box = m.boundsOf(item, measureText);
-  const sized = item.type === 'shape' || item.type === 'mosaic' || item.type === 'spot';
+  const sized = item.type === 'shape' || item.type === 'mosaic' || item.type === 'spot' || item.type === 'picture';
+  const fixed = item.type === 'picture' && item.keepRatio;
   const field = (label: string, id: string, value: number, apply: (n: number) => m.Item, min = -99999) =>
     numberField(label, id, value, min, (n) => {
       const before = history.doc;
@@ -693,8 +736,8 @@ function placement(item: m.Item): HTMLElement {
       field('Y', 'p-y', box.y, (n) => m.translate(item, 0, n - box.y)),
       ...(sized
         ? [
-            field('幅', 'p-w', box.width, (n) => ({ ...item, width: n }), 1),
-            field('高さ', 'p-h', box.height, (n) => ({ ...item, height: n }), 1),
+            field('幅', 'p-w', box.width, (n) => ({ ...item, width: n, height: fixed ? Math.max(1, box.height * n / box.width) : box.height }), 1),
+            field('高さ', 'p-h', box.height, (n) => ({ ...item, height: n, width: fixed ? Math.max(1, box.width * n / box.height) : box.width }), 1),
           ]
         : []),
     ),
@@ -979,6 +1022,19 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
           : '記号は連番に数えません。N キーで連番に戻れます。'),
       ];
     }
+    case 'picture':
+      return [
+        toggle('縦横比を固定', 'keepRatio'),
+        slider('角の丸さ', 'radius', 0, 120),
+        slider('枠の太さ', 'borderWidth', 0, 24),
+        ...(current.borderWidth ? [swatches('枠の色', 'color')] : []),
+        shadow(), opacity(),
+        ...(item?.type === 'picture' && !batch ? [el('button', {
+          textContent: `原寸に戻す（${item.naturalWidth} × ${item.naturalHeight}）`,
+          onclick: () => changeSelection((d) => m.replaceItem(d, { ...item, width: item.naturalWidth, height: item.naturalHeight })),
+        })] : []),
+        note('四隅をドラッグして大きさを変えます。Shift を押すと縦横比を自由に変えられます。隠す加工は画像の手前に表示されます。'),
+      ];
     case 'loupe':
       return [
         slider('倍率', 'zoom', 110, 800, '%'),
@@ -1137,6 +1193,19 @@ function copySelection() {
 
 function paste(items: m.Item[]) {
   if (!items.length || !source) return;
+  const target = source;
+  if (items.some((i) => i.type === 'picture' && !target.pictures.has(i.asset))) {
+    if (inserting) return;
+    inserting = true;
+    return void run(async () => {
+      try {
+        await (await import('./edit/picture')).loadPictures(target, items);
+        if (source === target) paste(items);
+      } finally {
+        inserting = false;
+      }
+    });
+  }
   const before = history.doc;
   if (tool === 'crop') setTool('select');
   tool = 'select';
@@ -1520,12 +1589,13 @@ function showKeys() {
       el('h2', { textContent: 'キーボードショートカット' }),
       el('button', { textContent: '閉じる', onclick: () => dialog.close() })),
     el('div', { className: 'shortcuts' },
-      list('道具', [...TOOLS.map(([, name, key]) => [name, key]), ['チェックスタンプ', 'X']]),
+      list('道具', [...TOOLS.map(([, name, key]) => [name, key]), ['チェックスタンプ', 'X'], ['画像を重ねる', 'I']]),
       list('編集と表示', [
         ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
         ['注釈の一覧', 'Q'], ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
         ['位置合わせガイド', 'G'], ['一時的に自由に移動', command + ' + ドラッグ'],
         ['注釈をコピー', command + ' Shift C'], ['注釈を貼り付け', command + ' V'],
+        ['画像を貼り付け', command + ' Shift V'],
         ['元に戻す', command + ' Z'], ['やり直す', command + ' Shift Z'],
         ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
         ['拡大・縮小', command + ' ＋ / −'], ['画像をコピー', command + ' C'],
@@ -1564,7 +1634,8 @@ addEventListener('keydown', (e) => {
     else if (key === 'p') pinButton.click();
     else if (key === 'l' && selected.size) lockSelection();
     else if (key === 't' && e.shiftKey) ocrButton.click();
-    else if (key === 'v' && copiedItems.length) paste(copiedItems);
+    else if (key === 'v' && copiedItems.length && !e.shiftKey) paste(copiedItems);
+    else if (key === 'v') void run(() => insertPicture({ kind: 'clipboard' }));
     else if (key === 's') (e.shiftKey ? jpegButton : saveButton).click();
     else if (key === '0') fit();
     else if (key === '=' || key === '+' || key === ';') zoomAt(middle, 1.25);
@@ -1581,6 +1652,7 @@ addEventListener('keydown', (e) => {
     setTool('step');
   }
   else if (key === 'k' && !e.altKey) void run(transform);
+  else if (key === 'i' && !e.altKey) void run(choosePicture);
   else if (key === 'g') toggleGuides();
   else if ((key === '[' || key === ']') && selected.size) {
     changeSelection((d) => m.reorder(d, selected, key === ']' ? 'up' : 'down'));
@@ -1650,17 +1722,23 @@ async function open(id: number) {
   const [json, shots] = await Promise.all([api.loadEdits(id), api.listShots(id), image.decode()]);
   if (turn !== opening) return;
   const doc = m.parseDoc(json);
+  const nextSource = sourceOf(image);
+  if (doc.items.some((i) => i.type === 'picture')) {
+    await (await import('./edit/picture')).loadPictures(nextSource, doc.items);
+    if (turn !== opening) return;
+  }
   await flush();
   if (turn !== opening) return;
   const next = shots.find((s) => s.id === id);
   if (!next) throw new Error('画像が見つかりません');
   if (next.trashed) throw new Error('ごみ箱の画像は元に戻してから編集してください');
   document.querySelector<HTMLDialogElement>('#transform[open]')?.close();
+  document.querySelector<HTMLDialogElement>('#pictures[open]')?.close();
   document.querySelector<HTMLDialogElement>('#redact[open]')?.close();
   document.querySelector<HTMLDialogElement>('dialog.ocr[open]')?.close();
   refreshing++;
   shot = next;
-  source = sourceOf(image);
+  source = nextSource;
   history = new m.History(doc);
   tool = 'select';
   choose(null);

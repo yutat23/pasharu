@@ -28,7 +28,8 @@ export function measureText(item: TextItem): { width: number; height: number } {
   };
 }
 
-let layer: HTMLCanvasElement | null = null;
+// ルーペの中で挿入画像を合成することがあるので、両者の作業領域を分ける。
+const layers: HTMLCanvasElement[] = [];
 
 /**
  * 不透明度や影を、描いたもの全体にまとめてかける。
@@ -48,7 +49,7 @@ function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, b
   const width = Math.min(ctx.canvas.width + edge, Math.ceil((area.x + area.width) * t.a + t.e)) - x;
   const height = Math.min(ctx.canvas.height + edge, Math.ceil((area.y + area.height) * t.d + t.f)) - y;
   if (width <= 0 || height <= 0) return;
-  layer ??= document.createElement('canvas');
+  const layer = layers[item.type === 'picture' ? 1 : 0] ??= document.createElement('canvas');
   // 大きさを変えると作り直しになるので、きりのよい大きさにそろえる
   const [w, h] = [Math.ceil(width / 128) * 128, Math.ceil(height / 128) * 128];
   if (layer.width !== w || layer.height !== h) Object.assign(layer, { width: w, height: h });
@@ -68,6 +69,7 @@ function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, b
     ctx.shadowOffsetY = blur * 0.25 * t.a;
   }
   ctx.drawImage(layer, 0, 0, width, height, x, y, width, height);
+  if (w * h > 4_000_000) layer.width = 0;
 }
 
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, width: r.width + by * 2, height: r.height + by * 2 });
@@ -94,6 +96,8 @@ function extentOf(item: Item): Rect {
       return grow(bounds, item.width * 4);
     case 'shape':
       return grow(bounds, Math.max(item.lineWidth, 2) * 4);
+    case 'picture':
+      return grow(bounds, item.borderWidth / 2 + 1);
     case 'step':
       return grow(bounds, item.size * 0.5);
     case 'loupe': {
@@ -551,6 +555,8 @@ export interface Source {
   image: HTMLImageElement;
   width: number;
   height: number;
+  pictures: Map<number, HTMLImageElement>;
+  placed: m.PictureItem[];
   /** 縮小済みのモザイクの控え。元画像ごとに持つ */
   blocks: Map<string, HTMLCanvasElement>;
 }
@@ -559,6 +565,8 @@ export const sourceOf = (image: HTMLImageElement): Source => ({
   image,
   width: image.naturalWidth,
   height: image.naturalHeight,
+  pictures: new Map(),
+  placed: [],
   blocks: new Map(),
 });
 
@@ -576,6 +584,8 @@ function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
   full.height = r.height;
   const fullCtx = full.getContext('2d', { willReadFrequently: true })!;
   fullCtx.drawImage(source.image, -r.x, -r.y);
+  fullCtx.translate(-r.x, -r.y);
+  drawPictures(fullCtx, source);
   const input = fullCtx.getImageData(0, 0, r.width, r.height).data;
   full.width = 0;
   const out = document.createElement('canvas');
@@ -646,12 +656,44 @@ function isolated(ctx: Ctx, draw: () => void) {
   ctx.restore();
 }
 
+function drawPictures(ctx: Ctx, source: Source) {
+  for (const item of source.placed) {
+    const image = source.pictures.get(item.asset);
+    if (!image) throw new Error('重ねた画像を読み込めませんでした');
+    isolated(ctx, () => {
+      const draw = (c: Ctx) => {
+        c.beginPath();
+        roundRect(c, item, item.radius);
+        isolated(c, () => {
+          if (item.radius > 0) c.clip();
+          c.drawImage(image, item.x, item.y, item.width, item.height);
+        });
+        if (item.borderWidth > 0) {
+          setLine(c, item.color, item.borderWidth);
+          c.stroke();
+        }
+      };
+      if (item.shadow || item.borderWidth) compose(ctx, item, Math.min(18, item.width / 10), draw);
+      else {
+        ctx.globalAlpha = item.opacity / 100;
+        draw(ctx);
+      }
+    });
+  }
+}
+
 /** 元画像と、隠す処理。注釈はこの上に重ねる */
 function drawBase(ctx: Ctx, source: Source, doc: Doc, smooth = true) {
   isolated(ctx, () => {
     ctx.imageSmoothingEnabled = smooth;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(source.image, 0, 0);
+    if (source.placed.length) {
+      ctx.beginPath();
+      ctx.rect(0, 0, source.width, source.height);
+      ctx.clip();
+      drawPictures(ctx, source);
+    }
   });
   // 塗りは最後に描く。ルーペの中でも、重なったぼかしから元の情報を見せない。
   for (const fill of [false, true]) {
@@ -664,6 +706,14 @@ function drawBase(ctx: Ctx, source: Source, doc: Doc, smooth = true) {
 /** 編集画面と書き出しで同じ枠を使う。切り抜きの外側は余白にも写さない */
 export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
   const { frame } = doc;
+  if (source.pictures.size) {
+    const placed = doc.items.filter((i): i is m.PictureItem => i.type === 'picture' && !i.hidden);
+    if (placed.length !== source.placed.length || placed.some((item, i) => item !== source.placed[i])) {
+      for (const block of source.blocks.values()) block.width = 0;
+      source.blocks.clear();
+      source.placed = placed;
+    }
+  }
   ctx.save();
   if (!cropping && (frame || doc.crop)) {
     const { content, outer } = layout(doc, { x: 0, y: 0, width: source.width, height: source.height });
@@ -716,7 +766,9 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
     }
   }
   for (const item of doc.items) {
-    if (!item.hidden && item.type !== 'spot' && item.type !== 'mosaic') isolated(ctx, () => drawItem(ctx, source, doc, item));
+    if (!item.hidden && item.type !== 'spot' && item.type !== 'mosaic' && item.type !== 'picture') {
+      isolated(ctx, () => drawItem(ctx, source, doc, item));
+    }
   }
   // OCR は注釈やルーペも含めた画像を読む。元画像だけでなく仕上がりにも塗りを重ねる。
   for (const item of doc.items) {

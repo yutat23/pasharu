@@ -36,7 +36,7 @@ export function layerList(recent: HTMLElement, name: (type: ItemType) => string,
       : type === 'mosaic' ? { fill: '塗り', pixel: 'モザイク', blur: 'ぼかし' }[item.mode]
       : name(type);
     const glyph = icon(type);
-    if ('color' in item && (type !== 'mosaic' || item.mode === 'fill')) glyph.style.color = item.color;
+    if ('color' in item && type !== 'picture' && (type !== 'mosaic' || item.mode === 'fill')) glyph.style.color = item.color;
     const select = el('button', {
       id: 'layer-' + id, className: 'pick', disabled: !editable(item),
       title: item.locked ? 'ロック中' : item.hidden ? '非表示' : label,

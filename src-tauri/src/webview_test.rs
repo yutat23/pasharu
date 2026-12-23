@@ -126,6 +126,39 @@ const CUT: &str = r#"
 })();
 "#;
 
+// 動画から取り出した静止画を重ね、いったん別の画像に切り替えてから編集を再開する。
+const PICTURE: &str = r#"
+(async () => {
+  const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+    event: 'edit-test', payload
+  });
+  const query = selector => document.querySelector(selector);
+  const wait = async test => {
+    const start = performance.now();
+    while (!test()) {
+      if (performance.now() - start > 10000) throw Error(document.body.innerText.slice(-280));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  try {
+    query('#insert-picture').click();
+    await wait(() => query('#pictures [data-shot="FRAME"]'));
+    query('#pictures [data-shot="FRAME"]').click();
+    await wait(() => query('#t-keepRatio'));
+    query('nav button[title="保存のテスト"]').click();
+    await wait(() => query('header small').textContent.includes('320 × 200'));
+    query('nav button[title$="（中抜き）"]').click();
+    await wait(() => query('header small').textContent.includes('320 × 190'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }));
+    const width = query('#p-w');
+    width.value = '160';
+    width.dispatchEvent(new Event('change'));
+    if (query('#p-h').value !== '90') throw Error('挿入画像の縦横比が変わりました');
+    await report('picture');
+  } catch (e) { await report(String(e)); }
+})();
+"#;
+
 const MASK: &str = r#"
 (async () => {
   const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
@@ -429,7 +462,7 @@ pub fn run() -> Result<()> {
                         return Err(format!("録画の再生: {message}").into());
                     }
                     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                    loop {
+                    let frame_id = loop {
                         let shots = state.store.list()?;
                         if let Some(frame) = shots.iter().find(|shot| shot.id > recording) {
                             let image = image::open(state.store.original_path(frame.id))?.to_rgba8();
@@ -442,13 +475,13 @@ pub fn run() -> Result<()> {
                             {
                                 return Err(format!("切り出した画像が不正: {} {color:?}", frame.name).into());
                             }
-                            break;
+                            break frame.id;
                         }
                         if std::time::Instant::now() >= deadline {
                             return Err("録画から静止画が保存されません".into());
                         }
                         std::thread::sleep(Duration::from_millis(50));
-                    }
+                    };
                     handle
                         .get_webview_window("editor")
                         .ok_or("編集画面がありません")?
@@ -469,6 +502,24 @@ pub fn run() -> Result<()> {
                     let output = image::open(state.store.original_path(cut.id))?.to_rgba8();
                     if output.dimensions() != (320, 190) || output.get_pixel(95, 42).0 != [29, 29, 31, 255] {
                         return Err("加工後の塗りつぶしが一致しません".into());
+                    }
+                    handle
+                        .get_webview_window("editor")
+                        .ok_or("編集画面がありません")?
+                        .eval(PICTURE.replace("FRAME", &frame_id.to_string()))?;
+                    let value = wait.recv_timeout(Duration::from_secs(40))?;
+                    let message = serde_json::from_str::<String>(&value)?;
+                    if message != "picture" {
+                        return Err(format!("画像の挿入: {message}").into());
+                    }
+                    windows::save_editor(&handle, Some(cut.id))?;
+                    let composed = image::open(state.store.output_path(cut.id)?)?.to_rgba8();
+                    let center = composed.get_pixel(160, 95).0;
+                    if center[2] < 150
+                        || center[0] > 100
+                        || composed.get_pixel(236, 95) != output.get_pixel(236, 95)
+                    {
+                        return Err(format!("重ねた画像の画素が一致しません {center:?}").into());
                     }
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
                     crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, true)?;

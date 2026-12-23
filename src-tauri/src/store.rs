@@ -1,6 +1,8 @@
 //! 画像・録画はファイル、履歴の情報は SQLite に置く。
 
 mod files;
+mod pictures;
+pub use pictures::Picture;
 
 use self::files::Change;
 use std::path::{Path, PathBuf};
@@ -49,12 +51,13 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
-        for sub in ["images", "thumbs", "edited", "videos"] {
+        for sub in ["images", "thumbs", "edited", "videos", "pictures"] {
             std::fs::create_dir_all(dir.join(sub))?;
         }
         let conn = Connection::open(dir.join("history.db"))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS shots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -68,7 +71,11 @@ impl Store {
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         migrate(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), dir: dir.to_owned() })
+        let store = Self { conn: Mutex::new(conn), dir: dir.to_owned() };
+        if let Err(e) = store.collect_pictures(|| false) {
+            eprintln!("pasharu: 未使用の画像の整理に失敗しました: {e}");
+        }
+        Ok(store)
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -293,6 +300,7 @@ impl Store {
         if changed != 1 {
             return Err("編集する画像が見つかりません".into());
         }
+        pictures::link(&tx, id, edits)?;
         files::commit(tx, &self.dir, [
             (self.edited_path(id), output),
             (self.thumb_path(id), Change::Replace(&thumb)),
@@ -319,6 +327,20 @@ fn migrate(conn: &Connection) -> Result<()> {
              ALTER TABLE shots ADD COLUMN fps INTEGER;
              ALTER TABLE shots ADD COLUMN video_bytes INTEGER;
              PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
+    if version < 3 {
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE pictures (id INTEGER PRIMARY KEY AUTOINCREMENT);
+             CREATE TABLE shot_pictures (
+                 shot_id INTEGER NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+                 picture_id INTEGER NOT NULL REFERENCES pictures(id),
+                 PRIMARY KEY (shot_id, picture_id)
+             ) WITHOUT ROWID;
+             CREATE INDEX picture_users ON shot_pictures(picture_id);
+             PRAGMA user_version = 3;
              COMMIT;",
         )?;
     }

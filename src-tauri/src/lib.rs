@@ -281,7 +281,17 @@ pub(crate) fn copy_image(image: &RgbaImage) -> Result<()> {
     Ok(())
 }
 
-/// `shot://localhost/{frame|thumb|image|original|video}/{番号}` で画像や録画を返す。
+fn collect_pictures(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if let Err(e) = state.store.collect_pictures(|| app.get_webview_window("editor").is_some()) {
+            eprintln!("pasharu: 未使用の画像の整理に失敗しました: {e}");
+        }
+    });
+}
+
+/// `shot://localhost/{frame|thumb|image|original|picture|video}/{番号}` で画像や録画を返す。
 fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let mut parts = request.uri().path().trim_start_matches('/').split('/');
     let (kind, number) = (parts.next(), parts.next().and_then(|n| n.parse::<i64>().ok()));
@@ -310,6 +320,9 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         }
         (Some("original"), Some(n)) => {
             std::fs::read(state.store.original_path(n)).ok().map(|b| ("image/png", b))
+        }
+        (Some("picture"), Some(n)) => {
+            std::fs::read(state.store.picture_path(n)).ok().map(|b| ("image/png", b))
         }
         _ => None,
     };
@@ -409,6 +422,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::copy_shot,
             commands::save_shot,
             commands::import_image,
+            commands::add_picture,
             transform::transform_image,
             commands::copy_text,
             ocr::recognize_text,
@@ -469,6 +483,9 @@ pub fn run() {
                 let _ = window.hide();
                 let _ = window.emit_to("library", "library-visible", false);
                 idle::schedule(window.app_handle(), idle::Group::Library);
+            }
+            if window.label() == "editor" && matches!(event, WindowEvent::Destroyed) {
+                collect_pictures(window.app_handle());
             }
             if window.label().starts_with("scroll-") {
                 if let WindowEvent::CloseRequested { api, .. } = event {

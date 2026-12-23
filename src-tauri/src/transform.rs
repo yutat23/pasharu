@@ -42,7 +42,7 @@ impl Input {
         Ok(shot)
     }
 
-    fn read(self, store: &Store) -> Result<RgbaImage> {
+    pub(crate) fn read(self, store: &Store) -> Result<RgbaImage> {
         // プレビューと違う画像（とくに塗りつぶし前の画像）を加工しない。
         let image = image_io::read(&store.output_path(self.id)?)?;
         let shot = self.check(store)?;

@@ -15,6 +15,7 @@ export const ICONS = {
   ruler: 'M3 14L14 3l7 7-11 11zM6 11l3 3m0-6 2 2m1-5 3 3',
   arrow: 'M5 19L19 5M9 5h10v10',
   shape: 'M4 5h16v14H4z',
+  picture: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M14 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0',
   pen: 'M4 20l1-5L16 4l4 4L9 19z',
   marker: 'M9 13l7-9 4 3-6 9-4 1zM9 13l1 4-3 3H4zM13 21h8',
   step: 'M12 3a9 9 0 100 18 9 9 0 000-18M10 9l2-1v8',

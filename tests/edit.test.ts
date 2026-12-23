@@ -111,7 +111,8 @@ test('元に戻す、やり直す', () => {
   assert.equal(h.canRedo, false);
 });
 test('新しい版の編集内容は開かない', () => {
-  assert.throws(() => m.parseDoc('{"version":4,"crop":null,"items":[]}'));
+  assert.throws(() => m.parseDoc('{"version":5,"crop":null,"items":[]}'));
+  assert.deepEqual(m.parseDoc('{"version":3,"crop":null,"items":[]}'), m.emptyDoc());
   assert.throws(() => m.parseDoc('{"version":3,"items":[]}'));
   assert.deepEqual(m.parseDoc(null), m.emptyDoc());
 });
@@ -129,7 +130,7 @@ test('細かい設定がなかった版の編集を、同じ見た目で引き�
   };
   const { version, items } = m.parseDoc(JSON.stringify(old));
   const [text, shape, marker, step, spot] = items as any[];
-  assert.equal(version, 3);
+  assert.equal(version, 4);
   assert.deepEqual([text.box, text.boxColor, text.outline, text.boxRadius, text.lineHeight, 'decoration' in text], [true, '#e5342b', false, 10, 140, false]);
   assert.deepEqual([shape.radius, shape.fillColor, shape.fillOpacity], [8, '#0066e6', 100]);
   assert.equal(marker.opacity, 45);
@@ -323,4 +324,40 @@ test('非表示の注釈に吸い付かず、隠す領域は手で決めた位�
   const area = { x: 0, y: 0, width: 800, height: 480 };
   assert.equal(guideTargets(d, new Set([9]), area, measure), null);
   assert.equal(guideTargets(d, new Set([1]), area, measure)!(98, 0, 4).dx, 98);
+});
+
+const picture = (id: number): m.PictureItem => ({
+  id, type: 'picture', asset: 88, naturalWidth: 400, naturalHeight: 200,
+  x: 80, y: 40, width: 200, height: 100, color: '#ffffff', borderWidth: 0, radius: 0, keepRatio: true, ...common,
+});
+test('挿入画像は対角を固定したまま比率を保ち、Shift で自由に変えられる', () => {
+  const item = picture(11);
+  const at = { x: 80, y: 40 };
+  const to = { x: -20, y: 40 };
+  assert.equal(m.gripsOf(item, measure).length, 4);
+  assert.equal(m.gripsOf({ ...item, keepRatio: false }, measure).length, 8);
+  const drag = (free: boolean) => m.boundsOf(m.dragGrip(item, 'nw', at, to, free, measure), measure);
+  assert.deepEqual(drag(false), { x: 0, y: 0, width: 280, height: 140 });
+  assert.deepEqual(drag(true), { x: -20, y: 40, width: 300, height: 100 });
+  const tiny = m.boundsOf(m.dragGrip(item, 'nw', at, { x: 900, y: 900 }, false, measure), measure);
+  assert.deepEqual(tiny, { x: 278, y: 139, width: 2, height: 1 });
+});
+
+test('挿入画像を手前に動かしても塗りは常に上に残り、元の参照を共有して貼り付けられる', () => {
+  const fill: m.MosaicItem = { ...common, type: 'mosaic', id: 2, x: 100, y: 50, width: 20, height: 20,
+    shape: 'rect', mode: 'fill', color: '#000000', strength: 12, radius: 0 };
+  const before = doc(picture(1), fill, picture(3), step(4));
+  const after = m.reorder(before, 1, 'front');
+  assert.deepEqual(after.items.map(i => i.id), [3, 2, 1, 4]);
+  assert.equal(m.itemAt(after, { x: 106, y: 54 }, 1, measure), fill);
+  assert.equal(m.itemAt(after, { x: 152, y: 60 }, 1, measure)?.id, 1);
+  const history = new m.History(before);
+  history.doc = pasteItems(after, [picture(1)], { x: 0, y: 0, width: 800, height: 480 }, 16, measure).doc;
+  assert.ok(history.commit(before));
+  assert.ok(history.undo());
+  assert.equal(history.doc, before);
+  assert.ok(history.redo());
+  const copy = m.parseDoc(JSON.stringify(history.doc)).items.at(-1) as m.PictureItem;
+  assert.equal(copy.asset, 88);
+  assert.equal(copy.id, 5);
 });
