@@ -4,6 +4,8 @@ pub mod clip;
 #[cfg(any(target_os = "macos", windows))]
 pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
+mod highlight;
+#[cfg(any(target_os = "macos", windows))]
 mod reader;
 #[cfg(any(target_os = "macos", windows))]
 mod resize;
@@ -47,6 +49,8 @@ pub struct Status {
 pub struct Options {
     fps: u32,
     cursor: bool,
+    #[serde(default)]
+    highlight: bool,
     max_height: u32,
     limit_seconds: Option<u64>,
 }
@@ -57,6 +61,7 @@ impl Default for Options {
         Self {
             fps: 30,
             cursor: true,
+            highlight: false,
             max_height: 1080,
             limit_seconds: None,
         }

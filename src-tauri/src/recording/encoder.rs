@@ -21,6 +21,8 @@ extern "C" {
     fn pasharu_video_cursor_area(handle: *mut c_void, x: i32, y: i32, width: u32, height: u32);
     #[cfg(windows)]
     fn pasharu_video_cursor_changed(handle: *mut c_void, update: i32) -> i32;
+    #[cfg(windows)]
+    fn pasharu_video_cursor_point(handle: *mut c_void, x: *mut i32, y: *mut i32) -> i32;
 }
 
 pub struct Encoder {
@@ -87,6 +89,13 @@ impl Encoder {
     }
 
     #[cfg(windows)]
+    pub fn cursor_point(&self) -> Option<(i32, i32)> {
+        let (mut x, mut y) = (0, 0);
+        let visible = unsafe { pasharu_video_cursor_point(self.handle.as_ptr(), &mut x, &mut y) };
+        (visible != 0).then_some((x, y))
+    }
+
+    #[cfg(windows)]
     pub fn cursor_moved(&self, since: Duration) -> bool {
         since >= self.interval && unsafe { pasharu_video_cursor_changed(self.handle.as_ptr(), 0) != 0 }
     }
@@ -146,6 +155,10 @@ mod tests {
         }
         assert!(encoder.cursor_moved(Duration::from_secs(1)));
         encoder.sample_cursor();
+        let mut after = [0; 2];
+        if unsafe { GetCursorPos(&mut after) } != 0 && pos == after {
+            assert_eq!(encoder.cursor_point(), Some((x, y)));
+        }
     }
 
     #[test]

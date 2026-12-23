@@ -15,6 +15,7 @@ pub struct Spec {
     pub size: (u32, u32),
     pub fps: u32,
     pub cursor: bool,
+    pub highlight: bool,
     pub limit: Option<Duration>,
 }
 
@@ -23,6 +24,7 @@ impl Spec {
         let Options {
             fps,
             cursor,
+            highlight,
             max_height,
             limit_seconds,
         } = options;
@@ -63,6 +65,7 @@ impl Spec {
             size,
             fps,
             cursor,
+            highlight: cursor && highlight,
             limit: limit_seconds.map(Duration::from_secs),
         })
     }

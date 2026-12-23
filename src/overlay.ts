@@ -24,7 +24,7 @@ const scrollMode = find<HTMLButtonElement>('#scroll');
 const fps = find<HTMLButtonElement>('#fps');
 const quality = find<HTMLButtonElement>('#quality');
 const limit = find<HTMLSelectElement>('#limit');
-const cursor = find<HTMLButtonElement>('#cursor');
+const cursor = find<HTMLSelectElement>('#cursor');
 const full = find<HTMLButtonElement>('#full');
 const hint = find('span', bar);
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
@@ -51,7 +51,6 @@ const shootLabel: Record<PhotoOutput, string> = {
   copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ',
 };
 let rate: 15 | 30 = 30;
-let showCursor = true;
 let maxHeight: 720 | 1080 = 1080;
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
@@ -80,8 +79,6 @@ function renderBar() {
   edit.hidden = recording || scrolling || photo.output === 'edit';
   fps.hidden = full.hidden = cursor.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
-  cursor.setAttribute('aria-pressed', String(showCursor));
-  cursor.textContent = showCursor ? 'ポインターあり' : 'ポインターなし';
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
   shoot.title = recording || scrolling ? 'Enter で開始' : 'Enter で確定 · ' + (mac ? '⌘C' : 'Ctrl+C') + ' でコピーのみ';
@@ -205,7 +202,8 @@ async function finish(output: PhotoOutput | null = null) {
   done = true;
   if (scrolling) await api.startScroll(session, index, normalized(rect));
   else if (recording) await api.startRecording(session, index, normalized(rect), {
-    fps: rate, cursor: showCursor, maxHeight, limitSeconds: Number(limit.value) || null,
+    fps: rate, cursor: cursor.value !== 'off', highlight: cursor.value === 'ring',
+    maxHeight, limitSeconds: Number(limit.value) || null,
   });
   else await api.finishRegion(session, index, normalized(rect), target, output);
 }
@@ -313,7 +311,7 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
-  if (done || modal?.open || e.target === limit) return;
+  if (done || modal?.open || e.target === limit || e.target === cursor) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
   else if (e.key.toLowerCase() === 'w' && !e.altKey && !e.metaKey && !e.ctrlKey) void specifySize();
@@ -370,11 +368,9 @@ fps.addEventListener('click', () => {
   localStorage.setItem('record-fps', String(rate));
   render();
 });
-cursor.addEventListener('click', () => {
+cursor.addEventListener('change', () => {
   cursor.blur();
-  showCursor = !showCursor;
-  localStorage.setItem('record-cursor', showCursor ? 'on' : 'off');
-  render();
+  localStorage.setItem('record-cursor', cursor.value);
 });
 find('#cancel').addEventListener('click', cancel);
 void listen<{ session: number; mode: string }>('overlay-special', ({ payload }) => {
@@ -424,7 +420,8 @@ async function begin({ id, mode, mac: isMac, photo: settings }: Overlay) {
   maxHeight = localStorage.getItem('record-quality') === '720' ? 720 : 1080;
   // 前の録画の設定で意図せず止まらないよう、時間指定は毎回リセットする。
   limit.value = '0';
-  showCursor = localStorage.getItem('record-cursor') !== 'off';
+  const pointerMode = localStorage.getItem('record-cursor');
+  cursor.value = pointerMode === 'off' || pointerMode === 'ring' ? pointerMode : 'on';
   reset();
   if (mode === 'window') void setPicking(true);
   shot.src = `${imageUrl('frame', index)}?session=${id}`;

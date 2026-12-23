@@ -21,7 +21,11 @@
       <button id="precise" title="位置と大きさを指定（W）">数値指定</button>
       <button id="quality" title="録画サイズの上限を切り替え（小さな範囲は拡大しません）" hidden>最大 1080p</button>
       <button id="fps" title="録画のフレームレートを切り替え" hidden>30 fps</button>
-      <button id="cursor" title="マウスポインターを録画に含める" aria-label="マウスポインターを録画に含める" hidden>ポインター</button>
+      <select id="cursor" title="録画中のマウスポインター" aria-label="録画中のマウスポインター" hidden>
+        <option value="on">ポインターあり</option>
+        <option value="ring">黄色の輪で強調</option>
+        <option value="off">ポインターなし</option>
+      </select>
       <select id="limit" title="自動停止（一時停止の時間を除く）" aria-label="録画の自動停止" hidden>
         <option value="0">自動停止なし</option>
         <option value="10">10 秒で停止</option>

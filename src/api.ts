@@ -78,6 +78,7 @@ export interface Recording {
 export interface RecordingOptions {
   fps: 15 | 30;
   cursor: boolean;
+  highlight: boolean;
   maxHeight: 720 | 1080;
   limitSeconds: number | null;
 }

@@ -53,14 +53,18 @@ mod imp {
     }
 
     pub fn cursor(_app: &AppHandle) -> (f64, f64) {
+        cursor_position().unwrap_or_default()
+    }
+
+    pub fn cursor_position() -> Option<(f64, f64)> {
         unsafe {
             let event = CGEventCreate(std::ptr::null());
             if event.is_null() {
-                return (0.0, 0.0);
+                return None;
             }
             let p = CGEventGetLocation(event);
             CFRelease(event);
-            (p.x, p.y)
+            Some((p.x, p.y))
         }
     }
 

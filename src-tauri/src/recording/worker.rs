@@ -8,6 +8,7 @@ use xcap::FrameBufferPool;
 
 use super::{
     encoder::Encoder,
+    highlight::Ring,
     stream::{Source, Spec},
     Control, Phase,
 };
@@ -24,15 +25,27 @@ pub struct Saved {
 
 struct Movie {
     encoder: Encoder,
+    ring: Option<Ring>,
     elapsed: Duration,
     limit: Option<Duration>,
     preview: Option<RgbaImage>,
 }
 
 impl Movie {
-    fn write(&mut self, image: &RgbaImage, end: Duration) -> Result<()> {
-        self.encoder.write(image.as_raw(), end)?;
+    fn sample_cursor(&mut self) {
         self.encoder.sample_cursor();
+        if let Some(ring) = &mut self.ring {
+            ring.sample(&self.encoder);
+        }
+    }
+
+    fn write(&mut self, image: &mut RgbaImage, end: Duration) -> Result<()> {
+        if let Some(ring) = &mut self.ring {
+            ring.apply(image, |pixels| self.encoder.write(pixels, end))?;
+        } else {
+            self.encoder.write(image.as_raw(), end)?;
+        }
+        self.sample_cursor();
         self.elapsed = end;
         Ok(())
     }
@@ -66,7 +79,7 @@ fn segment(
         }
     };
     let start = Instant::now();
-    movie.encoder.sample_cursor();
+    movie.sample_cursor();
     let base = movie.elapsed;
     let mut seconds = base.as_secs();
     notify(Phase::Recording, seconds);
@@ -78,11 +91,11 @@ fn segment(
         let end = (base + start.elapsed()).max(movie.elapsed + Duration::from_millis(1));
         // 保存する動画の長さで判定する。カウントダウンや一時停止、再開の準備は含めない。
         if let Some(limit) = movie.limit.filter(|&limit| end >= limit) {
-            movie.write(&current, limit)?;
+            movie.write(&mut current, limit)?;
             return Ok(Control::Stop);
         }
         if let Some(control) = instruction(commands) {
-            movie.write(&current, end)?;
+            movie.write(&mut current, end)?;
             return Ok(control);
         }
         if end.as_secs() != seconds {
@@ -91,7 +104,7 @@ fn segment(
         }
         match next {
             Ok(Some(image)) => {
-                movie.write(&current, end)?;
+                movie.write(&mut current, end)?;
                 pool.recycle(current.into_raw());
                 current = image;
             }
@@ -99,11 +112,11 @@ fn segment(
                 // 画面が静止しているときは、シークのために 1 秒ごとに 1 枚だけ送る。
                 let since = end.saturating_sub(movie.elapsed);
                 if since >= Duration::from_secs(1) || movie.encoder.cursor_moved(since) {
-                    movie.write(&current, end)?;
+                    movie.write(&mut current, end)?;
                 }
             }
             Err(e) => {
-                movie.write(&current, end)?;
+                movie.write(&mut current, end)?;
                 return Err(e);
             }
         }
@@ -122,6 +135,7 @@ pub fn record(
     let created = chrono::Local::now();
     let mut movie = Movie {
         encoder: Encoder::open(&path, spec.size.0, spec.size.1, spec.fps)?,
+        ring: spec.highlight.then(|| Ring::new(spec)),
         elapsed: Duration::ZERO,
         limit: spec.limit,
         preview: None,
@@ -201,6 +215,7 @@ mod tests {
         let path = dir.path().join("pause.mp4");
         let mut movie = Movie {
             encoder: Encoder::open(&path, 320, 180, 15)?,
+            ring: None,
             elapsed: Duration::ZERO,
             limit: None,
             preview: None,

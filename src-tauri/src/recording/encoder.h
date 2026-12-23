@@ -15,6 +15,7 @@ void pasharu_video_close(void *handle);
 #ifdef _WIN32
 void pasharu_video_cursor_area(void *handle, int32_t x, int32_t y, uint32_t w, uint32_t h);
 int32_t pasharu_video_cursor_changed(void *handle, int32_t update);
+int32_t pasharu_video_cursor_point(void *handle, int32_t *x, int32_t *y);
 #endif
 
 #ifdef __cplusplus

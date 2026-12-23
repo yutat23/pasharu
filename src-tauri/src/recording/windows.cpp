@@ -69,6 +69,15 @@ int32_t pasharu_video_cursor_changed(void *handle, int32_t update) {
     return changed;
 }
 
+// アイコンを描くフレームと同じ時点・同じ座標のホットスポットを返す。
+int32_t pasharu_video_cursor_point(void *handle, int32_t *x, int32_t *y) {
+    const auto &pointer = static_cast<VideoWriter *>(handle)->pointer;
+    if (!pointer.icon) return 0;
+    *x = pointer.x;
+    *y = pointer.y;
+    return 1;
+}
+
 int32_t pasharu_video_open(const uint16_t *path, uint32_t, uint32_t width,
                            uint32_t height, uint32_t fps, uint32_t bitrate, void **out) {
     std::unique_ptr<VideoWriter> video(new (std::nothrow) VideoWriter());
