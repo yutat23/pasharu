@@ -36,10 +36,12 @@ let layer: HTMLCanvasElement | null = null;
 function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, blend?: GlobalCompositeOperation) {
   if (item.opacity >= 100 && !item.shadow && !blend) return draw(ctx);
   const t = ctx.getTransform();
-  const area = extentOf(item);
+  // 影も描く範囲に含める。含めないと、影の端が四角く切れる環境がある
+  const reach = item.shadow ? blur * 2 : 0;
+  const area = grow(extentOf(item), reach);
   // 画面全体を重ねると注釈の数だけ遅くなるので、描く範囲だけの大きさにする
   // 端で切れた注釈の影が薄くならないように、影が届く分だけ外側も描く
-  const edge = item.shadow ? Math.ceil(blur * t.a * 2) : 0;
+  const edge = item.shadow ? Math.ceil(reach * t.a) : 0;
   const x = Math.max(-edge, Math.floor(area.x * t.a + t.e));
   const y = Math.max(-edge, Math.floor(area.y * t.d + t.f));
   const width = Math.min(ctx.canvas.width + edge, Math.ceil((area.x + area.width) * t.a + t.e)) - x;
@@ -67,9 +69,10 @@ function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, b
   ctx.drawImage(layer, 0, 0, width, height, x, y, width, height);
 }
 
+const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, width: r.width + by * 2, height: r.height + by * 2 });
+
 /** 線の太さや矢印の先など、はみ出す分も含めた描画範囲。影は含まない */
 function extentOf(item: Item): Rect {
-  const grow = (r: Rect, by: number) => ({ x: r.x - by, y: r.y - by, width: r.width + by * 2, height: r.height + by * 2 });
   const bounds = m.boundsOf(item, measureText);
   switch (item.type) {
     case 'text':
