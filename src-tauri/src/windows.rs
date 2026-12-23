@@ -15,14 +15,27 @@ const PREVIEW_SIZE: (f64, f64) = (304.0, 282.0);
 const PREVIEW_MARGIN: f64 = 18.0;
 
 pub fn show_library(app: &AppHandle) -> Result<()> {
+    library(app, None)
+}
+
+pub fn show_recording(app: &AppHandle, id: i64) -> Result<()> {
+    library(app, Some(id))
+}
+
+fn library(app: &AppHandle, recording: Option<i64>) -> Result<()> {
     idle::reuse(app, Group::Library);
     let window = match app.get_webview_window(LIBRARY) {
         Some(w) => {
             app.emit_to(LIBRARY, "library-visible", true)?;
+            if let Some(id) = recording {
+                app.emit_to(LIBRARY, "recording-finished", id)?;
+            }
             w
         }
         None => {
-            main_window(app, LIBRARY, "index.html", (1120.0, 740.0), (820.0, 520.0))?
+            // 長い録画中に履歴を解放した場合、イベント受信の準備ができる前なので URL で伝える。
+            let page = recording.map(|id| format!("index.html?recording={id}"));
+            main_window(app, LIBRARY, page.as_deref().unwrap_or("index.html"), (1120.0, 740.0), (820.0, 520.0))?
         }
     };
     bring_to_front(&window)

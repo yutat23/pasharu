@@ -86,6 +86,7 @@ export const api = {
   clearEdits: (id: number) => invoke<void>('clear_edits', { id }),
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
   playVideo: (id: number) => invoke<void>('play_video', { id }),
+  extractFrame: (data: Uint8Array) => invoke<number>('extract_frame', data),
   pin: (id: number) => invoke<void>('pin_shot', { id }),
   pinnedShot: () => invoke<Shot>('pinned_shot'),
   sizePin: (scale: number | null) => invoke<number>('size_pin', { scale }),
@@ -138,7 +139,7 @@ function packEdits(id: number, json: string, png: Uint8Array): Uint8Array {
  * アプリ内の画像の URL。OS によって形式が違うので Tauri に作らせる。
  * `version` に編集時刻を渡すと、編集後に古い画像が残らない
  */
-export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original', id: number, version: number | null = null) =>
+export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original' | 'video', id: number, version: number | null = null) =>
   `${convertFileSrc('', 'shot')}${kind}/${id}${version ? `?v=${version}` : ''}`;
 
 export function find<T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T {

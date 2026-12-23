@@ -3,6 +3,7 @@ import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type Upd
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
+import { showPlayer } from './player';
 import { durationLabel, filterShots, timeLabel, type View } from './shots';
 
 const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画', trash: 'ごみ箱' };
@@ -12,9 +13,10 @@ let status: Status | null = null;
 let update: UpdateStatus | null = null;
 /** 「あとで」を押したバージョン。次に起動するまでお知らせを出さない */
 let postponed = '';
-let view: View = 'all';
+const recording = Number(new URLSearchParams(location.search).get('recording'));
+let view: View = recording ? 'videos' : 'all';
 let query = '';
-let selected: number | null = null;
+let selected: number | null = recording || null;
 let suspended = false;
 let refreshing = 0;
 let savedScroll = 0;
@@ -351,20 +353,25 @@ function confirmButton(label: string, confirm: string, action: () => void) {
 }
 
 const openShot = (shot: Shot) => {
-  if (!shot.trashed) void run(() => shot.video ? api.playVideo(shot.id) : api.openEditor(shot.id));
+  if (shot.trashed) return;
+  if (shot.video) showPlayer(shot, openImported);
+  else void run(() => api.openEditor(shot.id));
 };
 const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
 const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
 
 const importImage = (clipboard: boolean) => run(async () => {
   const id = await api.importImage(clipboard);
-  if (id === null) return;
+  if (id !== null) await openImported(id);
+});
+
+async function openImported(id: number) {
   view = 'all';
   search.value = query = '';
   selected = id;
   await refresh();
   await api.openEditor(id);
-});
+}
 
 function select(id: number) {
   selected = id;
@@ -393,7 +400,7 @@ async function refresh() {
   shots = next;
   // 新しく撮影した画像を選んだ状態にする
   const added = shots[0] && shots[0].id !== before && !shots[0].trashed;
-  if (added) selected = shots[0]!.id;
+  if (added && (before !== undefined || !selected)) selected = shots[0]!.id;
   render(false, added && selected === shots[0]?.id ? 0 : savedScroll || grid.scrollTop);
   savedScroll = 0;
 }
@@ -456,6 +463,7 @@ void listen<boolean>('library-visible', ({ payload: visible }) => {
   if (visible === !suspended) return;
   suspended = !visible;
   if (suspended) {
+    document.querySelector<HTMLDialogElement>('dialog[open]')?.close();
     savedScroll = grid.scrollTop;
     cards.clear();
     grid.replaceChildren();

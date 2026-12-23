@@ -1,0 +1,104 @@
+import { api, imageUrl, type Shot } from './api';
+import { el, icon } from './dom';
+import { durationLabel } from './shots';
+import './player.css';
+
+/** 動画は再生中だけ保持する。フレームの保存時は表示サイズではなく録画の寸法で取り出す。 */
+export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
+  if (!shot.video || document.querySelector('dialog[open]')) return;
+  const { durationMs } = shot.video;
+  const video = el('video', { controls: true, crossOrigin: 'anonymous', muted: true, playsInline: true });
+  video.setAttribute('aria-label', shot.name);
+  const frame = el('button', { className: 'primary', id: 'extract-frame', disabled: true }, icon('edited'), 'この場面を編集');
+  const time = el('output');
+  const notice = el('p', { hidden: true });
+  const close = el('button', { title: '閉じる', className: 'close' }, icon('close'));
+  close.setAttribute('aria-label', close.title);
+  const external = el('button', { textContent: '外部で再生' });
+  const speed = el('select', {}, ...[0.5, 1, 1.5, 2].map((n) =>
+    el('option', { textContent: n === 1 ? '標準速度' : n + ' 倍速', value: String(n), selected: n === 1 })));
+  speed.setAttribute('aria-label', '再生速度');
+  speed.onchange = () => { video.playbackRate = Number(speed.value); };
+  const seek = (seconds: number) => {
+    if (!Number.isFinite(video.duration)) return;
+    video.pause();
+    video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
+  };
+  const back = el('button', { title: '0.1 秒戻す（←）', textContent: '−0.1 秒', onclick: () => seek(-0.1) });
+  const next = el('button', { title: '0.1 秒進む（→）', textContent: '＋0.1 秒', onclick: () => seek(0.1) });
+  const dialog = el('dialog', { id: 'player' },
+    el('div', { className: 'title' }, el('h2', { textContent: shot.name }), external, close),
+    video, notice, el('div', { className: 'controls' }, time, back, next, speed, frame));
+  dialog.setAttribute('aria-label', '録画を再生');
+  let saving = false;
+  const showError = (error: unknown) => {
+    notice.textContent = String(error);
+    notice.hidden = false;
+  };
+  const update = () => {
+    const ms = Math.min(durationMs, Math.round(video.currentTime * 1000));
+    time.value = durationLabel(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0');
+    frame.disabled = saving || video.seeking || video.readyState < 2 || !!video.error;
+    next.disabled = back.disabled = speed.disabled = saving || !Number.isFinite(video.duration);
+  };
+  video.onloadeddata = video.ontimeupdate = video.onseeking = video.onseeked = update;
+  video.onerror = () => {
+    if (!dialog.open) return;
+    showError('この画面で再生できません。「外部で再生」をお試しください。');
+    update();
+  };
+  frame.onclick = async () => {
+    video.pause();
+    saving = true;
+    update();
+    const canvas = el('canvas', { width: video.videoWidth, height: video.videoHeight });
+    try {
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(video, 0, 0);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const bytes = new Uint8Array(16 + data.byteLength);
+      const header = new DataView(bytes.buffer);
+      header.setBigInt64(0, BigInt(shot.id), true);
+      header.setBigUint64(8, BigInt(Math.min(durationMs, Math.round(video.currentTime * 1000))), true);
+      bytes.set(data, 16);
+      const id = await api.extractFrame(bytes);
+      if (!dialog.open) return;
+      await edit(id);
+      dialog.close();
+    } catch (e) {
+      showError(e);
+      saving = false;
+      update();
+    } finally {
+      canvas.width = 0;
+    }
+  };
+  external.onclick = async () => {
+    video.pause();
+    try {
+      await api.playVideo(shot.id);
+      dialog.close();
+    } catch (e) {
+      showError(e);
+    }
+  };
+  dialog.onkeydown = (e) => {
+    if (e.target === speed || e.target === video) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      seek((e.shiftKey ? 5 : 0.1) * (e.key === 'ArrowLeft' ? -1 : 1));
+    }
+  };
+  close.onclick = () => dialog.close();
+  dialog.onclose = () => {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  update();
+  video.src = imageUrl('video', shot.id);
+  void video.play().catch(() => { /* 自動再生が制限されている場合は再生ボタンを使う */ });
+}

@@ -5,6 +5,7 @@ mod image_io;
 mod ocr;
 mod pin;
 mod platform;
+mod playback;
 mod recording;
 mod scroll;
 mod store;
@@ -284,12 +285,16 @@ pub(crate) fn copy_image(image: &RgbaImage) -> Result<()> {
     Ok(())
 }
 
-/// `shot://localhost/{frame|thumb|image|original}/{番号}` で画像を返す。
+/// `shot://localhost/{frame|thumb|image|original|video}/{番号}` で画像や録画を返す。
 fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let mut parts = request.uri().path().trim_start_matches('/').split('/');
     let (kind, number) = (parts.next(), parts.next().and_then(|n| n.parse::<i64>().ok()));
     let state = app.state::<AppState>();
     let found = match (kind, number) {
+        (Some("video"), Some(n)) if n > 0 => {
+            return playback::serve(&state.store.video_path(n), request)
+                .unwrap_or_else(|_| Response::builder().status(StatusCode::NOT_FOUND).body(vec![]).unwrap());
+        }
         (Some("frame"), Some(n)) => {
             let id = request.uri().query().and_then(|q| q.strip_prefix("session=")).and_then(|s| s.parse().ok());
             // PNG への変換中も、ほかの画面の読み込みや撮影の中止を待たせない
@@ -420,6 +425,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::clear_edits,
             commands::open_editor,
             commands::play_video,
+            playback::extract_frame,
             pin::pin_shot,
             pin::pinned_shot,
             pin::size_pin,

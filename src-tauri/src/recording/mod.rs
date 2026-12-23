@@ -1,7 +1,7 @@
 //! 画面の録画。動画や生のフレームを WebView に渡さず、OS のエンコーダへ送る。
 
 #[cfg(any(target_os = "macos", windows))]
-mod encoder;
+pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
 mod stream;
 #[cfg(any(target_os = "macos", windows))]
@@ -218,11 +218,10 @@ pub fn start(
                     if quit && saved.as_ref().is_none_or(|v| v.interruption.is_none()) {
                         return crate::quit(app);
                     }
-                    if from_library || saved.is_some() {
-                        let _ = windows::show_library(app);
-                    }
                     if let Some(video) = saved {
-                        let _ = app.emit_to("library", "recording-finished", video.id);
+                        if let Err(e) = windows::show_recording(app, video.id) {
+                            crate::report(app, &e);
+                        }
                         if let Some(error) = video.interruption {
                             crate::report(
                                 app,
@@ -230,6 +229,8 @@ pub fn start(
                                     .into(),
                             );
                         }
+                    } else if from_library {
+                        let _ = windows::show_library(app);
                     }
                 }
                 Err(error) => {
