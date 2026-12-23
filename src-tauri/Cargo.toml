@@ -29,6 +29,8 @@ xcap = "0.11.0"
 # macOS 27 では strip 後の dylib が読み込めないことがある（mis-aligned LINKEDIT string pool）
 [profile.release]
 strip = "none"
+lto = "thin"
+codegen-units = 1
 
 [profile.dev]
 opt-level = 1
