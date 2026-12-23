@@ -192,6 +192,97 @@ fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resul
     Ok(())
 }
 
+fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
+    use crate::{capture, photo, Action, Overlay, Session};
+    use std::sync::Arc;
+    let state = handle.state::<AppState>();
+    handle
+        .get_webview_window("library")
+        .ok_or("履歴がありません")?
+        .eval(
+            r#"
+        (async () => {
+          const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+            event: 'edit-test', payload
+          });
+          const query = selector => document.querySelector(selector);
+          const wait = async test => {
+            const start = performance.now();
+            while (!test()) {
+              if (performance.now() - start > 10000) throw Error(document.body.innerText.slice(-200));
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }
+          };
+          try {
+            query('#preferences').click();
+            await wait(() => query('#settings[open]'));
+            query('#settings input[value=historyOnly]').click();
+            for (const checkbox of document.querySelectorAll('#settings [type=checkbox]')) checkbox.click();
+            query('#settings .primary').click();
+            await wait(() => !query('#settings[open]'));
+            await report('prefs');
+          } catch (e) { await report(String(e)); }
+        })();
+    "#,
+        )?;
+    let value = wait.recv_timeout(Duration::from_secs(25))?;
+    let message = serde_json::from_str::<String>(&value)?;
+    let prefs = photo::Preferences {
+        output: photo::Output::HistoryOnly,
+        quick: true,
+        preview: false,
+    };
+    if message != "prefs" || *lock(&state.photo) != prefs || photo::Preferences::read(&state.store)? != prefs
+    {
+        return Err(format!("静止画の設定に失敗: {message}").into());
+    }
+    // 設定値を確かめてから「履歴のみ」を実行。実画面・クリップボードは使わない。
+    let image = image::RgbaImage::from_fn(400, 240, |x, y| image::Rgba([x as u8, y as u8, 10, 255]));
+    let region = capture::Region {
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+    };
+    let expected = capture::crop(&image, region)?;
+    let display = capture::Display {
+        id: 1,
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 240,
+    };
+    let info = Overlay {
+        id: 999,
+        mode: Action::Region,
+        mac: cfg!(target_os = "macos"),
+        photo: prefs,
+    };
+    *lock(&state.session) = Some(Session {
+        info,
+        frames: vec![Arc::new(capture::Frame { image, display })],
+        targets: Arc::default(),
+        previous_app: None,
+        from_library: false,
+    });
+    crate::commands::finish_region(handle.clone(), info.id, 0, region, None, None)?;
+    let last = lock(&state.last_region).ok_or("再撮影の設定がありません")?;
+    let shot = state
+        .store
+        .list()?
+        .into_iter()
+        .max_by_key(|s| s.id)
+        .ok_or("履歴が空です")?;
+    if last.output != prefs.output
+        || handle.get_webview_window("preview").is_some()
+        || image::open(state.store.output_path(shot.id)?)?.into_rgba8() != expected
+    {
+        return Err("設定に従って履歴だけに保存できませんでした".into());
+    }
+    println!("WebView: 撮影設定の変更、履歴のみへの保存、範囲の画素比較に成功");
+    Ok(())
+}
+
 // 圧縮だけでは方式を決められないので、実際のカスタム URL と WebView で復号まで測る。
 fn benchmark_transfer(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
     use image::codecs::png::FilterType::{Adaptive, Paeth, Sub, Up};
@@ -354,6 +445,7 @@ pub fn run() -> Result<()> {
                     crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, false)?;
                     crate::commands::set_trashed(handle.clone(), handle.state(), id, true)?;
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
+                    check_photo(&handle, &wait)?;
                     if std::env::var_os("PASHARU_TEST_OCR").is_some() {
                         check_mask(&handle, &wait)?;
                     }

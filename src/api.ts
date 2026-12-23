@@ -20,11 +20,20 @@ export interface Font {
 
 export interface Preview {
   shot: Shot;
-  copied: boolean;
+  /** null は「履歴のみ」でコピーしなかったとき */
+  copied: boolean | null;
+}
+
+export type PhotoOutput = 'copyAndSave' | 'edit' | 'historyOnly' | 'copyOnly';
+export interface PhotoPreferences {
+  output: PhotoOutput;
+  quick: boolean;
+  preview: boolean;
 }
 
 export interface Status {
   canCapture: boolean;
+  photo: PhotoPreferences;
   failedShortcuts: string[];
   regionShortcut: string;
   canRepeat: boolean;
@@ -38,6 +47,7 @@ export interface Overlay {
   id: number;
   mode: CaptureMode;
   mac: boolean;
+  photo: PhotoPreferences;
 }
 
 export interface Recording {
@@ -120,6 +130,7 @@ export const api = {
   copyText: (value: string) => invoke<void>('copy_text', { value }),
   recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
+  setPhotoPreferences: (prefs: PhotoPreferences) => invoke<void>('set_photo_preferences', { prefs }),
   timerReady: () => invoke<void>('timer_ready'),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),
@@ -127,8 +138,8 @@ export const api = {
   overlaySession: () => invoke<Overlay | null>('overlay_session'),
   windowTargets: (session: number, index: number) => invoke<[number, Region][]>('window_targets', { session, index }),
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
-  finishRegion: (session: number, index: number, region: Region, target: number | null, edit: boolean) =>
-    invoke<void>('finish_region', { session, index, region, target, edit }),
+  finishRegion: (session: number, index: number, region: Region, target: number | null, output: PhotoOutput | null) =>
+    invoke<void>('finish_region', { session, index, region, target, output }),
   startScroll: (session: number, index: number, region: Region) =>
     invoke<void>('start_scroll', { session, index, region }),
   scrollControl: (session: number, control: 'ready' | 'add' | 'undo' | 'finish' | 'cancel') =>

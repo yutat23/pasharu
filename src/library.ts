@@ -109,7 +109,18 @@ const header = el(
 header.dataset.tauriDragRegion = '';
 nav.dataset.tauriDragRegion = '';
 find('#app').append(nav, el('main', {}, header, notices, grid), aside);
-const { run } = toaster();
+const { run, say } = toaster();
+
+async function preferences() {
+  const { showPreferences } = await import('./preferences');
+  const current = await api.status();
+  if (suspended || document.querySelector('dialog[open]')) return;
+  showPreferences(current, async (prefs) => {
+    await api.setPhotoPreferences(prefs);
+    await refreshStatus();
+    say('撮影の設定を保存しました');
+  });
+}
 
 let filtered: Shot[] = [];
 const cards = gallery(grid, card);
@@ -134,7 +145,8 @@ function renderNav() {
     }),
     el('div', { className: 'imports' },
       el('button', { title: 'PNG または JPEG を開く', onclick: () => importImage(false) }, icon('open'), '画像を開く'),
-      el('button', { title: 'クリップボードの画像を開く', onclick: () => importImage(true) }, icon('paste'), 'クリップボードから')),
+      el('button', { title: 'クリップボードの画像を開く', onclick: () => importImage(true) }, icon('paste'), 'クリップボードから'),
+      el('button', { id: 'preferences', onclick: () => run(preferences) }, icon('settings'), '撮影の設定')),
     updateFooter(),
   );
 }
@@ -430,6 +442,11 @@ search.addEventListener('input', () => {
 addEventListener('keydown', (e) => {
   if (e.isComposing || !menu.hidden || document.querySelector('dialog[open]')) return;
   const command = e.metaKey || e.ctrlKey;
+  if (command && e.key === ',') {
+    e.preventDefault();
+    if (!e.repeat) void run(preferences);
+    return;
+  }
   if (command && e.key === 'f') {
     e.preventDefault();
     search.select();

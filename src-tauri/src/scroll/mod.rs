@@ -69,7 +69,7 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
             display: frame.display,
             pixels: frame.image.dimensions(),
             region,
-            edit: true,
+            output: crate::photo::Output::Edit,
         };
         let strip = Strip::new(capture::take_region(frame, region)?)?;
         let state = app.state::<AppState>();

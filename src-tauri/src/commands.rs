@@ -18,13 +18,14 @@ fn text(e: impl std::fmt::Display) -> String {
 #[derive(Debug, Clone, Serialize)]
 pub struct Preview {
     pub shot: Shot,
-    pub copied: bool,
+    pub copied: Option<bool>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     can_capture: bool,
+    photo: crate::photo::Preferences,
     failed_shortcuts: Vec<String>,
     region_shortcut: &'static str,
     can_repeat: bool,
@@ -273,6 +274,7 @@ pub fn open_library(app: AppHandle) {
 pub fn status(state: State<AppState>) -> Status {
     Status {
         can_capture: platform::can_capture(),
+        photo: *lock(&state.photo),
         failed_shortcuts: lock(&state.failed_shortcuts).clone(),
         region_shortcut: SHORTCUTS[0],
         can_repeat: lock(&state.last_region).is_some(),
@@ -373,8 +375,13 @@ pub fn overlay_ready(window: WebviewWindow, state: State<AppState>, session: u64
 }
 
 #[tauri::command(async)]
-pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region, target: Option<usize>, edit: bool) -> CommandResult<()> {
+pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region, target: Option<usize>, output: Option<crate::photo::Output>) -> CommandResult<()> {
     let Some(current) = crate::end_region(&app, session) else { return Ok(()) };
+    let mut prefs = current.info.photo;
+    if let Some(output) = output {
+        prefs.output = output;
+    }
+    let mut repeat = None;
     let result = (|| -> crate::Result<_> {
         let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
         if let Some(n) = target {
@@ -384,17 +391,19 @@ pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region,
             return target.capture();
         }
         let last = capture::LastRegion {
-            display: frame.display, pixels: frame.image.dimensions(), region, edit,
+            display: frame.display, pixels: frame.image.dimensions(), region, output: prefs.output,
         };
         let image = capture::take_region(frame, region)?;
-        *lock(&app.state::<AppState>().last_region) = Some(last);
-        let _ = app.emit("status-changed", ());
+        repeat = Some(last);
         Ok(image)
     })();
-    let result = result.and_then(|image| crate::finish_capture(&app, image, edit));
+    let result = result.and_then(|image| crate::photo::finish(&app, image, prefs));
     // 選択画面はもう閉じているので、エラーはダイアログで伝える
     if let Err(e) = result {
         crate::report(&app, &e);
+    } else if let Some(last) = repeat {
+        *lock(&app.state::<AppState>().last_region) = Some(last);
+        let _ = app.emit("status-changed", ());
     }
     Ok(())
 }

@@ -1,0 +1,21 @@
+#settings {
+  color: var(--ink); background: var(--panel); width: min(94vw, 530px); max-height: calc(100vh - 24px);
+  border: 0; border-radius: 20px; padding: 22px; box-shadow: 0 16px 54px rgb(0 0 0 / 0.22);
+}
+#settings::backdrop { background: rgb(10 18 32 / 0.3); }
+#settings h2 { font-size: 17px; margin: 0; }
+#settings p { margin: 5px 0 14px; color: var(--sub); font-size: 12px; }
+#settings .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 16px; }
+#settings .choices label { border: 1px solid var(--line); padding: 12px 14px; border-radius: 13px; cursor: pointer; }
+#settings .choices label:hover { background: var(--fill); }
+#settings .choices label:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#settings b { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+#settings .choices b svg { color: light-dark(var(--accent), #70adff); }
+#settings small { display: block; margin-top: 5px; font-size: 12px; color: var(--sub); }
+#settings input { margin: 0 0 0 auto; accent-color: var(--accent); }
+#settings .option { display: flex; align-items: center; border-top: 1px solid var(--line); gap: 12px; padding: 11px 2px; }
+#settings .option input { width: 17px; height: 17px; }
+#settings .option.inactive { opacity: .5; }
+#settings .hint { display: flex; align-items: center; gap: 8px; color: var(--sub); }
+#settings [role=alert] { color: var(--danger); margin-bottom: 10px; }
+#settings .actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -62,4 +62,4 @@ body:not(.video) #video::before { content: ''; display: inline-block; width: 8px
   body:is(.scroll, .video) #bar { flex-wrap: wrap; width: min(800px, 96vw); justify-content: center; }
   body:is(.scroll, .video) #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; }
 }
-@media (max-width: 674px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }
+@media (max-width: 740px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }

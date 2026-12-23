@@ -4,6 +4,7 @@ mod delay;
 mod idle;
 mod image_io;
 mod ocr;
+mod photo;
 mod pin;
 mod platform;
 mod playback;
@@ -66,6 +67,7 @@ pub struct Overlay {
     id: u64,
     mode: Action,
     mac: bool,
+    photo: photo::Preferences,
 }
 
 /// 範囲選択の 1 回分。ウィンドウ一覧は最初に必要になったときだけ取得する。
@@ -79,6 +81,7 @@ struct Session {
 
 pub struct AppState {
     store: Store,
+    photo: Mutex<photo::Preferences>,
     session: Mutex<Option<Session>>,
     timer: Mutex<Option<delay::Timer>>,
     last_region: Mutex<Option<capture::LastRegion>>,
@@ -99,8 +102,14 @@ pub struct AppState {
 
 impl AppState {
     fn new(store: Store) -> Self {
+        let photo = photo::Preferences::read(&store).unwrap_or_else(|e| {
+            eprintln!("pasharu: 撮影設定を読み取れませんでした: {e}");
+            // 読み取れないときは加工前の画像を自動でコピーしない。
+            photo::Preferences { output: photo::Output::Edit, ..Default::default() }
+        });
         Self {
             store,
+            photo: Mutex::new(photo),
             session: Mutex::default(),
             timer: Mutex::default(),
             last_region: Mutex::default(),
@@ -202,7 +211,7 @@ fn ensure_access(app: &AppHandle) -> Result<bool> {
 fn start_region(app: &AppHandle, mode: Action, from_library: bool) -> Result<()> {
     let state = app.state::<AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
-    let info = Overlay { id, mode, mac: cfg!(target_os = "macos") };
+    let info = Overlay { id, mode, mac: cfg!(target_os = "macos"), photo: *lock(&state.photo) };
     {
         let mut session = lock(&state.session);
         if let Some(current) = session.as_ref().map(|s| s.info.id) {
@@ -260,32 +269,14 @@ fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
         return Ok(());
     }
     windows::hide_preview(app);
+    let mut prefs = *lock(&state.photo);
     if action == Action::Repeat {
         let last = lock(&state.last_region).ok_or("先に撮影する範囲を選んでください")?;
-        return finish_capture(app, last.repeat()?, last.edit);
+        prefs.output = last.output;
+        return photo::finish(app, last.repeat()?, prefs);
     }
     let frame = capture::capture_at(platform::cursor(app))?;
-    finish_capture(app, frame.image, false)
-}
-
-/// コピー、履歴への保存、プレビュー表示をまとめて行う。
-fn finish_capture(app: &AppHandle, image: RgbaImage, edit: bool) -> Result<()> {
-    // 直接編集するときは、隠す前の画像をクリップボードに入れない
-    let copied = (!edit).then(|| copy_image(&image));
-    if let Some(Err(e)) = &copied {
-        eprintln!("pasharu: クリップボードにコピーできませんでした: {e}");
-    }
-    let now = chrono::Local::now();
-    let name = now.format("%Y-%m-%d %H.%M.%S").to_string();
-    let state = app.state::<AppState>();
-    let shot = state.store.insert(&image, &name, now.timestamp_millis())?;
-    app.emit("shots-changed", ())?;
-    if edit {
-        *lock(&state.editing) = Some(shot.id);
-        return windows::show_editor(app);
-    }
-    *lock(&state.preview) = Some(commands::Preview { shot, copied: matches!(copied, Some(Ok(()))) });
-    windows::open_preview(app)
+    photo::finish(app, frame.image, prefs)
 }
 
 pub(crate) fn copy_image(image: &RgbaImage) -> Result<()> {
@@ -456,6 +447,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_target,
             commands::editor_flushed,
             commands::start_capture,
+            photo::set_photo_preferences,
             delay::timer_ready,
             commands::status,
             commands::request_access,

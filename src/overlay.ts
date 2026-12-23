@@ -1,5 +1,5 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type Overlay, type Region } from './api';
+import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type Region } from './api';
 import { showOcr } from './ocr';
 import { HANDLES, between, isUsable, move, recordingSize, resize, type Handle, type Point, type Rect } from './selection';
 
@@ -37,13 +37,18 @@ box.append(
 );
 
 let rect: Rect | null = null;
-let drag: { from: Point; origin: Rect | null; handle: Handle | null } | null = null;
+let drag: { from: Point; origin: Rect | null; handle: Handle | null; quick: boolean } | null = null;
 let color = '';
 let session = 0;
 let picking = false;
 let recording = false;
 let scrolling = false;
 let mac = false;
+const defaultPhoto: PhotoPreferences = { output: 'copyAndSave', quick: false, preview: true };
+let photo = defaultPhoto;
+const shootLabel: Record<PhotoOutput, string> = {
+  copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ',
+};
 let rate: 15 | 30 = 30;
 let showCursor = true;
 let maxHeight: 720 | 1080 = 1080;
@@ -69,13 +74,15 @@ function renderBar() {
   scrollMode.textContent = scrolling ? '静止画' : 'スクロール';
   video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
-  mode.hidden = edit.hidden = recording || scrolling;
+  mode.hidden = recording || scrolling;
+  edit.hidden = recording || scrolling || photo.output === 'edit';
   fps.hidden = full.hidden = cursor.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
   cursor.setAttribute('aria-pressed', String(showCursor));
   cursor.textContent = showCursor ? 'ポインターあり' : 'ポインターなし';
   fps.textContent = `${rate} fps`;
-  shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : '撮影';
+  shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
+  shoot.title = recording || scrolling ? 'Enter で開始' : 'Enter で確定 · ' + (mac ? '⌘C' : 'Ctrl+C') + ' でコピーのみ';
   document.body.classList.toggle('video', recording);
   document.body.classList.toggle('scroll', scrolling);
   mode.setAttribute('aria-pressed', String(picking));
@@ -84,6 +91,7 @@ function renderBar() {
   hint.textContent = picking
     ? targets === null ? 'ウィンドウを確認中…' : targets.length ? 'クリックで撮影　Space で範囲選択' : '対象がありません　Space で範囲選択'
     : isUsable(rect) ? 'Enter で撮影　E で編集　Esc で中止' : 'ドラッグで選択　Esc で中止';
+  if (!picking && !isUsable(rect) && photo.quick) hint.textContent = 'ドラッグで撮影　Shift で調整';
   if (scrolling) hint.textContent = '固定の見出しを除いて、縦に動く範囲を選択';
   if (recording) {
     hint.textContent = isUsable(rect) ? '3 秒後に開始 · 音声なし' : 'ドラッグで選択 · 音声なし';
@@ -189,14 +197,14 @@ function selectDisplay() {
   render();
 }
 
-async function finish(toEditor = false) {
+async function finish(output: PhotoOutput | null = null) {
   if (done || drag || !isUsable(rect) || shoot.disabled) return;
   done = true;
   if (scrolling) await api.startScroll(session, index, normalized(rect));
   else if (recording) await api.startRecording(session, index, normalized(rect), {
     fps: rate, cursor: showCursor, maxHeight, limitSeconds: Number(limit.value) || null,
   });
-  else await api.finishRegion(session, index, normalized(rect), target, toEditor);
+  else await api.finishRegion(session, index, normalized(rect), target, output);
 }
 
 function cancel() {
@@ -226,6 +234,7 @@ addEventListener('pointerdown', (e) => {
     from: at(e),
     origin: inside ? rect : null,
     handle: ((target as HTMLElement).dataset.handle as Handle | undefined) ?? null,
+    quick: photo.quick && !inside && !recording && !scrolling && !e.shiftKey,
   };
   if (!inside) rect = null;
   document.body.setPointerCapture(e.pointerId);
@@ -252,19 +261,21 @@ addEventListener('pointermove', (e) => {
   else renderLoupe(p);
 });
 
-function endDrag() {
+function endDrag(e: PointerEvent) {
   if (!drag) return;
+  const quick = drag.quick && !e.shiftKey && e.type === 'pointerup' && e.button === 0;
   drag = null;
   loupe.hidden = true;
   if (!isUsable(rect)) rect = null;
   render();
+  if (quick) void finish();
 }
 addEventListener('pointerup', endDrag);
 addEventListener('pointercancel', endDrag);
 document.documentElement.addEventListener('pointerleave', () => (loupe.hidden = true));
 box.addEventListener('dblclick', () => void finish());
 addEventListener('click', (e) => {
-  if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey);
+  if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey ? 'edit' : null);
 });
 addEventListener('contextmenu', (e) => {
   if (reader?.open) return;
@@ -293,7 +304,10 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) toggleMode();
   }
   else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
-  else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish(true);
+  else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish('edit');
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
+    if (!recording && !scrolling) void finish('copyOnly');
+  }
   else if (e.key.toLowerCase() === 't') extractText();
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
@@ -311,7 +325,7 @@ addEventListener('keydown', (e) => {
 });
 
 shoot.addEventListener('click', () => void finish());
-edit.addEventListener('click', () => void finish(true));
+edit.addEventListener('click', () => void finish('edit'));
 ocr.addEventListener('click', extractText);
 mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
 video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); });
@@ -372,13 +386,14 @@ function reset() {
 }
 
 /** このウィンドウは使い回すので、撮影のたびに状態を戻して新しい静止画を読み込む */
-async function begin({ id, mode, mac: isMac }: Overlay) {
+async function begin({ id, mode, mac: isMac, photo: settings }: Overlay) {
   if (id <= session) return;
   session = id;
   done = false;
   recording = mode === 'record';
   scrolling = mode === 'scroll';
   mac = isMac;
+  photo = settings ?? defaultPhoto;
   rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
   maxHeight = localStorage.getItem('record-quality') === '720' ? 720 : 1080;
   // 前の録画の設定で意図せず止まらないよう、時間指定は毎回リセットする。

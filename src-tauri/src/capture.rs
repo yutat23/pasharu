@@ -97,7 +97,7 @@ pub struct LastRegion {
     pub display: Display,
     pub pixels: (u32, u32),
     pub region: Region,
-    pub edit: bool,
+    pub output: crate::photo::Output,
 }
 
 impl LastRegion {

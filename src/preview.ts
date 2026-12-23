@@ -29,7 +29,7 @@ async function show() {
   if (turn !== request || !preview) return;
   hovering = false;
   id = preview.shot.id;
-  message.textContent = preview.copied
+  message.textContent = preview.copied === null ? '履歴に保存しました' : preview.copied
     ? 'コピーして履歴に保存しました'
     : '履歴に保存しました（コピーはできませんでした）';
   image.src = imageUrl('thumb', id);

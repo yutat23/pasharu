@@ -190,7 +190,7 @@ mod tests {
             display,
             pixels: (display.width, display.height),
             region,
-            edit: true,
+            output: crate::photo::Output::Edit,
         };
         // ウィンドウ単位の取得も同じテスト用の画像で確認する。
         let whole = window.capture()?;
