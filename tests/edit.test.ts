@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as m from '../src/edit/model.ts';
+import { restyle } from '../src/edit/appearance.ts';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from '../src/edit/arrange.ts';
 
 const measure = (t: m.TextItem) => ({ width: t.text.length * t.size, height: t.size });
@@ -238,4 +239,29 @@ test('まとめて一段移動しても選択中の順番や番号は変わら�
   const down = m.reorder(d, ids, 'down');
   assert.deepEqual(labels(down), ['2', '3', '1', '5', '4']);
   assert.equal(m.stepLabel(doc(step(1), { ...step(2), hidden: true }, step(3)), step(3)), '2');
+});
+
+test('同じ種類の色と大きさをまとめて変更しても、手動で決めた文字色は保つ', () => {
+  const d = doc(step(1), { ...step(2), textColor: '#123456' }, step(3));
+  const next = restyle(d, new Set([1, 2]), 'step', { color: '#ffffff', size: 42 }, { width: 400, height: 300 });
+  assert.equal((next.items[0] as m.StepItem).textColor, '#1d1d1f');
+  assert.equal((next.items[1] as m.StepItem).textColor, '#123456');
+  assert.deepEqual(next.items.map((i) => (i as m.StepItem).size), [42, 42, 30]);
+  assert.equal(next.items[2], d.items[2]);
+  assert.equal((d.items[0] as m.StepItem).color, '#e5342b');
+});
+
+test('異なる種類の一括設定では図形の幅も塗りによる隠し加工も変えない', () => {
+  const fill: m.MosaicItem = { id: 3, type: 'mosaic', x: 0, y: 0, width: 100, height: 40, mode: 'fill', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', ...common };
+  const d = doc(arrow, shape(2), fill);
+  const next = restyle(d, new Set([1, 2, 3]), 'arrow', { color: '#ffffff', opacity: 20, width: 3 }, { width: 400, height: 300 });
+  assert.deepEqual(next.items.map((i) => i.opacity), [20, 20, 100]);
+  assert.equal((next.items[1] as m.ShapeItem).width, 200);
+  assert.equal(next.items[2], fill);
+});
+
+test('番号の種類をリセットしても選択外の色や大きさは変えない', () => {
+  const d = doc(step(1), { ...step(2), size: 80, color: '#222222' });
+  const next = restyle(d, new Set([1]), 'step', { label: 'kana', color: '#ffcc00', size: 44 }, { width: 400, height: 300 });
+  assert.deepEqual(next.items[1], { ...d.items[1], label: 'kana' });
 });

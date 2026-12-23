@@ -8,6 +8,7 @@ import { align, enclosed, moveItems, pasteItems, type Alignment } from './edit/a
 import { layout } from './edit/layout';
 import { frameControls } from './edit/frame-controls';
 import { layerList } from './edit/layers';
+import { restyle, type Style } from './edit/appearance';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -41,7 +42,6 @@ const COLORS: [string, string][] = [
 ];
 
 /** 道具ごとの設定。長さは画面上の大きさ（ポイント）で持ち、使うときに画像のピクセルへ直す */
-type Style = Record<string, string | number | boolean>;
 const LENGTHS = new Set([
   'size', 'outlineWidth', 'width', 'lineWidth', 'strength', 'radius', 'spacing', 'boxPadding', 'boxRadius', 'borderWidth',
 ]);
@@ -470,26 +470,12 @@ function finishStyling() {
 }
 /** 選んでいるものと、次に描くものの両方に設定を反映する */
 function applyStyle(type: m.ItemType, patch: Style, final = true) {
-  Object.assign(styles[type], patch);
+  if (selected.size < 2) Object.assign(styles[type], patch);
   const before = (styling ??= history.doc);
   const scaled = Object.fromEntries(
     Object.entries(patch).map(([k, v]) => [k, LENGTHS.has(k) && typeof v === 'number' ? v * unit() : v]),
   );
-  const target = selectedItem()?.id ?? typing?.id;
-  const restyled = (i: m.Item) => {
-    const next = { ...i, ...scaled } as m.Item;
-    // 調整の途中で拡大元が端に寄っても、倍率を戻せば元の場所に戻るようにする
-    const from = before.items.find((b) => b.id === i.id);
-    if (next.type === 'loupe' && from?.type === 'loupe') Object.assign(next, { sx: from.sx, sy: from.sy });
-    return m.sourceInside(next, fullRect());
-  };
-  history.doc = {
-    ...history.doc,
-    items: history.doc.items.map((i) =>
-      // 番号の種類が混ざると順序が分からなくなるので、すべてそろえる
-      i.id === target || (('label' in patch || 'start' in patch) && i.type === 'step') ? restyled(i) : i,
-    ),
-  };
+  history.doc = restyle(before, selected, type, scaled, fullRect());
   if (!final) return requestDraw();
   styling = null;
   try {
@@ -516,9 +502,18 @@ function renderInspector() {
 function buildInspector() {
   const item = selectedItem();
   if (selected.size > 1) {
+    const items = selectedItems();
+    const mixed = items.some((i) => i.type !== items[0]?.type);
+    const targets = mixed ? items.filter((i) => m.layer(i) === 3) : items;
+    const first = targets[0];
     aside.replaceChildren(
       el('h2', { textContent: `${selected.size} 個の注釈を選択中` }),
       ...arrangementControls(),
+      ...(first ? [el('details', {
+        className: 'batch', open: batchOpen,
+        ontoggle: (e) => { batchOpen = (e.target as HTMLDetailsElement).open; },
+      }, el('summary', { textContent: mixed ? `まとめて変更（${targets.length} 個）` : toolName(first.type) + 'をまとめて変更' }),
+      ...controls(first.type, first, targets, mixed))] : []),
       ...selectionControls(),
       el('p', { textContent: 'Shift を押しながらクリックすると、選択に追加したり外したりできます。' }),
     );
@@ -688,7 +683,10 @@ function cropControls(): HTMLElement[] {
   ];
 }
 
-function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
+let batchOpen = true;
+function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed = false): HTMLElement[] {
+  const varies = (key: string) => !!batch?.some((i) => Reflect.get(i, key) !== Reflect.get(batch[0]!, key));
+  const caption = (label: string, key: string) => varies(key) ? label + '（混在）' : label;
   const current: Style = item
     ? (Object.fromEntries(
         Object.keys(styles[type]).map((k) => {
@@ -701,7 +699,8 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
   const set = (patch: Style, final = true) => applyStyle(type, patch, final);
   const swatches = (label: string, key: string, also: (color: string) => Style = () => ({})) => {
     const value = String(current[key]);
-    const known = COLORS.some(([, c]) => c === value);
+    const different = varies(key);
+    const known = different || COLORS.some(([, c]) => c === value);
     const custom = el('input', { type: 'color', id: `c-${key}`, value, title: 'ほかの色' });
     custom.setAttribute('aria-label', `${label}: ほかの色`);
     custom.className = known ? 'any' : 'any chosen';
@@ -709,21 +708,21 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
     custom.oninput = () => {
       custom.classList.add('chosen');
       custom.style.background = custom.value;
-      set({ [key]: custom.value, ...also(custom.value) }, false);
+      set({ [key]: custom.value, ...(batch ? {} : also(custom.value)) }, false);
     };
-    custom.onchange = () => set({ [key]: custom.value, ...also(custom.value) });
+    custom.onchange = () => set({ [key]: custom.value, ...(batch ? {} : also(custom.value)) });
     return el(
       'div',
       { className: 'group' },
-      el('div', { textContent: label }),
+      el('div', { textContent: caption(label, key) }),
       el(
         'div',
         { className: 'swatches' },
         ...COLORS.map(([name, color]) => {
-          const b = el('button', { title: name, id: `c-${key}-${color}`, onclick: () => set({ [key]: color, ...also(color) }) });
+          const b = el('button', { title: name, id: `c-${key}-${color}`, onclick: () => set({ [key]: color, ...(batch ? {} : also(color)) }) });
           b.style.background = color;
           b.setAttribute('aria-label', `${label}: ${name}`);
-          b.setAttribute('aria-pressed', String(value === color));
+          b.setAttribute('aria-pressed', String(!different && value === color));
           return b;
         }),
         custom,
@@ -734,6 +733,10 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
     const value = String(current[key]);
     const box = el('input', { type: 'number', id: `n-${key}`, min: String(min), max: String(max), value });
     const input = el('input', { type: 'range', id: `s-${key}`, min: String(min), max: String(max), value });
+    if (varies(key)) {
+      box.value = '';
+      box.placeholder = '—';
+    }
     box.setAttribute('aria-label', label);
     input.setAttribute('aria-label', label);
     input.oninput = () => {
@@ -743,12 +746,16 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
     input.onchange = () => set({ [key]: input.valueAsNumber });
     box.onchange = () => {
       const n = box.valueAsNumber;
-      set({ [key]: Number.isFinite(n) ? Math.min(Math.max(Math.round(n), min), max) : Number(value) });
+      if (!Number.isFinite(n)) {
+        box.value = varies(key) ? '' : value;
+        return;
+      }
+      set({ [key]: Math.min(Math.max(Math.round(n), min), max) });
     };
     return el(
       'div',
       { className: 'group' },
-      el('div', { className: 'row' }, el('span', { textContent: label }), el('span', { className: 'number' }, box, suffix)),
+      el('div', { className: 'row' }, el('span', { textContent: caption(label, key) }), el('span', { className: 'number' }, box, suffix)),
       input,
     );
   };
@@ -756,23 +763,23 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
     el(
       'div',
       { className: 'group' },
-      el('div', { textContent: label }),
+      el('div', { textContent: caption(label, key) }),
       el(
         'div',
         { className: 'segments' },
         ...options.map(([value, text]) => {
           const b = el('button', { textContent: text, id: `g-${key}-${value}`, onclick: () => set({ [key]: value }) });
-          b.setAttribute('aria-pressed', String(current[key] === value));
+          b.setAttribute('aria-pressed', String(!varies(key) && current[key] === value));
           return b;
         }),
       ),
     );
   const toggle = (label: string, key: string, ...inner: HTMLElement[]) => {
-    const b = el('button', { className: 'switch', id: `t-${key}`, onclick: () => set({ [key]: !current[key] }) });
+    const b = el('button', { className: 'switch', id: `t-${key}`, onclick: () => set({ [key]: varies(key) || !current[key] }) });
     b.setAttribute('role', 'switch');
     b.setAttribute('aria-label', label);
-    b.setAttribute('aria-checked', String(current[key]));
-    const row = el('div', { className: 'row' }, el('span', { textContent: label }), b);
+    b.setAttribute('aria-checked', String(!varies(key) && current[key]));
+    const row = el('div', { className: 'row' }, el('span', { textContent: caption(label, key) }), b);
     return current[key] && inner.length ? el('div', { className: 'nested' }, row, ...inner) : row;
   };
   const note = (text: string) => el('p', { textContent: text });
@@ -799,6 +806,12 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
     ...(current.shape === 'rect' ? [slider('角の丸さ', 'radius', 0, 80)] : []),
   ];
 
+  if (mixed) {
+    return [
+      swatches('色', 'color'), opacity(), shadow(),
+      ...(selected.size > (batch?.length ?? 0) ? [note('モザイクと強調には適用されません。')] : []),
+    ];
+  }
   switch (type) {
     case 'text':
     case 'bubble': {
