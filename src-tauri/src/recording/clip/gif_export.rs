@@ -150,8 +150,9 @@ pub(super) fn save(
         .video
         .filter(|_| !shot.trashed)
         .ok_or("録画を開けませんでした")?;
-    let crop = edit.validate(video.duration_ms, shot.width, shot.height)?;
-    let duration = edit.end_ms - edit.start_ms;
+    let plan = edit.validate(video.duration_ms, shot.width, shot.height)?;
+    let crop = plan.crop;
+    let duration = plan.duration;
     let mut tmp = tempfile::NamedTempFile::new_in(destination.parent().ok_or("保存先を選んでください")?)?;
     let mut animation = Animation::open(tmp.as_file_mut(), dimensions(crop.width, crop.height), duration)?;
     let mut last = 0;
@@ -159,8 +160,7 @@ pub(super) fn save(
     frames(
         &store.video_path(id),
         (shot.width, shot.height),
-        &edit,
-        crop,
+        &plan,
         cancel,
         |image, until| {
             animation.write(image, until)?;
@@ -191,9 +191,12 @@ pub(super) fn choose(
 ) -> Result<Output> {
     let shot = store.get(id)?;
     let video = shot.video.ok_or("録画を開けませんでした")?;
-    edit.validate(video.duration_ms, shot.width, shot.height)?;
-    if edit.end_ms - edit.start_ms > 30_000 {
-        return Err("GIF は 30 秒以内の区間を選んでください".into());
+    if edit
+        .validate(video.duration_ms, shot.width, shot.height)?
+        .duration
+        > 30_000
+    {
+        return Err("GIF の仕上がり時間は 30 秒以内にしてください".into());
     }
     crate::platform::activate_self(app);
     let name = format!("{}.gif", crate::commands::file_name(&shot.name));

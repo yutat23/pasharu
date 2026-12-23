@@ -3,7 +3,21 @@ import { between, move, resize, type Rect, type Point, type Handle } from './sel
 export type Boundary = 'startMs' | 'endMs';
 export interface Interval { startMs: number; endMs: number }
 export interface Regions { crop: Rect | null; masks: Rect[] }
-export type Clip = Interval & Regions;
+export type Clip = Interval & Regions & { exclude: boolean };
+
+/** 残す区間を元の録画内の時刻で表す。境界は開始を含み終了を含まない。 */
+export function retained(range: Interval, total: number, exclude: boolean): Interval[] {
+  if (!exclude) return [range];
+  return [{ startMs: 0, endMs: range.startMs }, { startMs: range.endMs, endMs: total }]
+    .filter((r) => r.startMs < r.endMs);
+}
+
+export function previewTime(parts: Interval[], ms: number): number | null {
+  for (const part of parts) {
+    if (ms < part.endMs) return Math.max(ms, part.startMs);
+  }
+  return null;
+}
 
 /** 最短 0.1 秒。入力欄とタイムラインの境界を同じミリ秒にそろえる。 */
 export function limitTime(range: Interval, edge: Boundary, value: number, duration: number): Interval {

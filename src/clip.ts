@@ -1,7 +1,7 @@
 import { api, type Shot } from './api';
 import { el, icon } from './dom';
 import { durationLabel } from './shots';
-import { limitTime, type Boundary, type Interval } from './clip-model';
+import { limitTime, previewTime, retained, type Boundary, type Interval } from './clip-model';
 import { clipRegions } from './clip-regions';
 import './clip.css';
 
@@ -12,6 +12,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const total = shot.video!.durationMs;
   const size = { x: shot.width, y: shot.height };
   let range: Interval = { startMs: 0, endMs: total };
+  let parts = [range];
   let ticket = 0;
   let raf = 0;
   let scrubbing: { id: number; edge?: Boundary } | null = null;
@@ -19,7 +20,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   video.playbackRate = 1;
   video.controls = false;
   dialog.classList.add('cutting');
-  const play = el('button', { id: 'clip-play', title: '選んだ区間を再生（Space）', onclick: toggle });
+  const play = el('button', { id: 'clip-play', title: '残す区間を再生（Space）', onclick: toggle });
   const now = el('output');
   const timeline = el('div', { className: 'clip-track' });
   const bar = el('div', { className: 'clip-bar' });
@@ -48,7 +49,18 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const end = edge('endMs', '終了', 'O');
   timeline.append(bar, start.handle, end.handle, cursor);
   const label = el('output', { className: 'summary' });
+  const mode = el('select', { id: 'clip-mode' },
+    el('option', { value: 'keep', textContent: '選択区間を残す' }),
+    el('option', { value: 'exclude', textContent: '選択区間を除く' }));
+  mode.setAttribute('aria-label', '区間の編集方法');
+  mode.onchange = () => {
+    video.pause();
+    render();
+    if (parts.length) seek(parts[0]!.startMs);
+    mode.blur();
+  };
   const reset = el('button', { textContent: '全区間', onclick: () => {
+    mode.value = 'keep';
     range = { startMs: 0, endMs: total };
     render();
     seek(0);
@@ -65,7 +77,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     void api.cancelExport(ticket).catch(() => { cancel.disabled = false; });
   } });
   const panel = el('div', { className: 'clip-panel' },
-    el('div', { className: 'clip-timeline' }, play, now, timeline, reset),
+    el('div', { className: 'clip-timeline' }, play, now, timeline, mode, reset),
     el('div', { className: 'clip-fields' }, start.field, end.field, label),
     el('div', { className: 'clip-footer' }, warning, progress, cancel, done, gif, save));
   dialog.append(panel);
@@ -90,7 +102,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     cursor.style.left = ms / total * 100 + '%';
   }
   function showPlay() {
-    play.setAttribute('aria-label', video.paused ? '選んだ区間を再生' : '一時停止');
+    play.setAttribute('aria-label', video.paused ? '残す区間を再生' : '一時停止');
     play.replaceChildren(icon(video.paused ? 'play' : 'pause'));
     cancelAnimationFrame(raf);
     if (!video.paused) tick();
@@ -98,16 +110,23 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   }
   function tick() {
     showTime();
-    if (current() >= range.endMs || video.ended) {
+    const ms = current();
+    const next = previewTime(parts, ms);
+    if (next === null || video.ended) {
       video.pause();
       return;
     }
+    if (!video.seeking && next !== ms) video.currentTime = next / 1000;
     if (!video.paused) raf = requestAnimationFrame(tick);
   }
   function toggle() {
-    if (ticket || regions.dragging) return;
+    if (ticket || regions.dragging || play.disabled) return;
     if (!video.paused) return video.pause();
-    if (current() < range.startMs || current() >= range.endMs - 1) video.currentTime = range.startMs / 1000;
+    const ms = current();
+    // つまみを動かした後に除外区間から再生するときは、継ぎ目の少し前から見せる。
+    const next = previewTime(parts, ms);
+    if (parts.length === 2 && next !== null && next > ms) video.currentTime = Math.max(0, range.startMs - 2000) / 1000;
+    else if (next !== ms || ms >= parts.at(-1)!.endMs - 1) video.currentTime = parts[0]!.startMs / 1000;
     void video.play().catch(() => { warning.textContent = '動画を再生できませんでした'; });
   }
   function render() {
@@ -123,13 +142,20 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     }
     bar.style.left = start.handle.style.left;
     bar.style.width = (range.endMs - range.startMs) / total * 100 + '%';
+    const exclude = mode.value === 'exclude';
+    timeline.classList.toggle('excluding', exclude);
+    parts = retained(range, total, exclude);
+    const duration = parts.reduce((sum, r) => sum + r.endMs - r.startMs, 0);
+    const tooShort = duration < Math.min(total, 100);
     const { crop, masks } = regions.value;
-    label.value = clock(range.endMs - range.startMs) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
-    save.disabled = !crop && !masks.length && range.startMs === 0 && range.endMs === total;
-    gif.disabled = range.endMs - range.startMs > 30_000;
-    gif.textContent = gif.disabled ? 'GIF（30 秒以内）' : 'GIF で保存…';
-    gif.title = gif.disabled ? '30 秒以内の区間を選んでください' : 'ループ GIF として保存（長辺 800 px まで・最大 10 fps）';
-    warning.textContent = '元の録画も履歴に残ります';
+    label.value = '仕上がり ' + clock(duration) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
+    play.disabled = tooShort;
+    save.disabled = tooShort || (!crop && !masks.length && duration === total);
+    gif.disabled = tooShort || duration > 30_000;
+    gif.textContent = duration > 30_000 ? 'GIF（30 秒以内）' : 'GIF で保存…';
+    gif.title = duration > 30_000 ? '仕上がり時間を 30 秒以内にしてください' : 'ループ GIF として保存（長辺 800 px まで・最大 10 fps）';
+    warning.textContent = tooShort ? '映像を 0.1 秒以上残してください'
+      : exclude ? '斜線の区間を除きます。元の録画は残ります' : '元の録画も履歴に残ります';
     showTime();
   }
   function scrub(e: PointerEvent) {
@@ -168,7 +194,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     progress.value = 0;
     warning.textContent = '書き出しを準備しています…';
     try {
-      const saved = await api.makeClip(shot.id, { ...range, ...regions.value }, ticket, asGif, (n) => {
+      const saved = await api.makeClip(shot.id, { ...range, ...regions.value, exclude: mode.value === 'exclude' }, ticket, asGif, (n) => {
         if (!ticket || cancel.disabled) return;
         progress.value = n;
         warning.textContent = n >= 98 ? '保存しています…' : '書き出し中　' + n + '%';
@@ -190,7 +216,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     }
   }
   const keys = (e: KeyboardEvent) => {
-    if (ticket || regions.dragging || scrubbing || e.target instanceof HTMLInputElement || e.isComposing) return;
+    if (ticket || regions.dragging || scrubbing || e.target instanceof HTMLInputElement || e.target === mode || e.isComposing) return;
     const key = e.key.toLowerCase();
     if (key === 'arrowleft' || key === 'arrowright') seek(current() + (e.shiftKey ? 5000 : 100) * (key === 'arrowleft' ? -1 : 1));
     else if (key === ' ' && !(e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible'))) toggle();

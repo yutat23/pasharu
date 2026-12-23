@@ -36,6 +36,13 @@
 #player .clip-track button::after { content: ''; height: 12px; width: 2px; border-radius: 2px; background: white; }
 #player .clip-track button.startMs { transform: translateX(-100%); border-radius: 6px 0 0 6px; }
 #player .clip-track button.endMs { border-radius: 0 6px 6px 0; }
+#clip-mode { border: none; border-radius: 9px; padding: 0 6px; height: 32px; font: inherit; color: var(--ink); background-color: var(--fill); }
+#player .clip-track.excluding { background: color-mix(in srgb, var(--accent) 23%, transparent); }
+#player .excluding .clip-bar {
+  border-color: #ce443c;
+  background: repeating-linear-gradient(-45deg, var(--panel) 0 6px, color-mix(in srgb, #ce443c 22%, var(--panel)) 6px 10px);
+}
+#player .excluding button { background: #ce443c; }
 #player .clip-fields { gap: 20px; font-variant-numeric: tabular-nums; }
 #player .clip-fields input { width: 94px; height: 30px; border-radius: 8px; padding: 0 8px; background: var(--fill); border: none; text-align: right; }
 #player .clip-fields button { font-size: 12px; padding: 0 12px; }

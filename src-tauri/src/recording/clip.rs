@@ -47,18 +47,37 @@ impl Rect {
 pub struct Edit {
     start_ms: i64,
     end_ms: i64,
+    #[serde(default)]
+    exclude: bool,
     crop: Option<Rect>,
     masks: Vec<Rect>,
 }
 
+/// MP4 と GIF で同じ開始・終了時刻を使う。中抜きの場合も同時に開くリーダーは 1 つ。
+struct Plan<'a> {
+    ranges: [std::ops::Range<i64>; 2],
+    duration: i64,
+    crop: Rect,
+    masks: &'a [Rect],
+}
+
 impl Edit {
-    fn validate(&self, duration: i64, w: u32, h: u32) -> Result<Rect> {
+    fn validate(&self, duration: i64, w: u32, h: u32) -> Result<Plan<'_>> {
         if self.start_ms < 0
             || self.end_ms > duration
             || self.end_ms <= self.start_ms
             || self.end_ms - self.start_ms < duration.min(100)
         {
             return Err("動画の区間を 0.1 秒以上選んでください".into());
+        }
+        let ranges = if self.exclude {
+            [0..self.start_ms, self.end_ms..duration]
+        } else {
+            [self.start_ms..self.end_ms, 0..0]
+        };
+        let length = ranges.iter().map(|r| r.end - r.start).sum::<i64>();
+        if length < duration.min(100) {
+            return Err("書き出す映像を 0.1 秒以上残してください".into());
         }
         let crop = self.crop.unwrap_or(Rect {
             x: 0,
@@ -76,7 +95,12 @@ impl Edit {
         if self.masks.len() > 32 || self.masks.iter().any(|r| !r.inside(w, h)) {
             return Err("隠す範囲は録画の内側で 32 か所まで選べます".into());
         }
-        Ok(crop)
+        Ok(Plan {
+            ranges,
+            duration: length,
+            crop,
+            masks: &self.masks,
+        })
     }
 }
 
@@ -85,8 +109,29 @@ impl Edit {
 fn frames(
     path: &std::path::Path,
     size: (u32, u32),
-    edit: &Edit,
-    crop: Rect,
+    plan: &Plan<'_>,
+    cancel: &AtomicBool,
+    mut write: impl FnMut(&image::RgbaImage, std::time::Duration) -> Result<()>,
+) -> Result<()> {
+    let mut offset = std::time::Duration::ZERO;
+    for range in plan.ranges.iter().filter(|r| !r.is_empty()) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("書き出しを中止しました".into());
+        }
+        segment(path, size, plan, range, cancel, |image, until| {
+            write(image, offset + until)
+        })?;
+        offset += std::time::Duration::from_millis((range.end - range.start).try_into()?);
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn segment(
+    path: &std::path::Path,
+    size: (u32, u32),
+    plan: &Plan<'_>,
+    range: &std::ops::Range<i64>,
     cancel: &AtomicBool,
     mut write: impl FnMut(&image::RgbaImage, std::time::Duration) -> Result<()>,
 ) -> Result<()> {
@@ -94,8 +139,9 @@ fn frames(
     use image::RgbaImage;
     use std::time::Duration;
 
-    let start = Duration::from_millis(edit.start_ms.try_into()?);
-    let end = Duration::from_millis(edit.end_ms.try_into()?);
+    let start = Duration::from_millis(range.start.try_into()?);
+    let end = Duration::from_millis(range.end.try_into()?);
+    let crop = plan.crop;
     let (w, h) = size;
     // 静止画面でも 1 秒ごとにサンプルを入れている。開始直前の絵を取りこぼさないように少し手前から読む。
     let seek = start.saturating_sub(Duration::from_millis(1500));
@@ -121,7 +167,7 @@ fn frames(
             return Err("録画のフレームの時刻が正しくありません".into());
         }
         if until > start && until > pts {
-            for mask in &edit.masks {
+            for mask in plan.masks {
                 mask.cover(&mut current);
             }
             let output = if let Some(ref mut out) = cut {
@@ -157,9 +203,9 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
         .video
         .filter(|_| !shot.trashed)
         .ok_or("録画を開けませんでした")?;
-    let crop = edit.validate(video.duration_ms, shot.width, shot.height)?;
-    let size = (crop.width, crop.height);
-    let duration = edit.end_ms - edit.start_ms;
+    let plan = edit.validate(video.duration_ms, shot.width, shot.height)?;
+    let size = (plan.crop.width, plan.crop.height);
+    let duration = plan.duration;
     let tmp = store.recording_dir()?;
     let path = tmp.path().join("clip.mp4");
     let mut encoder = Encoder::open(&path, size.0, size.1, video.fps)?;
@@ -169,8 +215,7 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     frames(
         &store.video_path(id),
         (shot.width, shot.height),
-        &edit,
-        crop,
+        &plan,
         cancel,
         |frame, until| {
             encoder.write(frame.as_raw(), until)?;
@@ -187,7 +232,11 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     if cancel.load(Ordering::Relaxed) {
         return Err("書き出しを中止しました".into());
     }
-    let name = format!("{}（切り出し）", shot.name);
+    let name = format!(
+        "{}（{}）",
+        shot.name,
+        if edit.exclude { "中抜き" } else { "切り出し" }
+    );
     let created = chrono::Local::now().timestamp_millis();
     let id = store.insert_movie(
         &path,
@@ -264,6 +313,7 @@ pub(super) fn check_pattern(store: &Store, id: i64) -> Result<()> {
     let edit = Edit {
         start_ms: 0,
         end_ms: 2000,
+        exclude: false,
         crop: None,
         masks: vec![],
     };
@@ -294,6 +344,7 @@ mod tests {
         Edit {
             start_ms: 1840,
             end_ms: 2940,
+            exclude: false,
             crop: Some(Rect {
                 x: 40,
                 y: 30,
@@ -307,6 +358,25 @@ mod tests {
                 height: 46,
             }],
         }
+    }
+
+    #[test]
+    fn 中抜きでは残る区間の合計で最短時間を判定する() {
+        let cut = |start_ms, end_ms| {
+            let edit = Edit {
+                start_ms,
+                end_ms,
+                exclude: true,
+                ..selection()
+            };
+            edit.validate(3000, 402, 222).ok().map(|plan| plan.duration)
+        };
+        assert_eq!(cut(0, 3000), None);
+        assert_eq!(cut(30, 2931), None);
+        assert_eq!(cut(30, 2930), Some(100));
+        assert_eq!(cut(500, 3000), Some(500));
+        assert_eq!(cut(0, 500), Some(2500));
+        assert_eq!(cut(250, 900), Some(2350));
     }
 
     #[test]
@@ -448,6 +518,51 @@ mod tests {
             std::fs::read_dir(store.video_path(id).parent().unwrap())?.count(),
             2
         );
+        // 赤の途中から青の途中までを除く。緑は 1 枚も残らない。
+        cancel.store(false, Ordering::Relaxed);
+        let exclude = || Edit {
+            start_ms: 900,
+            end_ms: 2450,
+            exclude: true,
+            ..selection()
+        };
+        let joined = export(&store, id, exclude(), &cancel, |_| {})?;
+        assert_eq!(store.get(joined)?.video.unwrap().duration_ms, 1450);
+        let mut joined_reader = Reader::open(&store.video_path(joined), size, Duration::ZERO)?;
+        for (ms, channel) in [(0, 0), (500, 0), (900, 2), (990, 2)] {
+            let pts = joined_reader
+                .next(&mut frame)?
+                .ok_or("中抜き後のフレームがありません")?;
+            assert!(
+                pts.abs_diff(Duration::from_millis(ms)) < Duration::from_millis(2),
+                "{pts:?} {ms}"
+            );
+            let sample = frame.get_pixel(180, 105);
+            assert!(sample[channel] > 160 && sample[1] < 100, "{sample:?}");
+            assert!(frame.get_pixel(40, 22).0[..3].iter().all(|&v| v < 52));
+        }
+        assert!(joined_reader.next(&mut frame)?.is_none());
+        let path = dir.path().join("joined.gif");
+        gif_export::save(&store, id, exclude(), &path, &cancel, |_| {})?;
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options.read_info(std::fs::File::open(&path)?)?;
+        let mut length = 0;
+        let mut seen = [false; 2];
+        while let Some(f) = decoder.read_next_frame()? {
+            let x = 180 - i32::from(f.left);
+            let y = 105 - i32::from(f.top);
+            if (0..i32::from(f.width)).contains(&x) && (0..i32::from(f.height)).contains(&y) {
+                let index = (y * i32::from(f.width) + x) as usize * 4;
+                let part = usize::from(length >= 90);
+                assert!(f.buffer[index + 2 * part] > 160 && f.buffer[index + 1] < 100);
+                seen[part] = true;
+            }
+            length += f.delay;
+        }
+        assert_eq!(length, 145);
+        assert_eq!(seen, [true, true]);
+        assert_eq!(std::fs::read(store.video_path(id))?, raw);
         Ok(())
     }
 }

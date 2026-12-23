@@ -4,9 +4,9 @@
 use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
-mod resident;
 #[cfg(windows)]
 mod recorder;
+mod resident;
 
 use crate::{
     bridge,
@@ -90,6 +90,23 @@ const MAKE_CLIP: &str = r#"
     favorite('お気に入りに追加').click();
     await wait(() => favorite('お気に入りから外す'));
     query('.batch .clear').click();
+    document.querySelectorAll('.card em')[1].closest('button').click();
+    query('aside .primary').click();
+    await wait(() => query('#trim-video:not(:disabled)'));
+    query('#trim-video').click();
+    await wait(() => query('#clip-mode'));
+    const mode = query('#clip-mode');
+    mode.value = 'exclude';
+    mode.dispatchEvent(new Event('change'));
+    if (!query('#clip-save').disabled || !query('#clip-gif').disabled) throw Error('全区間の除外を保存できます');
+    for (const [selector, value] of [['#clip-startMs','0.45'], ['#clip-endMs','1.65']]) {
+      const input = query(selector);
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+    }
+    if (!query('.clip-fields .summary').value.includes('00:00.800')) throw Error('中抜き後の長さが不正です');
+    query('#clip-save').click();
+    await wait(() => !query('#player') && document.querySelectorAll('.card em').length === 3);
     await report('clip');
   } catch (e) { await report(String(e)); }
 })();
@@ -671,7 +688,16 @@ pub fn run() -> Result<()> {
                     if !state.store.get(recording)?.favorite || !state.store.get(clip.id)?.favorite {
                         return Err("選択した 2 件がお気に入りに追加されませんでした".into());
                     }
-                    println!("WebView: 挿入画像の再編集、500 ミリ秒の切り出し、録画の複数選択に成功");
+                    let joined = state
+                        .store
+                        .list()?
+                        .into_iter()
+                        .find(|s| s.video.is_some() && s.name.ends_with("（中抜き）"))
+                        .ok_or("中抜きした動画がありません")?;
+                    if joined.video.as_ref().map(|v| v.duration_ms) != Some(800) {
+                        return Err("中抜き後の録画時間が一致しません".into());
+                    }
+                    println!("WebView: 挿入画像の再編集、500 ミリ秒の切り出し、録画の複数選択と中抜きに成功");
                     check_drop(&handle, cut.id)?;
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], true)?;

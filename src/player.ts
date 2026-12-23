@@ -15,7 +15,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   const close = el('button', { title: '閉じる', className: 'close' }, icon('close'));
   close.setAttribute('aria-label', close.title);
   const external = el('button', { textContent: '外部で再生' });
-  const trim = el('button', { id: 'trim-video', title: '区間を切り出す・切り抜く・塗りつぶす' }, icon('trim'), '動画を編集');
+  const trim = el('button', { id: 'trim-video', title: '区間の切り出し・中抜き・画面の切り抜き・塗りつぶし' }, icon('trim'), '動画を編集');
   const screen = el('div', { className: 'screen' }, video);
   const speed = el('select', {}, ...[0.5, 1, 1.5, 2].map((n) =>
     el('option', { textContent: n === 1 ? '標準速度' : n + ' 倍速', value: String(n), selected: n === 1 })));

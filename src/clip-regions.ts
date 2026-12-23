@@ -85,7 +85,7 @@ export function clipRegions(screen: HTMLElement, size: Point, changed: () => voi
     undo.disabled = !past.length;
     hint.textContent = mode === 'crop'
       ? '映像をドラッグして残す範囲を指定'
-      : 'ドラッグした場所を選択区間のすべての場面で隠します';
+      : 'ドラッグした場所を書き出す映像の全場面で隠します';
     changed();
   }
 

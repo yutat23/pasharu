@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawArea, finishArea, limitTime } from '../src/clip-model.ts';
+import { drawArea, finishArea, limitTime, previewTime, retained } from '../src/clip-model.ts';
+
+test('中抜きの試し再生は除外する区間を飛ばし、前後の両方を残す', () => {
+  const range = { startMs: 800, endMs: 4310 };
+  const parts = retained(range, 5400, true);
+  assert.deepEqual(parts, [{ startMs: 0, endMs: 800 }, { startMs: 4310, endMs: 5400 }]);
+  assert.deepEqual([799, 800, 4309, 4310, 5399, 5400].map(ms => previewTime(parts, ms)),
+    [799, 4310, 4310, 4310, 5399, null]);
+  assert.deepEqual(retained(range, 5400, false), [range]);
+  assert.equal(previewTime([range], 4), 800);
+  assert.equal(previewTime([range], 4310), null);
+  assert.deepEqual(retained({ startMs: 0, endMs: 20 }, 20, true), []);
+  assert.deepEqual(retained({ startMs: 10, endMs: 200 }, 200, true), [{ startMs: 0, endMs: 10 }]);
+});
 
 test('動画の区間は開始と終了を逆転させず元の長さの内側に収める', () => {
   const r = { startMs: 280, endMs: 1320 };
