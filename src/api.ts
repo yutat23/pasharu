@@ -70,7 +70,7 @@ export interface Overlay {
 
 export interface Recording {
   id: number;
-  phase: 'countdown' | 'starting' | 'recording' | 'paused' | 'saving';
+  phase: 'countdown' | 'starting' | 'recording' | 'paused' | 'resuming' | 'saving';
   seconds: number;
   limitSeconds: number | null;
 }

@@ -13,14 +13,15 @@ function render(state: Recording) {
   if (state.id !== id) return;
   const { seconds, limitSeconds } = state;
   timer.textContent = state.phase === 'countdown' ? `${seconds} 秒後に開始`
-    : state.phase === 'starting' ? '開始中…' : state.phase === 'saving' ? '保存中…'
+    : state.phase === 'starting' ? '開始中…' : state.phase === 'resuming' ? '再開中…'
+    : state.phase === 'saving' ? '保存中…'
     : limitSeconds ? '残り ' + durationLabel(Math.max(0, limitSeconds - seconds)) : durationLabel(seconds);
   timer.title = limitSeconds && state.phase !== 'countdown' ? `録画時間 ${durationLabel(seconds)} / ${durationLabel(limitSeconds)}` : '';
   if (phase === state.phase) return;
   phase = state.phase;
   document.body.dataset.phase = phase;
   const paused = phase === 'paused';
-  const cancel = phase === 'countdown' || (phase === 'starting' && seconds === 0);
+  const cancel = phase === 'countdown' || phase === 'starting';
   pause.title = paused ? '録画を再開' : '一時停止';
   pause.setAttribute('aria-label', pause.title);
   pause.replaceChildren(icon(paused ? 'play' : 'pause'));

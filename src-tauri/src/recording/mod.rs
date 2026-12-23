@@ -32,6 +32,7 @@ pub enum Phase {
     Starting,
     Recording,
     Paused,
+    Resuming,
     Saving,
 }
 
@@ -351,7 +352,14 @@ mod tests {
         let recorder = Recorder::default();
         recorder.toggle_pause();
         let rx = recorder.reserve(5, None).unwrap();
-        for phase in [Phase::Countdown, Phase::Starting, Phase::Recording, Phase::Paused, Phase::Saving] {
+        for phase in [
+            Phase::Countdown,
+            Phase::Starting,
+            Phase::Recording,
+            Phase::Paused,
+            Phase::Resuming,
+            Phase::Saving,
+        ] {
             lock(&recorder.inner).active.as_mut().unwrap().state.phase = phase;
             recorder.toggle_pause();
             let expected = match phase {

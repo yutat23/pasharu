@@ -163,7 +163,8 @@ pub fn record(
                         _ => {}
                     }
                 }
-                notify(Phase::Starting, movie.elapsed.as_secs());
+                // 1 秒未満で一時停止しても、すでに撮った映像がある。停止時は保存する。
+                notify(Phase::Resuming, movie.elapsed.as_secs());
             }
             Ok(_) => break,
             Err(e) if movie.elapsed.is_zero() => return Err(e),
