@@ -53,7 +53,7 @@ export interface Region {
 }
 
 export const api = {
-  listShots: () => invoke<Shot[]>('list_shots'),
+  listShots: (current?: number) => invoke<Shot[]>('list_shots', { current }),
   rename: (id: number, name: string) => invoke<void>('rename_shot', { id, name }),
   setFavorite: (id: number, on: boolean) => invoke<void>('set_favorite', { id, on }),
   setTrashed: (id: number, on: boolean) => invoke<void>('set_trashed', { id, on }),

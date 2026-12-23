@@ -39,10 +39,6 @@ pub fn capture_all() -> Result<Vec<Frame>> {
     Ok(frames)
 }
 
-pub fn monitor_count() -> Result<usize> {
-    Ok(Monitor::all()?.len())
-}
-
 /// 指定した位置を含む画面を撮る。見つからなければ最初の画面を使う。
 pub fn capture_at(point: (f64, f64)) -> Result<Frame> {
     let monitors = Monitor::all()?;

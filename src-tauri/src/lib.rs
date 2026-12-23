@@ -6,7 +6,7 @@ mod update;
 mod windows;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 
 use capture::Frame;
 use image::RgbaImage;
@@ -43,7 +43,7 @@ const ACTIONS: [(Action, &str, &str); 3] = [
 /// 範囲選択の 1 回分。
 struct Session {
     id: u64,
-    frames: Vec<Frame>,
+    frames: Vec<Arc<Frame>>,
     previous_app: Option<i32>,
 }
 
@@ -121,7 +121,7 @@ fn start_region(app: &AppHandle) -> Result<()> {
         let frames = capture::capture_all()?;
         let places: Vec<_> = frames.iter().map(|f| (f.x, f.y, f.width, f.height)).collect();
         match lock(&state.session).as_mut() {
-            Some(s) if s.id == id => s.frames = frames,
+            Some(s) if s.id == id => s.frames = frames.into_iter().map(Arc::new).collect(),
             _ => return Ok(true),
         }
         for (i, place) in places.into_iter().enumerate() {
@@ -200,11 +200,14 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let (kind, number) = (parts.next(), parts.next().and_then(|n| n.parse::<i64>().ok()));
     let state = app.state::<AppState>();
     let found = match (kind, number) {
-        (Some("frame"), Some(n)) => lock(&state.session)
-            .as_ref()
-            .and_then(|s| s.frames.get(usize::try_from(n).ok()?))
-            .and_then(|f| store::encode_png(&f.image).ok())
-            .map(|b| ("image/png", b)),
+        (Some("frame"), Some(n)) => {
+            // PNG への変換中も、ほかの画面の読み込みや撮影の中止を待たせない
+            let frame = lock(&state.session)
+                .as_ref()
+                .and_then(|s| s.frames.get(usize::try_from(n).ok()?))
+                .cloned();
+            frame.and_then(|f| store::encode_png(&f.image).ok()).map(|b| ("image/png", b))
+        }
         (Some("thumb"), Some(n)) => {
             std::fs::read(state.store.thumb_path(n)).ok().map(|b| ("image/png", b))
         }
@@ -342,6 +345,7 @@ pub fn run() {
             if let (WindowEvent::CloseRequested { api, .. }, "library") = (event, window.label()) {
                 api.prevent_close();
                 let _ = window.hide();
+                let _ = window.emit_to("library", "library-visible", false);
             }
         })
         .setup(|app| {
@@ -364,13 +368,6 @@ pub fn run() {
             register_shortcuts(handle);
             perform(handle, Action::Library);
             update::start(handle);
-            let handle = handle.clone();
-            std::thread::spawn(move || {
-                let count = capture::monitor_count().unwrap_or(1);
-                if let Err(e) = windows::prepare_overlays(&handle, count) {
-                    eprintln!("pasharu: 選択画面を準備できませんでした: {e}");
-                }
-            });
             Ok(())
         })
         .build(tauri::generate_context!())

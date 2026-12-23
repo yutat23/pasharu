@@ -31,8 +31,12 @@ pub struct Status {
 }
 
 #[tauri::command(async)]
-pub fn list_shots(state: State<AppState>) -> CommandResult<Vec<Shot>> {
-    state.store.list().map_err(text)
+pub fn list_shots(state: State<AppState>, current: Option<i64>) -> CommandResult<Vec<Shot>> {
+    match current {
+        Some(id) => state.store.recent(id),
+        None => state.store.list(),
+    }
+    .map_err(text)
 }
 
 fn changed(app: &AppHandle, result: crate::Result<()>) -> CommandResult<()> {
@@ -62,7 +66,7 @@ pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> Comman
 
 #[tauri::command(async)]
 pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
-    let image = image::open(state.store.output_path(id).map_err(text)?).map_err(text)?.to_rgba8();
+    let image = image::open(state.store.output_path(id).map_err(text)?).map_err(text)?.into_rgba8();
     crate::copy_image(&image).map_err(text)
 }
 

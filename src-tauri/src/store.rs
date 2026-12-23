@@ -51,6 +51,7 @@ impl Store {
                 favorite INTEGER NOT NULL DEFAULT 0,
                 deleted_at INTEGER
              );
+             CREATE INDEX IF NOT EXISTS shots_date ON shots(created_at DESC, id DESC);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         migrate(&conn)?;
@@ -130,6 +131,20 @@ impl Store {
         Ok(shots)
     }
 
+    /// 編集画面に表示する分だけ読み、古い画像を編集中なら名前の更新用に加える。
+    pub fn recent(&self, current: i64) -> Result<Vec<Shot>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM shots
+             WHERE id IN (SELECT id FROM shots WHERE deleted_at IS NULL
+                          ORDER BY created_at DESC, id DESC LIMIT 12)
+                OR id = ?1
+             ORDER BY created_at DESC, id DESC"
+        ))?;
+        let shots = stmt.query_map([current], to_shot)?.collect::<rusqlite::Result<_>>()?;
+        Ok(shots)
+    }
+
     pub fn get(&self, id: i64) -> Result<Shot> {
         Ok(self.conn().query_row(
             &format!("SELECT {COLUMNS} FROM shots WHERE id = ?1"),
@@ -178,7 +193,7 @@ impl Store {
 
     /// 編集内容と、それを焼き込んだ画像を保存する。元の画像は変えない。
     pub fn save_edits(&self, id: i64, edits: &str, png: &[u8]) -> Result<()> {
-        let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.to_rgba8();
+        let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
         let thumb = encode_png(&thumbnail(&image))?;
         self.get(id)?;
         write_replacing(&self.edited_path(id), png)?;
@@ -188,7 +203,7 @@ impl Store {
 
     /// 編集をすべて取り消し、撮影したままの状態に戻す。
     pub fn clear_edits(&self, id: i64) -> Result<()> {
-        let image = image::open(self.original_path(id))?.to_rgba8();
+        let image = image::open(self.original_path(id))?.into_rgba8();
         write_replacing(&self.thumb_path(id), &encode_png(&thumbnail(&image))?)?;
         self.set_edits(id, None, image.dimensions())?;
         remove_if_exists(&self.edited_path(id))
@@ -289,6 +304,23 @@ mod tests {
         assert_eq!(s.list().unwrap(), vec![b, a.clone()]);
         assert_eq!(image::open(s.original_path(a.id)).unwrap().to_rgba8(), img);
         assert_eq!(image::image_dimensions(s.thumb_path(a.id)).unwrap(), (520, 50));
+    }
+
+    #[test]
+    fn 編集画面には最近の十二枚と編集中の画像だけを返す() {
+        let (_dir, s) = store();
+        let img = RgbaImage::new(4, 4);
+        let first = s.insert(&img, "編集中", 1).unwrap();
+        for n in 2..=15 {
+            s.insert(&img, "新しい画像", n).unwrap();
+        }
+        s.set_trashed(14, true).unwrap();
+        let recent = s.recent(first.id).unwrap();
+        assert_eq!(recent.len(), 13);
+        assert_eq!(recent[0].id, 15);
+        assert_eq!(recent[12], first);
+        assert!(recent.iter().all(|s| !s.trashed));
+        assert_eq!(s.recent(15).unwrap().len(), 12);
     }
 
     #[test]

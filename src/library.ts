@@ -13,6 +13,9 @@ let postponed = '';
 let view: View = 'all';
 let query = '';
 let selected: number | null = null;
+let suspended = false;
+let refreshing = 0;
+let savedScroll = 0;
 
 const nav = el('nav');
 const title = el('h1');
@@ -169,6 +172,7 @@ function card(shot: Shot) {
     el('small', { textContent: timeLabel(shot.createdAt) + (shot.editedAt ? '　編集済み' : '') }),
   );
   button.dataset.id = String(shot.id);
+  button.dataset.version = String(shot.editedAt);
   button.setAttribute('aria-pressed', String(shot.id === selected));
   return button;
 }
@@ -177,10 +181,18 @@ function renderGrid() {
   const list = visible();
   const scroll = grid.scrollTop;
   if (list.length) {
+    // 入力中の検索や自動保存のたびに、変わっていないサムネイルを読み直さない
+    const cards = new Map(Array.from(grid.querySelectorAll<HTMLButtonElement>('.card'), (b) => [Number(b.dataset.id), b]));
+    const reuse = (s: Shot) => {
+      const b = cards.get(s.id);
+      if (!b || b.dataset.version !== String(s.editedAt) || b.querySelector('b')?.textContent !== s.name) return card(s);
+      b.setAttribute('aria-pressed', String(s.id === selected));
+      return b;
+    };
     grid.replaceChildren(
       ...groupByDay(list, new Date()).flatMap(([day, items]) => [
         el('h2', { textContent: day }),
-        el('div', { className: 'cards' }, ...items.map(card)),
+        el('div', { className: 'cards' }, ...items.map(reuse)),
       ]),
     );
     grid.scrollTop = scroll;
@@ -245,7 +257,7 @@ function renderDetail() {
   const row = (k: string, v: string) =>
     el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }));
   aside.replaceChildren(
-    el('div', { className: 'picture' }, el('img', { alt: shot.name, src: imageUrl('image', id, shot.editedAt) })),
+    el('div', { className: 'picture' }, el('img', { alt: shot.name, src: imageUrl('thumb', id, shot.editedAt) })),
     name,
     ...(shot.trashed
       ? []
@@ -306,11 +318,19 @@ function render() {
 }
 
 async function refresh() {
+  if (suspended) return;
+  const turn = ++refreshing;
   const before = shots[0]?.id;
-  shots = await api.listShots();
+  const next = await api.listShots();
+  if (turn !== refreshing || suspended) return;
+  shots = next;
   // 新しく撮影した画像を選んだ状態にする
-  if (shots[0] && shots[0].id !== before && !shots[0].trashed) selected = shots[0].id;
+  const added = shots[0] && shots[0].id !== before && !shots[0].trashed;
+  if (added) selected = shots[0]!.id;
   render();
+  if (added && selected === shots[0]?.id) grid.scrollTop = 0;
+  else if (savedScroll) grid.scrollTop = savedScroll;
+  savedScroll = 0;
 }
 
 async function refreshStatus() {
@@ -347,6 +367,15 @@ addEventListener('keydown', (e) => {
 });
 
 void listen('shots-changed', () => run(refresh));
+void listen<boolean>('library-visible', ({ payload: visible }) => {
+  if (visible === !suspended) return;
+  suspended = !visible;
+  if (suspended) {
+    savedScroll = grid.scrollTop;
+    grid.replaceChildren();
+    aside.replaceChildren();
+  } else void run(refresh);
+});
 void listen('status-changed', () => run(refreshStatus));
 void listen('update-changed', () => run(refreshUpdate));
 void listen('update-requested', () => (postponed = ''));

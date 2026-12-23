@@ -336,11 +336,14 @@ export function boundsOf(item: Item, measure: Measure): Rect {
     case 'marker': {
       const points = item.type === 'arrow' || item.type === 'ruler' ? arrowPath(item) : item.points;
       if (!points.length) return { x: 0, y: 0, width: 0, height: 0 };
-      const xs = points.map((p) => p.x);
-      const ys = points.map((p) => p.y);
-      const min = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity);
-      const max = (v: number[]) => v.reduce((a, b) => Math.max(a, b), -Infinity);
-      return { x: min(xs), y: min(ys), width: max(xs) - min(xs), height: max(ys) - min(ys) };
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const p of points) {
+        left = Math.min(left, p.x);
+        top = Math.min(top, p.y);
+        right = Math.max(right, p.x);
+        bottom = Math.max(bottom, p.y);
+      }
+      return { x: left, y: top, width: right - left, height: bottom - top };
     }
     case 'step':
       return { x: item.x - item.size / 2, y: item.y - item.size / 2, width: item.size, height: item.size };
@@ -564,7 +567,14 @@ export class History {
 
   /** `before` は変更を始める前の状態。変わっていなければ何も記録しない */
   commit(before: Doc): boolean {
-    if (JSON.stringify(before) === JSON.stringify(this.doc)) return false;
+    // 長いペンの線など、変えていない注釈を何度も文字列にしない
+    const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+    const doc = this.doc;
+    if (before === doc || (
+      before.items.length === doc.items.length &&
+      before.scale === doc.scale && same(before.frame, doc.frame) && same(before.crop, doc.crop) &&
+      before.items.every((item, index) => same(item, doc.items[index]))
+    )) return false;
     this.past.push(before);
     if (this.past.length > 200) this.past.shift();
     this.future = [];

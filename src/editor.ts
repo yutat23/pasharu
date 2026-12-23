@@ -134,7 +134,7 @@ const undoButton = el('button', { title: '元に戻す', onclick: undo }, icon('
 const redoButton = el('button', { title: 'やり直す', onclick: redo }, icon('redo'));
 const saveButton = el(
   'button',
-  { title: 'ファイルに保存', onclick: () => shot && run(() => flush().then(() => api.save(shot!.id)), '保存しました') },
+  { title: 'ファイルに保存', onclick: () => withSavedShot(api.save, '保存しました') },
   icon('save'),
 );
 for (const b of [undoButton, redoButton, saveButton]) b.setAttribute('aria-label', b.title);
@@ -335,7 +335,7 @@ let saving: Promise<void> = Promise.resolve();
 
 /** 変更を履歴に記録し、少し待ってから保存する */
 function commit(before: m.Doc) {
-  if (history.commit(before)) markDirty();
+  if (history.commit(before) || dirty) markDirty();
   render();
 }
 
@@ -344,7 +344,7 @@ function markDirty() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     // ドラッグ中や文字の変換中の仮の状態を保存しない
-    if (endDrag || typing || styling) return markDirty();
+    if (endDrag || typing || styling) return;
     void run(save);
   }, 600);
 }
@@ -394,7 +394,12 @@ function afterTimeTravel() {
   render();
 }
 
-const copy = () => shot && run(() => flush().then(() => api.copy(shot!.id)), 'コピーしました');
+function withSavedShot(action: (id: number) => Promise<unknown>, message: string) {
+  const id = shot?.id;
+  if (id !== undefined) return run(() => flush().then(() => action(id)), message);
+}
+
+const copy = () => withSavedShot(api.copy, 'コピーしました');
 
 // ---------- 設定
 function setTool(next: Tool) {
@@ -913,9 +918,17 @@ function headPicker(
 }
 
 let fonts: Font[] = [];
+let loadingFonts = false;
 let fontListOpen = false;
 let fontQuery = '';
 function fontPicker(value: string, onPick: (font: string) => void): HTMLElement {
+  if (!loadingFonts && !fonts.length) {
+    loadingFonts = true;
+    void run(async () => {
+      fonts = await api.listFonts();
+      if (m.isText(selectedItem()) || tool === 'text' || tool === 'bubble') renderInspector();
+    });
+  }
   const nameOf = (family: string) => (family ? (fonts.find((f) => f.family === family)?.label ?? family) : '標準');
   const open = el('button', {
     id: 'font',
@@ -1250,7 +1263,8 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
     return track((p, straight) => {
       const last = points[points.length - 1]!;
       if (straight) points = [from, m.snapAngle(from, p)];
-      else if (Math.hypot(p.x - last.x, p.y - last.y) * view.scale >= 1.5) points = [...points, p];
+      // ドラッグ完了まではこの線だけが点列を持っている。毎回全点をコピーしない
+      else if (Math.hypot(p.x - last.x, p.y - last.y) * view.scale >= 1.5) points.push(p);
       draw();
     }, before);
   }
@@ -1297,6 +1311,7 @@ function finishDrag() {
   const end = endDrag;
   drag = endDrag = null;
   end?.();
+  if (dirty) markDirty();
 }
 canvas.addEventListener('pointerup', finishDrag);
 canvas.addEventListener('pointercancel', finishDrag);
@@ -1393,16 +1408,17 @@ addEventListener('keyup', (e) => { if (e.key === ' ') releasePan(); });
 addEventListener('blur', releasePan);
 
 // ---------- 画像を開く
-async function refreshRecent() {
-  const shots = (await api.listShots()).filter((s) => !s.trashed);
-  shot = shots.find((s) => s.id === shot?.id) ?? shot;
+function renderRecent(shots: Shot[]) {
+  const existing = new Map(Array.from(recent.querySelectorAll('button'), (b) => [b.dataset.key, b]));
   recent.replaceChildren(
-    ...shots.slice(0, 12).map((s) => {
-      const b = el(
+    ...shots.filter((s) => !s.trashed).slice(0, 12).map((s) => {
+      const key = `${s.id}:${s.editedAt}:${s.name}`;
+      const b = existing.get(key) ?? el(
         'button',
         { title: s.name, onclick: () => run(() => open(s.id)) },
         el('img', { alt: s.name, src: imageUrl('thumb', s.id, s.editedAt) }),
       );
+      b.dataset.key = key;
       b.setAttribute('aria-current', String(s.id === shot?.id));
       return b;
     }),
@@ -1410,27 +1426,41 @@ async function refreshRecent() {
   renderHeader();
 }
 
+let refreshing = 0;
+async function refreshRecent() {
+  if (!shot) return;
+  const turn = ++refreshing;
+  const shots = await api.listShots(shot.id);
+  if (turn !== refreshing) return;
+  shot = shots.find((s) => s.id === shot?.id) ?? shot;
+  renderRecent(shots);
+}
+
 let opening = 0;
 async function open(id: number) {
-  if (id === shot?.id) return;
   const turn = ++opening;
+  if (id === shot?.id) return;
   // 保存できなければ、失わないように今の画像を開いたままにする
   await flush();
   const image = new Image();
   image.crossOrigin = 'anonymous';
   image.src = imageUrl('original', id);
-  const [json, shots] = await Promise.all([api.loadEdits(id), api.listShots(), image.decode()]);
+  const [json, shots] = await Promise.all([api.loadEdits(id), api.listShots(id), image.decode()]);
   if (turn !== opening) return;
   const doc = m.parseDoc(json);
   await flush();
-  shot = shots.find((s) => s.id === id) ?? null;
+  if (turn !== opening) return;
+  const next = shots.find((s) => s.id === id);
+  if (!next) throw new Error('画像が見つかりません');
+  refreshing++;
+  shot = next;
   source = sourceOf(image);
   history = new m.History(doc);
   tool = 'select';
   choose(null);
   fit();
   render();
-  await refreshRecent();
+  renderRecent(shots);
 }
 
 async function openTarget() {
@@ -1439,10 +1469,6 @@ async function openTarget() {
 }
 
 new ResizeObserver(() => (fitted ? fit() : requestDraw())).observe(stage);
-void run(async () => {
-  fonts = await api.listFonts();
-  if (m.isText(selectedItem()) || tool === 'text' || tool === 'bubble') renderInspector();
-});
 void listen('shots-changed', () => run(refreshRecent));
 void listen('editor-open', () => run(openTarget));
 void listen('editor-flush', async () => {

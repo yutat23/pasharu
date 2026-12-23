@@ -534,13 +534,18 @@ export const sourceOf = (image: HTMLImageElement): Source => ({
 function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
   const key = [r.x, r.y, r.width, r.height, size].join();
   const cached = source.blocks.get(key);
-  if (cached) return cached;
+  if (cached) {
+    source.blocks.delete(key);
+    source.blocks.set(key, cached);
+    return cached;
+  }
   const full = document.createElement('canvas');
   full.width = r.width;
   full.height = r.height;
   const fullCtx = full.getContext('2d', { willReadFrequently: true })!;
   fullCtx.drawImage(source.image, -r.x, -r.y);
   const input = fullCtx.getImageData(0, 0, r.width, r.height).data;
+  full.width = 0;
   const out = document.createElement('canvas');
   out.width = Math.ceil(r.width / size);
   out.height = Math.ceil(r.height / size);
@@ -564,8 +569,19 @@ function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
     }
   }
   outCtx.putImageData(output, 0, 0);
-  if (source.blocks.size > 60) source.blocks.clear();
-  source.blocks.set(key, out);
+  // 同じ領域の拡大や再描画用。細かいモザイクを動かしたときも合計 8 MiB まで
+  const limit = 2 * 1024 * 1024;
+  let pixels = out.width * out.height;
+  if (pixels <= limit) {
+    for (const c of source.blocks.values()) pixels += c.width * c.height;
+    for (const [old, c] of source.blocks) {
+      if (pixels <= limit && source.blocks.size < 60) break;
+      pixels -= c.width * c.height;
+      source.blocks.delete(old);
+      c.width = 0;
+    }
+    source.blocks.set(key, out);
+  }
   return out;
 }
 
@@ -715,9 +731,13 @@ export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array> {
   ctx.scale(width / outer.width, height / outer.height);
   ctx.translate(-outer.x, -outer.y);
   drawDoc(ctx, source, doc);
-  const png = await encodeInWorker(canvas);
-  if (png) return new Uint8Array(png);
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-  if (!blob) throw new Error('画像を書き出せませんでした');
-  return new Uint8Array(await blob.arrayBuffer());
+  try {
+    const png = await encodeInWorker(canvas);
+    if (png) return new Uint8Array(png);
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('画像を書き出せませんでした');
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    canvas.width = 0;
+  }
 }

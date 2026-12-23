@@ -16,7 +16,10 @@ const PREVIEW_MARGIN: f64 = 18.0;
 
 pub fn show_library(app: &AppHandle) -> Result<()> {
     let window = match app.get_webview_window(LIBRARY) {
-        Some(w) => w,
+        Some(w) => {
+            app.emit_to(LIBRARY, "library-visible", true)?;
+            w
+        }
         None => {
             main_window(app, LIBRARY, "index.html", (1120.0, 740.0), (820.0, 520.0))?
         }
@@ -81,6 +84,7 @@ fn bring_to_front(window: &WebviewWindow) -> Result<()> {
     Ok(())
 }
 
+/// 最初に範囲を選択するときにだけ作り、以降は画面ごとに使い回す。
 fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow> {
     let label = format!("{OVERLAY_PREFIX}{index}");
     if let Some(window) = app.get_webview_window(&label) {
@@ -97,11 +101,6 @@ fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow> {
         .accept_first_mouse(true)
         .visible(false)
         .build()?)
-}
-
-/// 選択画面を裏で用意しておく。作成に時間がかかるため、一度作ったら使い回す。
-pub fn prepare_overlays(app: &AppHandle, count: usize) -> Result<()> {
-    (0..count).try_for_each(|i| overlay(app, i).map(drop))
 }
 
 /// 1 つのモニターいっぱいに広げ、静止画の読み込みを始めさせる。
