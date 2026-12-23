@@ -131,13 +131,25 @@ impl Store {
         &self,
         source: &Path,
         preview: &RgbaImage,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         created: chrono::DateTime<chrono::Local>,
         duration_ms: i64,
         fps: u32,
     ) -> Result<i64> {
-        let thumb = encode_png(&thumbnail(preview))?;
         let name = created.format("録画 %Y-%m-%d %H.%M.%S").to_string();
+        self.insert_movie(source, preview, size, (&name, created.timestamp_millis()), duration_ms, fps)
+    }
+
+    pub fn insert_movie(
+        &self,
+        source: &Path,
+        preview: &RgbaImage,
+        (width, height): (u32, u32),
+        (name, created): (&str, i64),
+        duration_ms: i64,
+        fps: u32,
+    ) -> Result<i64> {
+        let thumb = encode_png(&thumbnail(preview))?;
         let bytes = i64::try_from(source.metadata()?.len())?;
         if bytes == 0 || duration_ms <= 0 {
             return Err("録画に保存できる映像がありません".into());
@@ -147,7 +159,7 @@ impl Store {
         tx.execute(
             "INSERT INTO shots (name, created_at, width, height, duration_ms, fps, video_bytes)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![name, created.timestamp_millis(), width, height, duration_ms, fps, bytes],
+            params![name, created, width, height, duration_ms, fps, bytes],
         )?;
         let id = tx.last_insert_rowid();
         files::commit(tx, &self.dir, [

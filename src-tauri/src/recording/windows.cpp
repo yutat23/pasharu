@@ -1,58 +1,28 @@
-#include <windows.h>
-#include <mfapi.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
-#include <wrl/client.h>
-#include <memory>
+#include "mf.h"
 #include "encoder.h"
-
-using Microsoft::WRL::ComPtr;
-
-#define CHECK(expr) do { HRESULT hr_ = (expr); if (FAILED(hr_)) return hr_; } while (0)
 
 struct Pointer {
     HCURSOR icon = nullptr;
     int x = 0, y = 0;
 };
 
-// Media Feature Pack のない環境でも静止画を扱えるよう、録画開始時だけ読み込む。
-struct VideoWriter {
-    HMODULE platform = nullptr, readwrite = nullptr;
-    decltype(&MFShutdown) shutdown = nullptr;
+struct VideoWriter : MediaSession {
     decltype(&MFCreateMemoryBuffer) createBuffer = nullptr;
     decltype(&MFCreateSample) createSample = nullptr;
     ComPtr<IMFSinkWriter> sink;
-    bool com = false;
     DWORD stream = 0, width = 0, height = 0;
     RECT area = {};
     Pointer pointer;
 
-    ~VideoWriter() {
-        sink.Reset();
-        if (shutdown) shutdown();
-        if (com) CoUninitialize();
-        if (readwrite) FreeLibrary(readwrite);
-        if (platform) FreeLibrary(platform);
-    }
-
     HRESULT open(const wchar_t *path, DWORD fps, DWORD bitrate) {
-        CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-        com = true;
-        platform = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        readwrite = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!platform || !readwrite) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
-        auto startup = reinterpret_cast<decltype(&MFStartup)>(GetProcAddress(platform, "MFStartup"));
-        auto stop = reinterpret_cast<decltype(&MFShutdown)>(GetProcAddress(platform, "MFShutdown"));
-        auto createType = reinterpret_cast<decltype(&MFCreateMediaType)>(GetProcAddress(platform, "MFCreateMediaType"));
+        CHECK(initialize());
         createBuffer = reinterpret_cast<decltype(createBuffer)>(GetProcAddress(platform, "MFCreateMemoryBuffer"));
         createSample = reinterpret_cast<decltype(createSample)>(GetProcAddress(platform, "MFCreateSample"));
         auto createSink = reinterpret_cast<decltype(&MFCreateSinkWriterFromURL)>(
             GetProcAddress(readwrite, "MFCreateSinkWriterFromURL"));
-        if (!startup || !stop || !createType || !createBuffer || !createSample || !createSink) {
+        if (!createBuffer || !createSample || !createSink) {
             return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
         }
-        CHECK(startup(MF_VERSION, MFSTARTUP_FULL));
-        shutdown = stop;
         CHECK(createSink(path, nullptr, nullptr, &sink));
         for (bool output : {true, false}) {
             ComPtr<IMFMediaType> type;

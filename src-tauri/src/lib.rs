@@ -432,6 +432,8 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::open_editor,
             commands::play_video,
             playback::extract_frame,
+            recording::clip::make_clip,
+            recording::clip::cancel_clip,
             pin::pin_shot,
             pin::pinned_shot,
             pin::size_pin,

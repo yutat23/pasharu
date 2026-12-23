@@ -1,0 +1,443 @@
+//! 元の録画は変更せず、選んだ時間・範囲の映像だけを新しい MP4 にする。
+
+use serde::Deserialize;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager, WebviewWindow};
+
+use super::Recorder;
+use crate::{lock, store::Store, AppState, Result};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct Rect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Rect {
+    fn inside(self, w: u32, h: u32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.width <= w.saturating_sub(self.x)
+            && self.height <= h.saturating_sub(self.y)
+    }
+
+    fn cover(self, frame: &mut image::RgbaImage) {
+        let stride = frame.width() as usize * 4;
+        let start = self.x as usize * 4;
+        let end = start + self.width as usize * 4;
+        let bytes: &mut [u8] = frame.as_mut();
+        for row in bytes
+            .chunks_exact_mut(stride)
+            .skip(self.y as usize)
+            .take(self.height as usize)
+        {
+            for pixel in row[start..end].chunks_exact_mut(4) {
+                pixel.copy_from_slice(&[29, 29, 31, 255]);
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Edit {
+    start_ms: i64,
+    end_ms: i64,
+    crop: Option<Rect>,
+    masks: Vec<Rect>,
+}
+
+impl Edit {
+    fn validate(&self, duration: i64, w: u32, h: u32) -> Result<Rect> {
+        if self.start_ms < 0
+            || self.end_ms > duration
+            || self.end_ms <= self.start_ms
+            || self.end_ms - self.start_ms < duration.min(100)
+        {
+            return Err("動画の区間を 0.1 秒以上選んでください".into());
+        }
+        let crop = self.crop.unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        });
+        if !crop.inside(w, h)
+            || [crop.width, crop.height]
+                .iter()
+                .any(|v| *v < 64 || !v.is_multiple_of(2))
+        {
+            return Err("切り抜く幅と高さは 64 px 以上の偶数にしてください".into());
+        }
+        if self.masks.len() > 32 || self.masks.iter().any(|r| !r.inside(w, h)) {
+            return Err("隠す範囲は録画の内側で 32 か所まで選べます".into());
+        }
+        Ok(crop)
+    }
+}
+
+/// 選択範囲にかかるフレームだけを渡す。フレーム間隔が一定とは限らない。
+#[cfg(any(target_os = "macos", windows))]
+fn frames(
+    path: &std::path::Path,
+    size: (u32, u32),
+    edit: &Edit,
+    crop: Rect,
+    cancel: &AtomicBool,
+    mut write: impl FnMut(&image::RgbaImage, std::time::Duration) -> Result<()>,
+) -> Result<()> {
+    use super::reader::Reader;
+    use image::RgbaImage;
+    use std::time::Duration;
+
+    let start = Duration::from_millis(edit.start_ms.try_into()?);
+    let end = Duration::from_millis(edit.end_ms.try_into()?);
+    let (w, h) = size;
+    // 静止画面でも 1 秒ごとにサンプルを入れている。開始直前の絵を取りこぼさないように少し手前から読む。
+    let seek = start.saturating_sub(Duration::from_millis(1500));
+    let mut reader = Reader::open(path, size, seek)?;
+    let mut current = RgbaImage::new(w, h);
+    let mut next = RgbaImage::new(w, h);
+    let mut cut = (size != (crop.width, crop.height)).then(|| RgbaImage::new(crop.width, crop.height));
+    let mut first = reader.next(&mut current)?;
+    if !seek.is_zero() && first.is_none_or(|t| t > start) {
+        reader = Reader::open(path, size, Duration::ZERO)?;
+        first = reader.next(&mut current)?;
+    }
+    let mut pts = first.ok_or("録画に映像がありません")?;
+    if pts >= end {
+        return Err("選択範囲に映像がありません".into());
+    }
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("書き出しを中止しました".into());
+        }
+        let until = reader.next(&mut next)?.unwrap_or(end);
+        if until < pts {
+            return Err("録画のフレームの時刻が正しくありません".into());
+        }
+        if until > start && until > pts {
+            for mask in &edit.masks {
+                mask.cover(&mut current);
+            }
+            let output = if let Some(ref mut out) = cut {
+                let x = crop.x as usize * 4;
+                let bytes: &mut [u8] = out.as_mut();
+                let src = current
+                    .as_raw()
+                    .chunks_exact(w as usize * 4)
+                    .skip(crop.y as usize);
+                for (row, dest) in src.zip(bytes.chunks_exact_mut(crop.width as usize * 4)) {
+                    dest.copy_from_slice(&row[x..x + dest.len()]);
+                }
+                &*out
+            } else {
+                &current
+            };
+            write(output, until.min(end) - start)?;
+        }
+        if until >= end {
+            break;
+        }
+        pts = until;
+        std::mem::swap(&mut current, &mut next);
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: impl Fn(u8)) -> Result<i64> {
+    use super::encoder::Encoder;
+    let shot = store.get(id)?;
+    let video = shot
+        .video
+        .filter(|_| !shot.trashed)
+        .ok_or("録画を開けませんでした")?;
+    let crop = edit.validate(video.duration_ms, shot.width, shot.height)?;
+    let size = (crop.width, crop.height);
+    let duration = edit.end_ms - edit.start_ms;
+    let tmp = store.recording_dir()?;
+    let path = tmp.path().join("clip.mp4");
+    let mut encoder = Encoder::open(&path, size.0, size.1, video.fps)?;
+    let mut preview = None;
+    let mut last = 0;
+    progress(0);
+    frames(
+        &store.video_path(id),
+        (shot.width, shot.height),
+        &edit,
+        crop,
+        cancel,
+        |frame, until| {
+            encoder.write(frame.as_raw(), until)?;
+            preview.get_or_insert_with(|| crate::store::thumbnail(frame));
+            let percent = ((until.as_millis() * 98) / duration as u128) as u8;
+            if percent > last {
+                progress(percent);
+                last = percent;
+            }
+            Ok(())
+        },
+    )?;
+    encoder.finish()?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("書き出しを中止しました".into());
+    }
+    let name = format!("{}（切り出し）", shot.name);
+    let created = chrono::Local::now().timestamp_millis();
+    let id = store.insert_movie(
+        &path,
+        &preview.ok_or("映像がありません")?,
+        size,
+        (&name, created),
+        duration,
+        video.fps,
+    )?;
+    progress(100);
+    Ok(id)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn export(_: &Store, _: i64, _: Edit, _: &AtomicBool, _: impl Fn(u8)) -> Result<i64> {
+    Err("動画の編集には macOS または Windows が必要です".into())
+}
+
+pub(super) struct Job {
+    ticket: u64,
+    cancel: Arc<AtomicBool>,
+    pub(super) quit: bool,
+}
+
+impl Recorder {
+    fn begin_clip(&self, ticket: u64) -> Result<Arc<AtomicBool>> {
+        let mut inner = lock(&self.inner);
+        if inner.active.is_some() || inner.clip.is_some() || inner.leaving {
+            return Err("録画やほかの書き出しが完了してからお試しください".into());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        inner.clip = Some(Job {
+            ticket,
+            cancel: cancel.clone(),
+            quit: false,
+        });
+        Ok(cancel)
+    }
+
+    fn end_clip(&self, ticket: u64) -> bool {
+        lock(&self.inner)
+            .clip
+            .take_if(|j| j.ticket == ticket)
+            .is_some_and(|j| j.quit)
+    }
+
+    fn stop_clip(&self, ticket: u64) {
+        if let Some(job) = lock(&self.inner).clip.as_ref().filter(|j| j.ticket == ticket) {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_clip(window: WebviewWindow, ticket: u64) {
+    if window.label() == "library" {
+        window.state::<AppState>().recorder.stop_clip(ticket);
+    }
+}
+
+#[tauri::command]
+pub async fn make_clip(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: i64,
+    edit: Edit,
+    ticket: u64,
+    progress: Channel<u8>,
+) -> std::result::Result<i64, String> {
+    if window.label() != "library" {
+        return Err("履歴から録画を選んでください".into());
+    }
+    let state = app.state::<AppState>();
+    let cancel = state.recorder.begin_clip(ticket).map_err(|e| e.to_string())?;
+    let worker = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let state = worker.state::<AppState>();
+        export(&state.store, id, edit, &cancel, |n| {
+            let _ = progress.send(n);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r.map_err(|e| e.to_string()));
+    let quit = state.recorder.end_clip(ticket);
+    if let Ok(id) = result {
+        let _ = app.emit("shots-changed", ());
+        let _ = app.emit_to("library", "recording-finished", id);
+    }
+    if quit {
+        crate::quit(&app);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn selection() -> Edit {
+        Edit {
+            start_ms: 1840,
+            end_ms: 2940,
+            crop: Some(Rect {
+                x: 40,
+                y: 30,
+                width: 206,
+                height: 118,
+            }),
+            masks: vec![Rect {
+                x: 50,
+                y: 38,
+                width: 72,
+                height: 46,
+            }],
+        }
+    }
+
+    #[test]
+    fn 映像の外や不正な時間とサイズを拒否する() {
+        let valid = |edit: Edit| edit.validate(3000, 402, 222).is_ok();
+        assert!(valid(selection()));
+        assert!(!valid(Edit {
+            start_ms: -1,
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            end_ms: 3001,
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            start_ms: 2850,
+            ..selection()
+        }));
+        let crop = selection().crop.unwrap();
+        assert!(!valid(Edit {
+            crop: Some(Rect { x: u32::MAX, ..crop }),
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            crop: Some(Rect { width: 149, ..crop }),
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            crop: Some(Rect { height: 42, ..crop }),
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            masks: vec![Rect { y: 105, ..crop }],
+            ..selection()
+        }));
+        assert!(!valid(Edit {
+            masks: vec![crop; 33],
+            ..selection()
+        }));
+    }
+
+    #[test]
+    fn 操作を取り違えず動画の確定までアプリを終了しない() {
+        let recorder = Recorder::default();
+        let cancel = recorder.begin_clip(17).unwrap();
+        assert!(recorder.reserve(3, None).is_err());
+        assert!(recorder.begin_clip(19).is_err());
+        assert!(recorder.before_restart().is_err());
+        recorder.stop_clip(16);
+        assert!(!cancel.load(Ordering::Relaxed));
+        recorder.stop_clip(17);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(!recorder.request_quit());
+        assert!(!recorder.end_clip(28));
+        assert!(recorder.end_clip(17));
+        assert!(recorder.request_quit());
+        assert!(recorder.begin_clip(18).is_err());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    #[ignore = "OS 標準の H.264 エンコーダとデコーダを使用する"]
+    fn 可変間隔の途中を切り出し全フレームとサムネイルで塗りと色と寸法を確かめる() -> Result<()> {
+        use super::super::{encoder::Encoder, reader::Reader};
+        use image::{Rgba, RgbaImage};
+        use std::{cell::Cell, time::Duration};
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let size = (402, 222);
+        let path = dir.path().join("original.mp4");
+        let (w, h) = size;
+        let mut encoder = Encoder::open(&path, w, h, 30)?;
+        let red = RgbaImage::from_pixel(w, h, Rgba([224, 40, 15, 255]));
+        let green = RgbaImage::from_pixel(w, h, Rgba([24, 210, 16, 255]));
+        let blue = RgbaImage::from_pixel(w, h, Rgba([20, 62, 225, 255]));
+        for (image, ms) in [
+            (&red, 500),
+            (&red, 1320),
+            (&green, 2100),
+            (&blue, 2540),
+            (&blue, 3000),
+        ] {
+            encoder.write(image.as_raw(), Duration::from_millis(ms))?;
+        }
+        encoder.finish()?;
+        let raw = std::fs::read(&path)?;
+        let id = store.insert_video(&path, &red, size, chrono::Local::now(), 3000, 30)?;
+        let cancel = AtomicBool::new(false);
+        let last = Cell::new(0);
+        let now = std::time::Instant::now();
+        let clip = export(&store, id, selection(), &cancel, |n| {
+            assert!(last.get() <= n);
+            last.set(n);
+        })?;
+        println!("1100ms の切り出しに {:?}", now.elapsed());
+        assert_eq!(last.get(), 100);
+        let shot = store.get(clip)?;
+        let size = (shot.width, shot.height);
+        assert_eq!(size, (206, 118));
+        assert_eq!(shot.video.unwrap().duration_ms, 1100);
+        assert_eq!(std::fs::read(store.video_path(id))?, raw);
+        let preview = image::open(store.thumb_path(clip))?.to_rgba8();
+        assert_eq!(preview.get_pixel(14, 12).0, [29, 29, 31, 255]);
+        assert!(preview.get_pixel(180, 105)[1] > 160);
+        let mut reader = Reader::open(&store.video_path(clip), size, Duration::ZERO)?;
+        let mut frame = RgbaImage::new(206, 118);
+        for (ms, channel) in [(0, 1), (260, 2), (700, 2)] {
+            let pts = reader.next(&mut frame)?.ok_or("切り出したフレームがありません")?;
+            assert!(
+                pts.abs_diff(Duration::from_millis(ms)) < Duration::from_millis(2),
+                "{pts:?} {ms}"
+            );
+            let sample = frame.get_pixel(180, 105);
+            assert!(sample[channel] > 160 && sample[0] < 100, "{sample:?}");
+            for y in 14..47 {
+                for x in 16..70 {
+                    assert!(frame.get_pixel(x, y).0[..3].iter().all(|&v| v < 52));
+                }
+            }
+        }
+        assert!(reader.next(&mut frame)?.is_none());
+        let before = store.list()?;
+        let result = export(&store, id, selection(), &cancel, |n| {
+            if n > 0 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(result.unwrap_err().to_string().contains("中止"));
+        assert_eq!(store.list()?, before);
+        assert_eq!(
+            std::fs::read_dir(store.video_path(id).parent().unwrap())?.count(),
+            2
+        );
+        Ok(())
+    }
+}
