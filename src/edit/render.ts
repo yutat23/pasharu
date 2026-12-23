@@ -1,6 +1,7 @@
 /** 編集内容の描画。画面表示と書き出しで同じ関数を使い、見た目が変わらないようにする */
 import type { Point, Rect } from '../selection';
 import * as m from './model';
+import { layout } from './layout';
 import type { Doc, HeadStyle, Item, LoupeItem, MosaicItem, TextItem } from './model';
 
 const SYSTEM_FONT = `-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', 'Segoe UI', sans-serif`;
@@ -461,6 +462,12 @@ function drawLoupe(ctx: Ctx, source: Source, doc: Doc, item: LoupeItem) {
   ctx.scale(z, z);
   ctx.translate(-item.sx, -item.sy);
   // 隠した部分がレンズの中で見えないように、モザイク済みの画像を拡大する
+  if (doc.crop) {
+    const { x, y, width, height } = doc.crop;
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+  }
   drawBase(ctx, source, doc, item.smooth);
   ctx.restore();
   if (border > 0) {
@@ -601,8 +608,36 @@ function drawBase(ctx: Ctx, source: Source, doc: Doc, smooth = true) {
   for (const item of doc.items) if (item.type === 'mosaic') isolated(ctx, () => drawMosaic(ctx, source, item));
 }
 
-/** 元画像の座標で描く。`skip` は入力中の文字など、描かないもの */
-export function drawDoc(ctx: Ctx, source: Source, doc: Doc, skip: number | null = null) {
+/** 編集画面と書き出しで同じ枠を使う。切り抜きの外側は余白にも写さない */
+export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
+  const { frame } = doc;
+  ctx.save();
+  if (!cropping && (frame || doc.crop)) {
+    const { content, outer } = layout(doc, { x: 0, y: 0, width: source.width, height: source.height });
+    if (frame) {
+      ctx.fillStyle = frame.color;
+      if (frame.end) {
+        const gradient = ctx.createLinearGradient(outer.x, outer.y, outer.x + outer.width, outer.y + outer.height);
+        gradient.addColorStop(0, frame.color);
+        gradient.addColorStop(1, frame.end);
+        ctx.fillStyle = gradient;
+      }
+      ctx.fillRect(outer.x, outer.y, outer.width, outer.height);
+    }
+    ctx.beginPath();
+    roundRect(ctx, content, frame?.radius ?? 0);
+    if (frame?.shadow && frame.padding) {
+      isolated(ctx, () => {
+        const spread = frame.padding * ctx.getTransform().a;
+        ctx.shadowColor = `rgb(12 18 36 / ${frame.shadow / 100})`;
+        ctx.shadowBlur = spread * 0.65;
+        ctx.shadowOffsetY = spread * 0.25;
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+      });
+    }
+    ctx.clip();
+  }
   drawBase(ctx, source, doc);
   const spots = doc.items.filter((i) => i.type === 'spot');
   if (spots.length) {
@@ -627,9 +662,8 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, skip: number | null 
       });
     }
   }
-  for (const item of doc.items) {
-    if (item.id !== skip) isolated(ctx, () => drawItem(ctx, source, doc, item));
-  }
+  for (const item of doc.items) isolated(ctx, () => drawItem(ctx, source, doc, item));
+  ctx.restore();
 }
 
 let encoder: Worker | null = null;
@@ -673,12 +707,13 @@ async function encodeInWorker(canvas: HTMLCanvasElement): Promise<ArrayBuffer | 
 
 /** 編集を焼き込んだ PNG を作る */
 export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array> {
-  const crop = doc.crop ?? { x: 0, y: 0, width: source.width, height: source.height };
+  const { outer, width, height } = layout(doc, { x: 0, y: 0, width: source.width, height: source.height });
   const canvas = document.createElement('canvas');
-  canvas.width = crop.width;
-  canvas.height = crop.height;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d')!;
-  ctx.translate(-crop.x, -crop.y);
+  ctx.scale(width / outer.width, height / outer.height);
+  ctx.translate(-outer.x, -outer.y);
   drawDoc(ctx, source, doc);
   const png = await encodeInWorker(canvas);
   if (png) return new Uint8Array(png);

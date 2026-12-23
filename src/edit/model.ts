@@ -1,5 +1,6 @@
 /** 編集内容のデータと計算。座標はすべて元画像のピクセル。画面には触れない */
 import { HANDLES, between, resize, type Handle, type Point, type Rect } from '../selection.ts';
+import type { Frame } from './layout.ts';
 
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'hand';
 export type HeadStyle = 'none' | 'triangle' | 'stealth' | 'open' | 'circle' | 'bar';
@@ -144,10 +145,13 @@ export interface Doc {
   version: 3;
   crop: Rect | null;
   items: Item[];
+  frame?: Frame;
+  /** 余白を含めた画像に適用する出力倍率。省略時は 100% */
+  scale?: number;
 }
 
 export const emptyDoc = (): Doc => ({ version: 3, crop: null, items: [] });
-export const isEmpty = (doc: Doc) => !doc.crop && doc.items.length === 0;
+export const isEmpty = (doc: Doc) => !doc.crop && !doc.frame && (doc.scale ?? 1) === 1 && doc.items.length === 0;
 
 /** 白や黄色の上では黒、それ以外では白 */
 export function readableOn(color: string): string {

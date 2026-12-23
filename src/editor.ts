@@ -4,6 +4,8 @@ import { api, find, imageUrl, type Font, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import * as m from './edit/model';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from './edit/arrange';
+import { layout } from './edit/layout';
+import { frameControls } from './edit/frame-controls';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -169,6 +171,9 @@ const { say, run } = toaster();
 const fullRect = (): Rect => ({ x: 0, y: 0, width: source?.width ?? 1, height: source?.height ?? 1 });
 /** 画面に見せる範囲。切り抜き中だけ全体を見せる */
 const region = (): Rect => (tool === 'crop' ? fullRect() : (history.doc.crop ?? fullRect()));
+const output = () => layout(history.doc, fullRect());
+const viewport = () => tool === 'crop' ? fullRect() : output().outer;
+const outputScale = () => tool === 'crop' ? 1 : output().scale;
 
 const toScreen = (p: Point): Point => ({ x: view.x + p.x * view.scale, y: view.y + p.y * view.scale });
 const toImage = (e: MouseEvent): Point => {
@@ -178,7 +183,7 @@ const toImage = (e: MouseEvent): Point => {
 
 /** 道具と設定に隠れない範囲の中央に置く */
 function place(scale: number) {
-  const r = region();
+  const r = viewport();
   const area = { x: 16, y: 8, width: stage.clientWidth - 16 - 280, height: stage.clientHeight - 8 - 84 };
   view = {
     scale,
@@ -190,15 +195,15 @@ function place(scale: number) {
 
 /** 全体が入る、できるだけ大きな倍率にする。小さな画像はぼやけすぎないように 200% までにとどめる */
 function fit() {
-  const r = region();
+  const r = viewport();
   const area = place(1);
-  place(Math.max(0.02, Math.min(area.width / r.width, area.height / r.height, 2 / unit())));
+  place(Math.max(0.01, Math.min(area.width / r.width, area.height / r.height, 2 / unit())));
   fitted = true;
   requestDraw();
 }
 
 function toggleZoom() {
-  const actual = 1 / unit();
+  const actual = outputScale() / unit();
   if (Math.abs(view.scale - actual) < 0.001) return fit();
   place(actual);
   fitted = false;
@@ -232,7 +237,7 @@ function draw() {
   ctx.clearRect(0, 0, width, height);
   if (!source) return;
   const { doc } = history;
-  const r = region();
+  const r = viewport();
 
   ctx.save();
   ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.x, dpr * view.y);
@@ -246,14 +251,14 @@ function draw() {
   ctx.beginPath();
   ctx.rect(r.x, r.y, r.width, r.height);
   ctx.clip();
-  drawDoc(ctx, source, doc);
+  drawDoc(ctx, source, doc, tool === 'crop');
   ctx.restore();
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (tool === 'crop') drawCrop(doc.crop ?? fullRect());
   else drawSelection();
   layoutText();
-  zoomButton.textContent = `${Math.round(view.scale * dpr * 100)}%`;
+  zoomButton.textContent = `${Math.round(view.scale * dpr * 100 / outputScale())}%`;
 }
 
 function screenRect(r: Rect): Rect {
@@ -307,7 +312,7 @@ function drawCrop(crop: Rect) {
 }
 
 function renderHeader() {
-  const r = history.doc.crop ?? fullRect();
+  const r = output();
   title.textContent = shot?.name ?? '';
   size.textContent = source ? `${r.width} × ${r.height}${m.isEmpty(history.doc) ? '' : '　編集済み'}` : '';
   undoButton.disabled = !history.canUndo;
@@ -487,7 +492,15 @@ function buildInspector() {
     });
     aside.append(el('div', { className: 'pair' }, reset, el('button', { className: 'primary', textContent: '完了', onclick: () => setTool('select') })));
   } else {
+    aside.replaceChildren(el('h2', { textContent: '画像' }));
     aside.append(
+      ...frameControls(history.doc, fullRect(), (doc, final) => {
+        styling ??= history.doc;
+        history.doc = doc;
+        fit();
+        if (final) finishStyling();
+        else renderHeader();
+      }),
       el('p', { textContent: 'Shift ＋ クリック、またはドラッグで囲んで複数選択できます。編集は自動で保存されます。' }),
       ...(copiedItems.length ? [el('button', { textContent: '注釈を貼り付け', onclick: () => paste(copiedItems) })] : []),
       el('button', {
