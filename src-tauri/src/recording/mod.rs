@@ -7,7 +7,7 @@ pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
 mod highlight;
 #[cfg(any(target_os = "macos", windows))]
-mod reader;
+pub(super) mod reader;
 #[cfg(any(target_os = "macos", windows))]
 mod resize;
 #[cfg(any(target_os = "macos", windows))]

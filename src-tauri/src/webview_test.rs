@@ -5,6 +5,8 @@ use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod resident;
+#[cfg(windows)]
+mod recorder;
 
 use crate::{
     bridge,
@@ -461,6 +463,10 @@ fn benchmark_transfer(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) 
 }
 
 pub fn run() -> Result<()> {
+    #[cfg(windows)]
+    if std::env::var_os("PASHARU_TEST_PANEL").is_some() {
+        return recorder::run();
+    }
     if std::env::var_os("PASHARU_TEST_RESIDENT").is_some() {
         return resident::run();
     }

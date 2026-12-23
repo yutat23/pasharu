@@ -1,8 +1,11 @@
 # Windows PowerShell 5.1 / PowerShell 7
-param([switch]$Scroll)
+param([switch]$Scroll, [switch]$Panel)
 $ErrorActionPreference = 'Stop'
 $manifest = Join-Path $PSScriptRoot '..\..\src-tauri\Cargo.toml'
-& cargo test --lib --locked --manifest-path $manifest --no-run
+if ($Panel -and $Scroll) { throw 'Select one test at a time.' }
+$target = @('--lib')
+if ($Panel) { $target = @('--features', 'webview-test', '--test', 'webview') }
+& cargo test @target --locked --manifest-path $manifest --no-run
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $ProgressPreference = 'SilentlyContinue'
@@ -74,14 +77,21 @@ public sealed class PasharuPattern : Form {
 '@
 
 $previous = $env:PASHARU_TEST_PATTERN_PID
+$previousPanel = $env:PASHARU_TEST_PANEL
 try {
     [PasharuPattern]::ScrollTest = $Scroll.IsPresent
     [PasharuPattern]::StartPattern()
     $env:PASHARU_TEST_PATTERN_PID = [string]$PID
     $test = if ($Scroll) { 'scroll::strip::tests::screen_fixture' } else { 'recording::worker::tests::screen_fixture' }
-    & cargo test --manifest-path $manifest --lib --locked $test -- --exact --ignored --nocapture
+    if ($Panel) {
+        $env:PASHARU_TEST_PANEL = '1'
+        & cargo test --manifest-path $manifest @target --locked
+    } else {
+        & cargo test --manifest-path $manifest @target --locked $test -- --exact --ignored --nocapture
+    }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     [PasharuPattern]::EndPattern()
     $env:PASHARU_TEST_PATTERN_PID = $previous
+    $env:PASHARU_TEST_PANEL = $previousPanel
 }
