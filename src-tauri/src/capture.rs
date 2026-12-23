@@ -54,11 +54,20 @@ pub fn capture_all() -> Result<Vec<Frame>> {
 
 /// 指定した位置を含む画面を撮る。見つからなければ最初の画面を使う。
 pub fn capture_at(point: (f64, f64)) -> Result<Frame> {
+    grab(&monitor_at(point)?)
+}
+
+pub fn display_at(point: (f64, f64)) -> Result<Display> {
+    bounds(&monitor_at(point)?)
+}
+
+fn monitor_at(point: (f64, f64)) -> Result<Monitor> {
     let monitors = Monitor::all()?;
-    let hit = monitors
+    let index = monitors
         .iter()
-        .find(|m| bounds(m).is_ok_and(|b| b.contains(point)));
-    grab(hit.or(monitors.first()).ok_or("画面が見つかりません")?)
+        .position(|m| bounds(m).is_ok_and(|b| b.contains(point)))
+        .unwrap_or(0);
+    monitors.into_iter().nth(index).ok_or_else(|| "画面が見つかりません".into())
 }
 
 fn bounds(m: &Monitor) -> Result<Display> {

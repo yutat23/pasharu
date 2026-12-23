@@ -39,6 +39,8 @@ header .record.active svg { color: white; fill: currentColor; }
 .capture-menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 10px; border-radius: 9px; background: none; }
 .capture-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--fill); }
 .capture-menu kbd { margin-left: auto; color: var(--sub); font: inherit; font-size: 12px; }
+.capture-menu label { display: flex; align-items: center; justify-content: space-between; color: var(--sub); padding: 6px 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.capture-menu select { font: inherit; color: var(--ink); border-radius: 9px; border: 1px solid var(--line); padding: 4px 8px; background: var(--panel); }
 .search { display: flex; align-items: center; gap: 8px; flex: 0 1 250px; min-width: 0; height: 34px; padding: 0 12px; border-radius: 17px; background: var(--fill); color: var(--sub); }
 .search:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); }

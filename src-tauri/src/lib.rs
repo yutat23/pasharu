@@ -1,5 +1,6 @@
 mod capture;
 mod commands;
+mod delay;
 mod idle;
 mod image_io;
 mod ocr;
@@ -79,6 +80,7 @@ struct Session {
 pub struct AppState {
     store: Store,
     session: Mutex<Option<Session>>,
+    timer: Mutex<Option<delay::Timer>>,
     last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
     recorder: recording::Recorder,
@@ -100,6 +102,7 @@ impl AppState {
         Self {
             store,
             session: Mutex::default(),
+            timer: Mutex::default(),
             last_region: Mutex::default(),
             next_session: AtomicU64::new(1),
             recorder: recording::Recorder::default(),
@@ -121,14 +124,18 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn perform(app: &AppHandle, action: Action) {
-    launch(app, action, false);
+    launch(app, action, false, 0);
 }
 
-fn launch(app: &AppHandle, action: Action, from_library: bool) {
+fn launch(app: &AppHandle, action: Action, from_library: bool, seconds: u32) {
     let app = app.clone();
     // ウィンドウの作成を伴うので、メインスレッドの外で実行する（Windows での停止を防ぐ）
     std::thread::spawn(move || {
         let result = (|| {
+            // タイマー中にほかの撮影キーや履歴が押されたときは、予約を解除して履歴に戻る。
+            if delay::cancel(&app, None) {
+                return Ok(());
+            }
             if action == Action::Library {
                 return windows::show_library(&app);
             }
@@ -150,7 +157,11 @@ fn launch(app: &AppHandle, action: Action, from_library: bool) {
             if !ensure_access(&app)? {
                 return Ok(());
             }
-            if from_library {
+            if seconds > 0 && matches!(action, Action::Region | Action::Window | Action::Screen | Action::Repeat) {
+                if !delay::wait(&app, seconds)? {
+                    return windows::show_library(&app);
+                }
+            } else if from_library {
                 windows::hide_library(&app)?;
             }
             match action {
@@ -374,6 +385,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
 
 /// 編集中の内容を保存してから終了する。
 fn quit(app: &AppHandle) {
+    delay::cancel(app, None);
     if scroll::before_restart(app).is_err() {
         return;
     }
@@ -435,6 +447,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_target,
             commands::editor_flushed,
             commands::start_capture,
+            delay::timer_ready,
             commands::status,
             commands::request_access,
             commands::restart,
@@ -479,6 +492,11 @@ pub fn run() {
                 }
                 if matches!(event, WindowEvent::Destroyed) {
                     scroll::destroyed(window.app_handle(), window.label());
+                }
+            }
+            if let Some(id) = window.label().strip_prefix("countdown-").and_then(|n| n.parse().ok()) {
+                if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                    delay::cancel(window.app_handle(), Some(id));
                 }
             }
             if let Some(id) = window.label().strip_prefix("recorder-").and_then(|n| n.parse().ok()) {

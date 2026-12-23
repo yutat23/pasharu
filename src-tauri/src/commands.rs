@@ -249,8 +249,8 @@ pub fn copy_text(value: String) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub fn start_capture(app: AppHandle, mode: Action) {
-    crate::launch(&app, mode, true);
+pub fn start_capture(app: AppHandle, mode: Action, delay: Option<u32>) {
+    crate::launch(&app, mode, true, delay.unwrap_or_default());
 }
 
 #[tauri::command]

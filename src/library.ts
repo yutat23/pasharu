@@ -37,6 +37,9 @@ const modes: [CaptureMode, string, string][] = [
   ['scroll', 'スクロール撮影', '6'],
 ];
 const menu = el('div', { className: 'capture-menu', hidden: true });
+const delay = el('select', {}, ...[0, 3, 5, 10].map((n) =>
+  el('option', { value: String(n), textContent: n === 0 ? 'なし' : n + ' 秒後' })));
+delay.setAttribute('aria-label', '静止画タイマー');
 const toggle = el('button', { className: 'primary', title: '撮影方法を選ぶ', onclick: () => setMenu(!!menu.hidden) }, icon('down'));
 toggle.setAttribute('aria-label', toggle.title);
 toggle.setAttribute('aria-expanded', 'false');
@@ -58,23 +61,30 @@ function renderCapture() {
 }
 
 function shoot(mode: CaptureMode) {
+  const seconds = menu.hidden || mode === 'record' || mode === 'scroll' ? 0 : Number(delay.value);
   setMenu(false);
-  void run(() => api.startCapture(mode));
+  void run(() => api.startCapture(mode, seconds));
 }
 
 function setMenu(open: boolean) {
   toggle.setAttribute('aria-expanded', String(open));
   menu.hidden = !open;
   if (!open) return;
-  menu.replaceChildren(...modes.map(([mode, label, key]) => el('button', {
+  delay.value = '0';
+  const buttons = modes.map(([mode, label, key]) => el('button', {
     className: 'mode-' + mode,
     disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
-  }, icon(mode), label, el('kbd', { textContent: (status?.mac ? '⌥' : 'Ctrl+Alt+') + key }))));
+  }, icon(mode), label, el('kbd', { textContent: (status?.mac ? '⌥' : 'Ctrl+Alt+') + key })));
+  menu.replaceChildren(el('label', {}, '静止画タイマー', delay), ...buttons);
   menu.querySelector('button')?.focus();
 }
 addEventListener('pointerdown', (e) => { if (!menu.hidden && !capture.contains(e.target as Node)) setMenu(false); });
 capture.addEventListener('keydown', (e) => {
   if (menu.hidden) return;
+  if (e.target === delay && e.key !== 'Escape') {
+    e.stopPropagation();
+    return;
+  }
   if (e.key === 'Escape') {
     setMenu(false);
     toggle.focus();
