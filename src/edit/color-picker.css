@@ -1,0 +1,17 @@
+.color-code { gap: 5px; }
+.color-code input { margin-left: auto; width: 72px; height: 24px; background: var(--fill); color: var(--ink); font: 12px ui-monospace, monospace; text-align: center; border: none; border-radius: 6px; user-select: text; -webkit-user-select: text; }
+.dropper { width: 26px; height: 26px; flex: none; padding: 0; display: grid; place-items: center; }
+.dropper svg { width: 15px; height: 15px; }
+#color-picker {
+  inset: 0; margin: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
+  border: 0; padding: 0; background: transparent; cursor: crosshair; overflow: hidden;
+}
+#color-picker::backdrop { background: transparent; }
+#color-picker > div { position: fixed; pointer-events: none; background: #18202e; color: white; box-shadow: 0 4px 24px #0004; }
+#color-picker .notice { bottom: 86px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 8px 16px; font-size: 12px; border-radius: 18px; }
+#color-picker .lens { padding: 6px; border-radius: 14px; }
+#color-picker canvas { width: 132px; height: 132px; image-rendering: pixelated; border-radius: 9px; display: block; }
+#color-picker .lens::after { content: ''; position: absolute; left: 66px; top: 66px; width: 12px; height: 12px; outline: 2px solid #181818; box-shadow: 0 0 0 4px #fff; }
+#color-picker .lens div { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 6px; }
+#color-picker i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid #fff9; }
+#color-picker output { font: 600 15px ui-monospace, monospace; }

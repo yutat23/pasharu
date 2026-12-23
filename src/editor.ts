@@ -12,10 +12,11 @@ import { restyle, type Style } from './edit/appearance';
 import { guideTargets, type Guides } from './edit/guides';
 import { redact } from './edit/redact';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
+import { colorHeading, pickColor, surroundingColor } from './edit/color-picker';
 import { move, resize, type Point, type Rect } from './selection';
 
 type HeadStyle = m.HeadStyle;
-type Tool = 'select' | 'crop' | Exclude<m.ItemType, 'picture'>;
+type Tool = 'select' | 'crop' | 'erase' | Exclude<m.ItemType, 'picture'>;
 
 const TOOLS: [Tool, string, string][] = [
   ['select', '選択', 'V'],
@@ -30,6 +31,7 @@ const TOOLS: [Tool, string, string][] = [
   ['step', '番号・スタンプ', 'N'],
   ['loupe', 'ルーペ', 'L'],
   ['mosaic', 'モザイク', 'M'],
+  ['erase', '背景色で消す', 'E'],
   ['spot', '強調', 'S'],
 ];
 const toolName = (t: Tool | 'picture') => t === 'picture' ? '挿入画像' : TOOLS.find(([k]) => k === t)?.[1] ?? '';
@@ -550,6 +552,54 @@ function setTool(next: Tool) {
   render();
 }
 
+function sampleColor(title: string, apply: (color: string) => void) {
+  if (!source || drag || tool === 'crop') return;
+  finishStyling();
+  const { doc } = history;
+  const original = source;
+  const locate = (e: MouseEvent) => {
+    const inside = (element: HTMLElement) => {
+      const r = element.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+    };
+    return inside(canvas) && !inside(aside) && !inside(toolbar) ? toImage(e) : null;
+  };
+  pickColor(original, doc, locate, title, (color) => {
+    if (source !== original || history.doc !== doc) return say('画像が変わりました。色を選び直してください');
+    apply(color);
+  }, say);
+}
+
+function copyColor() {
+  sampleColor('クリックで色をコピー', color => {
+    const hex = color.toUpperCase();
+    void run(() => api.copyText(hex), `${hex} をコピーしました`);
+  });
+}
+
+/** 色だけを保存するので、挿入画像や元画像が変わっても隠した箇所は透けない。 */
+function matchBackground(doc: m.Doc, ids: Set<number>) {
+  if (!source) return doc;
+  const image = source;
+  let failed = false;
+  const items = doc.items.map((item): m.Item => {
+    if (item.type !== 'mosaic' || !ids.has(item.id)) return item;
+    let color: string | null = null;
+    try {
+      color = surroundingColor(image, doc, item);
+    } catch {
+      // 読み出せない場合にも塗りを解除しない。
+    }
+    if (!color) {
+      failed = true;
+      return item;
+    }
+    return { ...item, mode: 'fill', color };
+  });
+  if (failed) say('背景色を特定できない範囲があります。「塗り」のスポイトで色を選べます');
+  return { ...doc, items };
+}
+
 function select(id: number | null) {
   choose(id);
   aside.scrollTop = 0;
@@ -623,8 +673,12 @@ function buildInspector() {
     return;
   }
   const type = item?.type ?? (tool === 'select' || tool === 'crop' ? null : tool);
-  aside.replaceChildren(el('h2', { textContent: toolName(type ?? tool) }));
-  if (type) aside.append(...controls(type, item));
+  aside.replaceChildren(el('h2', { textContent: toolName(tool === 'erase' ? tool : (type ?? tool)) }));
+  if (type === 'erase') {
+    aside.append(el('p', { textContent: '消したい文字や図をドラッグで囲みます。周囲と同じ色で塗りつぶします。' }),
+      el('p', { textContent: '単色の背景に向いています。背景色を特定できないときは黒で塗ります。色と範囲はあとから調整できます。' }));
+  }
+  else if (type) aside.append(...controls(type, item));
   else if (tool === 'crop') {
     aside.append(el('p', { textContent: '残す範囲をドラッグして決めます。元の画像は残るので、あとから広げられます。' }), ...cropControls());
     const reset = el('button', {
@@ -646,6 +700,7 @@ function buildInspector() {
     aside.append(
       el('div', { className: 'group' },
         el('button', { id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I）', onclick: () => run(choosePicture) }),
+        el('button', { id: 'copy-color', textContent: '色をコピー', title: '色をコピー（Y）', onclick: copyColor }),
         el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) })),
       ...frameControls(history.doc, fullRect(), (doc, final) => {
         styling ??= history.doc;
@@ -823,16 +878,17 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
       custom.style.background = custom.value;
       set({ [key]: custom.value, ...(batch ? {} : also(custom.value)) }, false);
     };
-    custom.onchange = () => set({ [key]: custom.value, ...(batch ? {} : also(custom.value)) });
+    const apply = (color: string) => set({ [key]: color, ...(batch ? {} : also(color)) });
+    custom.onchange = () => apply(custom.value);
     return el(
       'div',
       { className: 'group' },
-      el('div', { textContent: caption(label, key) }),
+      colorHeading(caption(label, key), key, different ? '' : value, apply, sampleColor, say),
       el(
         'div',
         { className: 'swatches' },
         ...COLORS.map(([name, color]) => {
-          const b = el('button', { title: name, id: `c-${key}-${color}`, onclick: () => set({ [key]: color, ...(batch ? {} : also(color)) }) });
+          const b = el('button', { title: name, id: `c-${key}-${color}`, onclick: () => apply(color) });
           b.style.background = color;
           b.setAttribute('aria-label', `${label}: ${name}`);
           b.setAttribute('aria-pressed', String(!different && value === color));
@@ -1057,6 +1113,8 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
         segments('隠し方', 'mode', [['pixel', 'モザイク'], ['blur', 'ぼかし'], ['fill', '塗り']]),
         current.mode === 'fill' ? swatches('色', 'color') : slider('粗さ', 'strength', 4, 80),
         ...(current.mode === 'fill' ? [toggle('注釈の上まで隠す', 'cover')] : []),
+        ...(item ? [el('button', { id: 'match-background', textContent: '周囲の色で塗る',
+          onclick: () => changeSelection(doc => matchBackground(doc, selected)) })] : []),
         el('button', { id: 'hide-text', textContent: '文字を選んで隠す…', onclick: () => run(() => recognize(true)) }),
         details(...areaShape()),
         note('パスワードなど大事な情報は「塗り」で隠すと確実です。元の画像は、このパソコンの履歴には残ります。'),
@@ -1431,16 +1489,19 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!selected.has(hit.id)) select(hit.id);
     return startMove(p, before, e.altKey);
   }
-  if (current && current.type === tool && m.hits(current, p, tolerance, measureText)) {
+  const type = tool === 'erase' ? 'mosaic' : tool;
+  if (current && current.type === type && m.hits(current, p, tolerance, measureText)) {
     if (m.isText(current)) return startText(current, before);
     return startMove(p, before);
   }
-  create(tool, p, before);
+  create(type, p, before);
 });
 
 function create(type: m.ItemType, from: Point, before: m.Doc) {
   const id = m.nextId(before);
   const base = { id, type, ...styleFor(type) };
+  const erase = tool === 'erase' && type === 'mosaic';
+  if (erase) Object.assign(base, { mode: 'fill', cover: true, color: '#1d1d1f', radius: 0, shape: 'rect' });
   if (type === 'bubble') {
     const item = { ...base, text: '文字を入力', tip: from } as m.TextItem;
     const box = measureText(item);
@@ -1523,7 +1584,10 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
       } else put({ ...base, ...m.dragRect(from, p, square) } as m.Item);
     },
     before,
-    () => choose(far ? id : null),
+    () => {
+      choose(far ? id : null);
+      if (erase && far) history.doc = matchBackground(history.doc, selected);
+    },
   );
 }
 
@@ -1603,6 +1667,7 @@ function showKeys() {
         ['最前面にピン留め', command + ' P'],
         ['中抜き・回転・連結', 'K'],
         ['文字を抽出', command + ' Shift T'],
+        ['色をコピー', 'Y'],
       ])),
   );
   dialog.setAttribute('aria-label', 'キーボードショートカット');
@@ -1647,6 +1712,7 @@ addEventListener('keydown', (e) => {
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
   else if (key === 'q') layers.toggle();
+  else if (key === 'y' && !e.altKey) copyColor();
   else if ((key === 'n' || key === 'x') && !e.altKey) {
     styles.step.stamp = key === 'n' ? 'number' : 'check';
     setTool('step');
@@ -1733,6 +1799,7 @@ async function open(id: number) {
   if (!next) throw new Error('画像が見つかりません');
   if (next.trashed) throw new Error('ごみ箱の画像は元に戻してから編集してください');
   document.querySelector<HTMLDialogElement>('#transform[open]')?.close();
+  document.querySelector<HTMLDialogElement>('#color-picker[open]')?.close();
   document.querySelector<HTMLDialogElement>('#pictures[open]')?.close();
   document.querySelector<HTMLDialogElement>('#redact[open]')?.close();
   document.querySelector<HTMLDialogElement>('dialog.ocr[open]')?.close();

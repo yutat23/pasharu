@@ -129,6 +129,21 @@ addEventListener('DOMContentLoaded', async () => {
     }
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }));
     query('#g-mode-fill').click();
+    query('#match-background').click();
+    if (query('#hex-color').value !== '#E03C0A') throw Error('背景色が一致しません');
+    const hex = value => {
+      const input = query('#hex-color');
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+    };
+    hex('#FFF');
+    query('#pick-color').click();
+    const area = query('#stage canvas').getBoundingClientRect();
+    query('#color-picker[open]').dispatchEvent(new MouseEvent('click', {
+      clientX: area.left + (area.width - 264) / 2, clientY: area.top + (area.height - 76) / 2
+    }));
+    if (query('#hex-color').value !== '#E03C0A') throw Error('スポイトの色が一致しません');
+    hex('1d1d1f');
     query('[data-tool="select"]').click();
     const width = query('#output-width');
     width.value = '320';
