@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type Shot, type Status } from './api';
+import { api, find, imageUrl, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { filterShots, groupByDay, timeLabel, type View } from './shots';
 
@@ -7,6 +7,9 @@ const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入�
 
 let shots: Shot[] = [];
 let status: Status | null = null;
+let update: UpdateStatus | null = null;
+/** 「あとで」を押したバージョン。次に起動するまでお知らせを出さない */
+let postponed = '';
 let view: View = 'all';
 let query = '';
 let selected: number | null = null;
@@ -50,11 +53,84 @@ function renderNav() {
       button.setAttribute('aria-current', String(v === view));
       return button;
     }),
+    updateFooter(),
   );
 }
 
+/** 左下に出す、バージョンと更新の確認 */
+function updateFooter() {
+  if (!update) return '';
+  const now = update;
+  const { current, auto, phase } = now;
+  const news: Partial<Record<UpdateStatus['phase'], string>> = {
+    checking: '確認しています…',
+    latest: '最新のバージョンです',
+    checkFailed: '確認できませんでした',
+    downloading: '更新しています…',
+    installing: '更新しています…',
+  };
+  const ready = now.phase === 'available' || now.phase === 'installFailed' ? now.version : '';
+  const line = el('p', { textContent: news[phase] ?? (ready && `${ready} に更新できます`) });
+  line.setAttribute('role', 'status');
+  if (now.phase === 'checkFailed') line.title = now.message;
+  const box = el('input', { type: 'checkbox', checked: auto, onchange: () => run(() => api.setAutoUpdate(box.checked).then(refreshUpdate)) });
+  return el(
+    'footer',
+    {},
+    el('div', { textContent: `バージョン ${current}` }),
+    line,
+    el('button', {
+      textContent: ready ? '更新する' : '更新を確認',
+      disabled: phase === 'checking' || phase === 'downloading' || phase === 'installing',
+      onclick: () => run(ready ? api.installUpdate : api.checkUpdate),
+    }),
+    el('label', {}, box, '自動で確認'),
+  );
+}
+
+function updateNotice(): HTMLElement[] {
+  if (!update) return [];
+  if (update.phase === 'downloading' || update.phase === 'installing') {
+    const progress = update.phase === 'downloading' ? update.progress : null;
+    const bar = el('progress', progress === null ? {} : { value: progress });
+    bar.setAttribute('aria-label', '更新の進み具合');
+    const text = update.phase === 'installing' ? '入れ替えています。終わると自動で再起動します。' : `バージョン ${update.version} をダウンロードしています。`;
+    return [el('div', { className: 'notice update' }, el('p', { textContent: text }), bar)];
+  }
+  if (update.phase !== 'available' && update.phase !== 'installFailed') return [];
+  const { version } = update;
+  if (update.phase === 'available' && postponed === version) return [];
+  const text =
+    update.phase === 'available'
+      ? `新しいバージョン ${version} があります。更新すると、pasharu が再起動します。`
+      : `更新できませんでした: ${update.message}`;
+  const later = () => {
+    postponed = version;
+    renderNotices();
+  };
+  return [
+    el(
+      'div',
+      { className: 'notice update' },
+      el('p', { textContent: text }),
+      ...(update.phase === 'available' ? [el('button', { textContent: 'あとで', onclick: later })] : []),
+      el('button', {
+        className: 'primary',
+        textContent: update.phase === 'available' ? '更新する' : 'もう一度試す',
+        onclick: () => run(api.installUpdate),
+      }),
+    ),
+  ];
+}
+
+async function refreshUpdate() {
+  update = await api.updateStatus();
+  renderNav();
+  renderNotices();
+}
+
 function renderNotices() {
-  const list: HTMLElement[] = [];
+  const list: HTMLElement[] = updateNotice();
   if (status && !status.canCapture) {
     list.push(
       el(
@@ -272,6 +348,9 @@ addEventListener('keydown', (e) => {
 
 void listen('shots-changed', () => run(refresh));
 void listen('status-changed', () => run(refreshStatus));
+void listen('update-changed', () => run(refreshUpdate));
+void listen('update-requested', () => (postponed = ''));
 addEventListener('focus', () => void run(refreshStatus));
 await run(refreshStatus);
 await run(refresh);
+await run(refreshUpdate);

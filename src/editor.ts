@@ -1279,8 +1279,12 @@ void run(async () => {
 void listen('shots-changed', () => run(refreshRecent));
 void listen('editor-open', () => run(openTarget));
 void listen('editor-flush', async () => {
-  await run(flush);
-  await api.editorFlushed();
+  let saved = false;
+  await run(async () => {
+    await flush();
+    saved = true;
+  });
+  await api.editorFlushed(saved);
 });
 void getCurrentWindow().onCloseRequested(async (e) => {
   try {

@@ -38,7 +38,13 @@ mod imp {
         unsafe { CGPreflightScreenCaptureAccess() }
     }
 
-    pub fn request_capture_access() {
+    pub fn request_capture_access(identifier: &str) {
+        // アプリを入れ替えると、設定ではオンのまま許可が効かなくなることがある。古い許可を消して選び直せるようにする。
+        // 許可は再起動するまで効かないので、続けて押したときに新しい許可まで消さないよう、起動ごとに 1 回だけ行う
+        static RESET: std::sync::Once = std::sync::Once::new();
+        RESET.call_once(|| {
+            let _ = std::process::Command::new("tccutil").args(["reset", "ScreenCapture", identifier]).status();
+        });
         // 初回は OS の確認画面が出て、設定の一覧にアプリが載る
         unsafe { CGRequestScreenCaptureAccess() };
         let _ = std::process::Command::new("open")
@@ -133,7 +139,7 @@ mod imp {
         true
     }
 
-    pub fn request_capture_access() {}
+    pub fn request_capture_access(_identifier: &str) {}
 
     pub fn cursor(app: &AppHandle) -> (f64, f64) {
         app.cursor_position().map(|p| (p.x, p.y)).unwrap_or_default()

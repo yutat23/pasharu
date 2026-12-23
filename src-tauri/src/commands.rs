@@ -6,6 +6,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::capture::{self, Region};
 use crate::store::Shot;
+use crate::update::{self, UpdateStatus};
 use crate::{lock, platform, windows, Action, AppState, SHORTCUTS};
 
 type CommandResult<T> = Result<T, String>;
@@ -162,10 +163,15 @@ pub fn editor_target(state: State<AppState>) -> Option<i64> {
     *lock(&state.editing)
 }
 
-/// 終了の前に、編集画面の保存が終わったことを伝える。
+/// 終了や更新の前に、編集画面の保存が終わったことを伝える。
 #[tauri::command]
-pub fn editor_flushed(app: AppHandle) {
-    app.exit(0);
+pub fn editor_flushed(app: AppHandle, state: State<AppState>, saved: bool) {
+    match lock(&state.flush_waiter).take() {
+        Some(waiter) => {
+            let _ = waiter.send(saved);
+        }
+        None => app.exit(0),
+    }
 }
 
 /// ファイル名に使えない文字を置き換える。
@@ -201,8 +207,28 @@ pub fn status(state: State<AppState>) -> Status {
 }
 
 #[tauri::command]
-pub fn request_access() {
-    platform::request_capture_access();
+pub fn request_access(app: AppHandle) {
+    platform::request_capture_access(&app.config().identifier);
+}
+
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> UpdateStatus {
+    update::status(&app)
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle) {
+    update::check(&app, true).await;
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) {
+    update::install(&app).await;
+}
+
+#[tauri::command]
+pub fn set_auto_update(app: AppHandle, on: bool) -> CommandResult<()> {
+    update::set_auto(&app, on).map_err(text)
 }
 
 #[tauri::command]

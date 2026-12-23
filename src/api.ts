@@ -29,6 +29,21 @@ export interface Status {
   mac: boolean;
 }
 
+export type UpdateStatus = {
+  /** いま使っているバージョン */
+  current: string;
+  /** 自動で確認するか */
+  auto: boolean;
+} & (
+  | { phase: 'idle' | 'checking' | 'latest' }
+  | { phase: 'available'; version: string }
+  | { phase: 'installing'; version: string }
+  /** 進み具合は 0〜1。大きさが分からなければ null */
+  | { phase: 'downloading'; version: string; progress: number | null }
+  | { phase: 'checkFailed'; message: string }
+  | { phase: 'installFailed'; version: string; message: string }
+);
+
 /** 位置と大きさは、画面全体に対する割合（0〜1） */
 export interface Region {
   x: number;
@@ -51,7 +66,11 @@ export const api = {
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
   listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
-  editorFlushed: () => invoke<void>('editor_flushed'),
+  editorFlushed: (saved: boolean) => invoke<void>('editor_flushed', { saved }),
+  updateStatus: () => invoke<UpdateStatus>('update_status'),
+  checkUpdate: () => invoke<void>('check_update'),
+  installUpdate: () => invoke<void>('install_update'),
+  setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
   startCapture: () => invoke<void>('start_capture'),
   status: () => invoke<Status>('status'),

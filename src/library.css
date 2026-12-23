@@ -9,6 +9,12 @@ nav button[aria-current='true'] { background: var(--fill); font-weight: 600; }
 nav svg { color: light-dark(var(--accent), #5aa5ff); }
 nav small { margin-left: auto; color: var(--sub); font-size: 12px; font-weight: 400; }
 
+nav footer { margin-top: auto; padding: 0 10px; font-size: 12px; color: var(--sub); }
+nav footer p { min-height: 18px; margin: 0 0 8px; }
+nav footer button { justify-content: center; width: 100%; height: 28px; background: var(--fill); font-size: 12px; }
+nav footer label { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+nav footer input { margin: 0; accent-color: var(--accent); }
+
 main { display: flex; flex-direction: column; background: var(--panel); min-width: 0; }
 header { display: flex; align-items: center; gap: 12px; height: 60px; flex: none; padding: 0 16px 0 28px; }
 h1 { flex: 1; margin: 0; font-size: 17px; pointer-events: none; }
@@ -16,6 +22,8 @@ h1 { flex: 1; margin: 0; font-size: 17px; pointer-events: none; }
 .search:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); }
 .notice { margin: 0 28px 12px; padding: 14px 16px; border-radius: 14px; background: light-dark(#fff3d9, #46391c); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notice.update { background: light-dark(#e3effd, #1d3350); }
+.notice progress { flex: 0 1 220px; accent-color: var(--accent); }
 .notice p { flex: 1 1 260px; margin: 0; }
 #grid { flex: 1; overflow-y: auto; padding: 6px 28px 28px; }
 h2 { margin: 14px 0 12px; font-size: 15px; }

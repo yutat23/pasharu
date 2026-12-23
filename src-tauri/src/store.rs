@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageEncoder, RgbaImage};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 
 use crate::Result;
@@ -50,7 +50,8 @@ impl Store {
                 height INTEGER NOT NULL,
                 favorite INTEGER NOT NULL DEFAULT 0,
                 deleted_at INTEGER
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn), dir: dir.to_owned() })
@@ -58,6 +59,17 @@ impl Store {
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn();
+        let value = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        Ok(value)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", [key, value])?;
+        Ok(())
     }
 
     /// 撮影したままの画像。モザイクで隠した部分も残っている。
@@ -277,6 +289,16 @@ mod tests {
         assert_eq!(s.list().unwrap(), vec![b, a.clone()]);
         assert_eq!(image::open(s.original_path(a.id)).unwrap().to_rgba8(), img);
         assert_eq!(image::image_dimensions(s.thumb_path(a.id)).unwrap(), (520, 50));
+    }
+
+    #[test]
+    fn 設定は開き直しても残る() {
+        let (dir, s) = store();
+        assert_eq!(s.setting("a").unwrap(), None);
+        s.set_setting("a", "1").unwrap();
+        s.set_setting("a", "2").unwrap();
+        drop(s);
+        assert_eq!(Store::open(dir.path()).unwrap().setting("a").unwrap().as_deref(), Some("2"));
     }
 
     #[test]

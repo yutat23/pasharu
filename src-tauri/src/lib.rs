@@ -2,10 +2,11 @@ mod capture;
 mod commands;
 mod platform;
 mod store;
+mod update;
 mod windows;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{mpsc, Mutex, MutexGuard};
 
 use capture::Frame;
 use image::RgbaImage;
@@ -54,6 +55,9 @@ pub struct AppState {
     failed_shortcuts: Mutex<Vec<String>>,
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
+    /// 編集画面の保存を待っている処理。なければ、保存のあとに終了する
+    flush_waiter: Mutex<Option<mpsc::Sender<bool>>>,
+    updates: update::Updates,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -236,6 +240,9 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         menu.append(&MenuItem::with_id(app, *id, *label, true, Some(key))?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let update = MenuItem::with_id(app, "update", update::MENU_LABEL, true, None::<&str>)?;
+    menu.append(&update)?;
+    update::attach_menu(app, update);
     menu.append(&MenuItem::with_id(app, "quit", "pasharu を終了", true, None::<&str>)?)?;
 
     let tray = TrayIconBuilder::with_id("main").tooltip("pasharu").menu(&menu);
@@ -247,6 +254,11 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         let id = event.id().as_ref();
         if id == "quit" {
             quit(app);
+        } else if id == "update" {
+            perform(app, Action::Library);
+            let _ = app.emit("update-requested", ());
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { update::check(&app, true).await });
         } else if let Some((action, ..)) = ACTIONS.iter().find(|a| a.1 == id) {
             perform(app, *action);
         }
@@ -287,6 +299,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| perform(app, Action::Library)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("shot", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(serve(&app, &request)));
@@ -319,6 +332,10 @@ pub fn run() {
             commands::preview_ready,
             commands::close_preview,
             commands::open_library,
+            commands::update_status,
+            commands::check_update,
+            commands::install_update,
+            commands::set_auto_update,
         ])
         .on_window_event(|window, event| {
             // 履歴を閉じても常駐を続ける
@@ -339,11 +356,14 @@ pub fn run() {
                 preview: Mutex::default(),
                 failed_shortcuts: Mutex::default(),
                 editing: Mutex::default(),
+                flush_waiter: Mutex::default(),
+                updates: update::Updates::default(),
             });
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;
             register_shortcuts(handle);
             perform(handle, Action::Library);
+            update::start(handle);
             let handle = handle.clone();
             std::thread::spawn(move || {
                 let count = capture::monitor_count().unwrap_or(1);

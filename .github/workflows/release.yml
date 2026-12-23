@@ -1,0 +1,108 @@
+# v1.2.3 形式のタグを push すると、Windows と macOS のインストーラーを作って下書きのリリースにまとめる。
+# 両方そろったら公開し、使用中のアプリに自動アップデートとして届くようにする。
+#
+# 必要なシークレット（Settings → Secrets and variables → Actions）:
+#   TAURI_SIGNING_PRIVATE_KEY  アップデートの署名鍵（~/.tauri/pasharu.key の中身）
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: ''
+            rust-targets: ''
+          # Apple シリコンと Intel の両方で動くようにする
+          - name: macOS
+            os: macos-latest
+            args: '--target universal-apple-darwin'
+            rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # タグとアプリのバージョンが違うと、自動アップデートが正しく動かないので止める
+      - name: Check version
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::タグ ($GITHUB_REF_NAME) と package.json のバージョン (v$version) が一致しません"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test
+
+      # Rust のテストは、画面側をビルドしてからでないとコンパイルできない
+      - run: pnpm build
+
+      - run: cargo test --lib --locked
+        working-directory: src-tauri
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # 鍵にパスワードは付けていない
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: pasharu ${{ github.ref_name }}
+          releaseBody: |
+            ## ダウンロード
+
+            - **Windows**: `pasharu_*_x64-setup.exe`
+            - **macOS**（Apple シリコン / Intel）: `pasharu_*_universal.dmg`
+
+            インストールしたあとは、アプリが自動で更新を確認します。
+
+            ### 初めて開くとき
+
+            配布元の証明書による署名をしていないため、警告が出ます。
+            - **Windows**: SmartScreen が出たら「詳細情報」→「実行」を押します。
+            - **macOS**: 開けないときは、アプリケーションフォルダに入れてから、ターミナルで `xattr -dr com.apple.quarantine /Applications/pasharu.app` を実行します。更新のあとに、画面収録の許可を求められることがあります。
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+
+  # Windows と macOS の両方がそろってから公開する
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false --latest --repo "${{ github.repository }}"
