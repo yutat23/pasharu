@@ -2,6 +2,7 @@
 
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use xcap::{Monitor, Window};
 
 use crate::Result;
@@ -110,7 +111,7 @@ impl LastRegion {
             if image.dimensions() != self.pixels {
                 return Err("画面の解像度が変わりました。範囲を選び直してください".into());
             }
-            return crop(&image, self.region);
+            return Ok(area.take(image));
         };
         let image = monitor.capture_region(x, y, width, height)?;
         if image.dimensions() != (width * scale, height * scale) {
@@ -119,10 +120,12 @@ impl LastRegion {
         if image.dimensions() == (area.width, area.height) {
             return Ok(image);
         }
-        Ok(
-            image::imageops::crop_imm(&image, area.x % scale, area.y % scale, area.width, area.height)
-                .to_image(),
-        )
+        Ok(PixelArea {
+            x: area.x % scale,
+            y: area.y % scale,
+            ..area
+        }
+        .take(image))
     }
 }
 
@@ -134,6 +137,27 @@ struct PixelArea {
 }
 
 impl PixelArea {
+    /// 選択確定後は元の画面を保持しないので、同じバッファの先頭に必要な行を詰める。
+    fn take(self, image: RgbaImage) -> RgbaImage {
+        let stride = image.width() as usize * 4;
+        let width = self.width as usize * 4;
+        let len = width * self.height as usize;
+        let mut data = image.into_raw();
+        let start = self.y as usize * stride + self.x as usize * 4;
+        if width == stride {
+            if start != 0 {
+                data.copy_within(start..start + len, 0);
+            }
+        } else {
+            for row in 0..self.height as usize {
+                let src = start + row * stride;
+                data.copy_within(src..src + width, row * width);
+            }
+        }
+        data.truncate(len);
+        RgbaImage::from_raw(self.width, self.height, data).expect("画像の内側の有効な範囲")
+    }
+
     /// 画面取得 API は macOS ではポイント、Windows では画素で指定する。
     /// Retina の境界が画素の途中なら外側の 1 ポイントまで取得し、最後に余分な画素を落とす。
     fn request(&self, screen: (u32, u32), pixels: (u32, u32)) -> Option<(u32, u32, u32, u32, u32)> {
@@ -244,6 +268,14 @@ pub fn crop(image: &RgbaImage, r: Region) -> Result<RgbaImage> {
     Ok(image::imageops::crop_imm(image, area.x, area.y, area.width, area.height).to_image())
 }
 
+pub fn take_region(frame: Arc<Frame>, r: Region) -> Result<RgbaImage> {
+    match Arc::try_unwrap(frame) {
+        Ok(frame) => Ok(r.bounds(frame.image.dimensions())?.take(frame.image)),
+        // 別の処理がまだ読み取り中なら元画像は変更できない。
+        Err(shared) => crop(&shared.image, r),
+    }
+}
+
 /// 検証用プロセスの専用ウィンドウの内側 400×220 に限ってテストする。
 #[cfg(test)]
 pub(crate) fn fixture(title: &str) -> Result<(Target, Display, Region)> {
@@ -272,6 +304,38 @@ mod tests {
 
     fn sample() -> RgbaImage {
         RgbaImage::from_fn(200, 100, |x, y| Rgba([x as u8, y as u8, 7, 255]))
+    }
+
+    #[test]
+    fn 範囲の確定時はバッファを再利用して全画素を保つ() {
+        let display = Display {
+            id: 0,
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+        };
+        for (x, y, width, height) in [
+            (0., 0., 1., 1.),
+            (0., 0.12, 1., 0.75),
+            (0.01, 0., 0.97, 1.),
+            (0., 0., 0.21, 0.53),
+            (0.23, 0.35, 0.38, 0.65),
+            (0.995, 0.99, 0.005, 0.01),
+        ] {
+            let r = Region { x, y, width, height };
+            let frame = Arc::new(Frame {
+                image: sample(),
+                display,
+            });
+            let original = frame.image.as_ptr();
+            let expected = crop(&frame.image, r).unwrap();
+            assert_eq!(take_region(frame.clone(), r).unwrap(), expected);
+            assert_eq!(frame.image, sample());
+            let output = take_region(frame, r).unwrap();
+            assert_eq!(output.as_ptr(), original);
+            assert_eq!(output, expected);
+        }
     }
 
     #[test]

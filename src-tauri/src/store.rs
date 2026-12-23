@@ -352,11 +352,21 @@ pub(crate) fn thumbnail(image: &RgbaImage) -> RgbaImage {
     image::imageops::thumbnail(image, fit(w), fit(h))
 }
 
-/// 速さを優先して軽く圧縮する。選択画面に渡すときにも使う
-/// （WebView2 は無圧縮の大きな画像の受け渡しが遅い）。
+/// 履歴には行ごとに適した圧縮方法を選び、ディスク使用量を抑える。
 pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>> {
+    encode_with_filter(image, FilterType::Adaptive)
+}
+
+/// 一時的な範囲選択では、圧縮と WebView での読み込みがともに軽い固定の差分を使う。
+const FRAME_FILTER: FilterType = if cfg!(windows) { FilterType::Sub } else { FilterType::Up };
+
+pub fn encode_frame(image: &RgbaImage) -> Result<Vec<u8>> {
+    encode_with_filter(image, FRAME_FILTER)
+}
+
+pub(super) fn encode_with_filter(image: &RgbaImage, filter: FilterType) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive).write_image(
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, filter).write_image(
         image.as_raw(),
         image.width(),
         image.height(),
@@ -373,6 +383,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    #[ignore = "4K の文字画像を使い、PNG 変換の時間と圧縮後のサイズを測定"]
+    fn benchmark_png() -> Result<()> {
+        use std::time::Instant;
+        let tile = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr.png"))?.into_rgba8();
+        let screen = RgbaImage::from_fn(3840, 2160, |x, y| *tile.get_pixel(x % tile.width(), y % tile.height()));
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sizes = [0; 2];
+        for pass in 0..17 {
+            for n in [pass % 2, 1 - pass % 2] {
+                let start = Instant::now();
+                let bytes = if n == 0 { encode_png(&screen)? } else { encode_frame(&screen)? };
+                times[n].push(start.elapsed());
+                if pass == 0 {
+                    sizes[n] = bytes.len();
+                    assert!(image::load_from_memory(&bytes)?.into_rgba8() == screen);
+                }
+            }
+        }
+        for results in &mut times {
+            results.sort();
+        }
+        println!("4K PNG 中央値: Adaptive {:?} ({} B) / {FRAME_FILTER:?} {:?} ({} B)", times[0][8], sizes[0], times[1][8], sizes[1]);
+        Ok(())
     }
 
     #[test]

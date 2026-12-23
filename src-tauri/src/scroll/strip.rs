@@ -18,6 +18,12 @@ impl Strip {
             return Err("スクロール撮影には幅 64 px、高さ 96 px 以上が必要です".into());
         }
         check_size(width, page)?;
+        // 操作を待つ間、小さな切り抜きのために画面全体分の容量を残さない。
+        let mut data = image.into_raw();
+        if data.capacity() / 2 > data.len() {
+            data.shrink_to_fit();
+        }
+        let image = RgbaImage::from_raw(width, page, data).expect("元の画像サイズ");
         Ok(Self {
             image,
             page,

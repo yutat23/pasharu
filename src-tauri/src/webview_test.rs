@@ -192,6 +192,53 @@ fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resul
     Ok(())
 }
 
+// 圧縮だけでは方式を決められないので、実際のカスタム URL と WebView で復号まで測る。
+fn benchmark_transfer(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
+    use image::codecs::png::FilterType::{Adaptive, Paeth, Sub, Up};
+    let state = handle.state::<AppState>();
+    let tile = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr.png"))?.into_rgba8();
+    let image = image::RgbaImage::from_fn(3840, 2160, |x, y| {
+        *tile.get_pixel(x % tile.width(), y % tile.height())
+    });
+    for (id, filter) in [(1001, Adaptive), (1002, Paeth), (1003, Sub), (1004, Up)] {
+        let bytes = store::encode_with_filter(&image, filter)?;
+        std::fs::write(state.store.original_path(id), bytes)?;
+    }
+    drop(image);
+    handle
+        .get_webview_window("editor")
+        .ok_or("編集画面がありません")?
+        .eval(
+            r#"
+        (async () => {
+          const ipc = window.__TAURI_INTERNALS__;
+          const report = payload => ipc.invoke('plugin:event|emit', { event: 'edit-test', payload });
+          try {
+            const results = [[], [], [], []];
+            for (let i = 0; i < 13; i++) {
+              for (let j = 0; j < 4; j++) {
+                const n = (i + j) % 4;
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                const start = performance.now();
+                img.src = ipc.convertFileSrc('', 'shot') + 'original/' + (1001 + n) + '?v=' + i;
+                await img.decode();
+                results[n].push(performance.now() - start);
+                if (img.naturalWidth !== 3840) throw Error('画像の幅が不正です');
+                img.removeAttribute('src');
+              }
+            }
+            await report(results.map(v => v.sort((a,b) => a-b)[6]));
+          } catch (e) { await report(String(e)); }
+        })();
+    "#,
+        )?;
+    let reply = wait.recv_timeout(Duration::from_secs(60))?;
+    let times: [f64; 4] = serde_json::from_str(&reply).map_err(|_| format!("PNG 読み込み失敗: {reply}"))?;
+    println!("WebView: 4K PNG 読み込み中央値 (ms) [Adaptive, Paeth, Sub, Up] {times:?}");
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = store::Store::open(dir.path())?;
@@ -309,6 +356,9 @@ pub fn run() -> Result<()> {
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     if std::env::var_os("PASHARU_TEST_OCR").is_some() {
                         check_mask(&handle, &wait)?;
+                    }
+                    if std::env::var_os("PASHARU_TEST_TRANSFER").is_some() {
+                        benchmark_transfer(&handle, &wait)?;
                     }
                     // 再表示したときは古いタイマーを無効にする。隠れている編集画面は常に残す。
                     let short = Duration::from_millis(120);

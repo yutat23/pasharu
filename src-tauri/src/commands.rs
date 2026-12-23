@@ -376,20 +376,21 @@ pub fn overlay_ready(window: WebviewWindow, state: State<AppState>, session: u64
 pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region, target: Option<usize>, edit: bool) -> CommandResult<()> {
     let Some(current) = crate::end_region(&app, session) else { return Ok(()) };
     let result = (|| -> crate::Result<_> {
-        let frame = current.frames.get(index).ok_or("撮影した画面が見つかりません")?;
+        let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
         if let Some(n) = target {
+            drop(frame);
             let target = current.targets.get().and_then(|r| r.as_ref().ok())
                 .and_then(|v| v.get(n)).ok_or("選んだウィンドウが見つかりません")?;
             return target.capture();
         }
-        let image = capture::crop(&frame.image, region)?;
-        *lock(&app.state::<AppState>().last_region) = Some(capture::LastRegion {
+        let last = capture::LastRegion {
             display: frame.display, pixels: frame.image.dimensions(), region, edit,
-        });
+        };
+        let image = capture::take_region(frame, region)?;
+        *lock(&app.state::<AppState>().last_region) = Some(last);
         let _ = app.emit("status-changed", ());
         Ok(image)
     })();
-    drop(current);
     let result = result.and_then(|image| crate::finish_capture(&app, image, edit));
     // 選択画面はもう閉じているので、エラーはダイアログで伝える
     if let Err(e) = result {

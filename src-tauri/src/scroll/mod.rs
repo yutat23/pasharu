@@ -64,15 +64,14 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
     };
     let from_library = current.from_library;
     let result = (|| -> Result<()> {
-        let frame = current.frames.get(index).ok_or("撮影した画面が見つかりません")?;
+        let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
         let target = LastRegion {
             display: frame.display,
             pixels: frame.image.dimensions(),
             region,
             edit: true,
         };
-        let strip = Strip::new(capture::crop(&frame.image, region)?)?;
-        drop(current);
+        let strip = Strip::new(capture::take_region(frame, region)?)?;
         let state = app.state::<AppState>();
         let (ready, receiver) = mpsc::channel();
         {

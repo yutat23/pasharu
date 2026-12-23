@@ -315,7 +315,7 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 .filter(|s| Some(s.info.id) == id)
                 .and_then(|s| s.frames.get(usize::try_from(n).ok()?))
                 .cloned();
-            frame.and_then(|f| store::encode_png(&f.image).ok()).map(|b| ("image/png", b))
+            frame.and_then(|f| store::encode_frame(&f.image).ok()).map(|b| ("image/png", b))
         }
         (Some("thumb"), Some(n)) => {
             std::fs::read(state.store.thumb_path(n)).ok().map(|b| ("image/png", b))
@@ -419,8 +419,17 @@ fn register_shortcuts(app: &AppHandle) {
 fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .register_asynchronous_uri_scheme_protocol("shot", |ctx, request, responder| {
+            // 履歴を速くスクロールしても画像ごとに OS スレッドを作らない。
+            // 許可待ちはワーカースレッドを占有せず、同期 I/O と PNG 変換は既存のプールで行う。
+            static READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
             let app = ctx.app_handle().clone();
-            std::thread::spawn(move || responder.respond(serve(&app, &request)));
+            tauri::async_runtime::spawn(async move {
+                let permit = READERS.acquire().await.expect("常駐中は閉じない");
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _permit = permit;
+                    responder.respond(serve(&app, &request));
+                });
+            });
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_shots,
