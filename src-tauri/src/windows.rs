@@ -70,11 +70,16 @@ fn editor_size(app: &AppHandle) -> (f64, f64) {
     ((area.width * 0.92).clamp(900.0, 1920.0), (area.height * 0.92).clamp(600.0, 1240.0))
 }
 
-/// 編集画面があれば自動保存の完了を待つ。終了時や、履歴から書き出す際に使う。
-pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<()> {
+pub struct EditorReply {
+    pub saved: bool,
+    pub current: Option<i64>,
+}
+
+/// 編集画面があれば自動保存を待つ。最近の画像から切り替えられるため、実際に開いている ID を返す。
+pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<Option<i64>> {
     use std::sync::{atomic::Ordering, mpsc};
     if app.get_webview_window(EDITOR).is_none() {
-        return Ok(());
+        return Ok(None);
     }
     let state = app.state::<crate::AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
@@ -86,13 +91,11 @@ pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<()> {
         }
         *waiter = Some((id, sender));
     }
-    let saved = app.emit_to(EDITOR, "editor-flush", (id, target)).is_ok()
-        && receiver.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or(false);
+    let reply = app.emit_to(EDITOR, "editor-flush", (id, target)).ok()
+        .and_then(|_| receiver.recv_timeout(std::time::Duration::from_secs(15)).ok());
     crate::lock(&state.flush_waiter).take_if(|(n, _)| *n == id);
-    if !saved {
-        return Err("編集中の内容を保存できなかったため、中止しました".into());
-    }
-    Ok(())
+    reply.filter(|r| r.saved).map(|r| r.current)
+        .ok_or_else(|| "編集中の内容を保存できなかったため、中止しました".into())
 }
 
 pub fn open_recorder(app: &AppHandle, id: u64, display: crate::capture::Display) -> Result<()> {

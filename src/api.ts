@@ -111,7 +111,8 @@ export const api = {
   sizePin: (scale: number | null) => invoke<number>('size_pin', { scale }),
   listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
-  editorFlushed: (request: number, saved: boolean) => invoke<void>('editor_flushed', { request, saved }),
+  editorFlushed: (request: number, saved: boolean, current: number | null) =>
+    invoke<void>('editor_flushed', { request, saved, current }),
   updateStatus: () => invoke<UpdateStatus>('update_status'),
   checkUpdate: () => invoke<void>('check_update'),
   installUpdate: () => invoke<void>('install_update'),

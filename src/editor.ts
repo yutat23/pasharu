@@ -366,7 +366,7 @@ function drawCrop(crop: Rect) {
 
 function renderHeader() {
   const r = output();
-  title.textContent = shot?.name ?? '';
+  title.textContent = shot ? shot.name + (shot.trashed ? '（ごみ箱）' : '') : '';
   size.textContent = source ? `${r.width} × ${r.height}${m.isEmpty(history.doc) ? '' : '　編集済み'}` : '';
   undoButton.disabled = !history.canUndo;
   redoButton.disabled = !history.canRedo;
@@ -425,10 +425,17 @@ function save(): Promise<void> {
 
 /** 入力中の文字も確定して、すべて保存する */
 async function flush() {
-  finishDrag();
-  finishText();
-  finishStyling();
-  await save();
+  const id = shot?.id;
+  // 大きな画像を PNG にしている間に追加された塗りつぶしなども反映してから渡す。
+  // 後続の自動保存が既に始まっていると dirty は false に戻っている。
+  while (id !== undefined && shot?.id === id) {
+    finishDrag();
+    finishText();
+    finishStyling();
+    const pending = save();
+    await pending;
+    if (pending === saving && !dirty && !endDrag && !typing && !styling) return;
+  }
 }
 
 function undo() {
@@ -1647,6 +1654,7 @@ async function open(id: number) {
   if (turn !== opening) return;
   const next = shots.find((s) => s.id === id);
   if (!next) throw new Error('画像が見つかりません');
+  if (next.trashed) throw new Error('ごみ箱の画像は元に戻してから編集してください');
   document.querySelector<HTMLDialogElement>('#transform[open]')?.close();
   document.querySelector<HTMLDialogElement>('#redact[open]')?.close();
   document.querySelector<HTMLDialogElement>('dialog.ocr[open]')?.close();
@@ -1675,7 +1683,7 @@ void listen<[number, number | null]>('editor-flush', async ({ payload: [request,
     if (target === null || target === shot?.id) await flush();
     saved = true;
   });
-  await api.editorFlushed(request, saved);
+  await api.editorFlushed(request, saved, shot?.id ?? null);
 });
 void getCurrentWindow().onCloseRequested(async (e) => {
   try {

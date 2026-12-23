@@ -93,7 +93,7 @@ pub struct AppState {
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
     /// 保存要求の番号と応答先。遅れて届いた応答で次の処理が進むのを防ぐ。
-    flush_waiter: Mutex<Option<(u64, mpsc::Sender<bool>)>>,
+    flush_waiter: Mutex<Option<(u64, mpsc::Sender<windows::EditorReply>)>>,
     updates: update::Updates,
 }
 
@@ -394,7 +394,7 @@ fn quit(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || match windows::save_editor(&app, None) {
-        Ok(()) => app.exit(0),
+        Ok(_) => app.exit(0),
         Err(e) => {
             app.state::<AppState>().recorder.cancel_exit();
             report(&app, &e);

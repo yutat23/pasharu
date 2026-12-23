@@ -59,15 +59,22 @@ pub fn set_favorite(app: AppHandle, state: State<AppState>, id: i64, on: bool) -
 
 #[tauri::command(async)]
 pub fn set_trashed(app: AppHandle, state: State<AppState>, id: i64, on: bool) -> CommandResult<()> {
+    if on {
+        windows::save_editor(&app, Some(id)).map_err(text)?;
+    }
     state.store.set_trashed(id, on).map_err(text)?;
     if on {
         crate::pin::close(&app, id);
+        let _ = windows::close_preview(&app, Some(id));
     }
     app.emit("shots-changed", ()).map_err(text)
 }
 
 #[tauri::command(async)]
 pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
+    if windows::save_editor(&app, Some(id)).map_err(text)? == Some(id) {
+        return Err("この画像を編集画面で閉じてから、完全に削除してください".into());
+    }
     changed(&app, state.store.delete_forever(id))
 }
 
@@ -164,7 +171,11 @@ pub fn clear_edits(app: AppHandle, state: State<AppState>, id: i64) -> CommandRe
 
 #[tauri::command(async)]
 pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
-    if state.store.get(id).map_err(text)?.video.is_some() {
+    let shot = state.store.get(id).map_err(text)?;
+    if shot.trashed {
+        return Err("ごみ箱の画像は元に戻してから編集してください".into());
+    }
+    if shot.video.is_some() {
         return Err("録画は静止画として編集できません".into());
     }
     *lock(&state.editing) = Some(id);
@@ -227,12 +238,12 @@ pub fn editor_target(state: State<AppState>) -> Option<i64> {
 
 /// 終了や更新の前に、編集画面の保存が終わったことを伝える。
 #[tauri::command]
-pub fn editor_flushed(window: WebviewWindow, state: State<AppState>, request: u64, saved: bool) {
+pub fn editor_flushed(window: WebviewWindow, state: State<AppState>, request: u64, saved: bool, current: Option<i64>) {
     if window.label() != "editor" {
         return;
     }
     if let Some((_, waiter)) = lock(&state.flush_waiter).take_if(|(id, _)| *id == request) {
-        let _ = waiter.send(saved);
+        let _ = waiter.send(windows::EditorReply { saved, current });
     }
 }
 

@@ -297,6 +297,16 @@ pub fn run() -> Result<()> {
                     if output.dimensions() != (320, 190) || output.get_pixel(95, 42).0 != [29, 29, 31, 255] {
                         return Err("加工後の塗りつぶしが一致しません".into());
                     }
+                    // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
+                    crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, true)?;
+                    let error = crate::commands::delete_forever(handle.clone(), handle.state(), cut.id)
+                        .expect_err("編集中の画像が完全に削除されました");
+                    if !error.contains("編集画面") || !state.store.original_path(cut.id).exists() {
+                        return Err(format!("編集中の削除の確認に失敗: {error}").into());
+                    }
+                    crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, false)?;
+                    crate::commands::set_trashed(handle.clone(), handle.state(), id, true)?;
+                    crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     if std::env::var_os("PASHARU_TEST_OCR").is_some() {
                         check_mask(&handle, &wait)?;
                     }
