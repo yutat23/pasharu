@@ -10,6 +10,7 @@ export function filterShots(shots: Shot[], view: View, query: string): Shot[] {
     if (view === 'favorite' && !s.favorite) return false;
     if (view === 'edited' && !s.editedAt) return false;
     if (view === 'videos' && !s.video) return false;
+    if (!words.length) return true;
     const name = s.name.normalize('NFKC').toLowerCase();
     return words.every((w) => name.includes(w));
   });
@@ -31,14 +32,20 @@ export function dayLabel(time: number, now: Date): string {
 }
 
 export function groupByDay(shots: Shot[], now: Date): [string, Shot[]][] {
-  const groups = new Map<string, Shot[]>();
+  const groups: [string, Shot[]][] = [];
+  let first = 0, next = 0;
+  let group: Shot[] = [];
   for (const shot of shots) {
-    const label = dayLabel(shot.createdAt, now);
-    const group = groups.get(label);
-    if (group) group.push(shot);
-    else groups.set(label, [shot]);
+    if (shot.createdAt < first || shot.createdAt >= next) {
+      const day = new Date(shot.createdAt);
+      first = day.setHours(0, 0, 0, 0);
+      next = day.setDate(day.getDate() + 1);
+      group = [];
+      groups.push([dayLabel(shot.createdAt, now), group]);
+    }
+    group.push(shot);
   }
-  return [...groups];
+  return groups;
 }
 
 export function timeLabel(time: number): string {

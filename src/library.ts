@@ -2,7 +2,8 @@ import { listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
-import { durationLabel, filterShots, groupByDay, timeLabel, type View } from './shots';
+import { gallery } from './gallery';
+import { durationLabel, filterShots, timeLabel, type View } from './shots';
 
 const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画', trash: 'ごみ箱' };
 
@@ -98,7 +99,8 @@ nav.dataset.tauriDragRegion = '';
 find('#app').append(nav, el('main', {}, header, notices, grid), aside);
 const { run } = toaster();
 
-const visible = () => filterShots(shots, view, query);
+let filtered: Shot[] = [];
+const cards = gallery(grid, card);
 
 function renderNav() {
   nav.replaceChildren(
@@ -108,7 +110,7 @@ function renderNav() {
         {
           onclick: () => {
             view = v;
-            render();
+            render(true);
           },
         },
         icon(v),
@@ -242,27 +244,9 @@ function card(shot: Shot) {
   return button;
 }
 
-function renderGrid() {
-  const list = visible();
-  const scroll = grid.scrollTop;
-  if (list.length) {
-    // 入力中の検索や自動保存のたびに、変わっていないサムネイルを読み直さない
-    const cards = new Map(Array.from(grid.querySelectorAll<HTMLButtonElement>('.card'), (b) => [Number(b.dataset.id), b]));
-    const reuse = (s: Shot) => {
-      const b = cards.get(s.id);
-      if (!b || b.dataset.version !== String(s.editedAt) || b.querySelector('b')?.textContent !== s.name) return card(s);
-      b.setAttribute('aria-pressed', String(s.id === selected));
-      return b;
-    };
-    grid.replaceChildren(
-      ...groupByDay(list, new Date()).flatMap(([day, items]) => [
-        el('h2', { textContent: day }),
-        el('div', { className: 'cards' }, ...items.map(reuse)),
-      ]),
-    );
-    grid.scrollTop = scroll;
-    return;
-  }
+function renderGrid(seek: boolean, scroll: number) {
+  if (filtered.length) return cards.update(filtered, selected, scroll, seek);
+  cards.clear();
   const key = status?.mac ? status.regionShortcut.replace('Alt+', '⌥') : status?.regionShortcut;
   const [head, body] = query
     ? ['見つかりません', '別の名前で検索してください。']
@@ -281,7 +265,7 @@ function renderGrid() {
 }
 
 function renderDetail() {
-  const shot = visible().find((s) => s.id === selected);
+  const shot = filtered.find((s) => s.id === selected);
   aside.dataset.id = String(shot?.id ?? '');
   if (!shot) {
     aside.replaceChildren();
@@ -384,24 +368,20 @@ const importImage = (clipboard: boolean) => run(async () => {
 
 function select(id: number) {
   selected = id;
-  for (const c of grid.querySelectorAll<HTMLElement>('.card')) {
-    const on = c.dataset.id === String(id);
-    c.setAttribute('aria-pressed', String(on));
-    if (on) {
-      c.focus({ preventScroll: true });
-      c.scrollIntoView({ block: 'nearest' });
-    }
-  }
+  cards.focus(id, filtered.findIndex((s) => s.id === id));
   renderDetail();
 }
 
-function render() {
-  const list = visible();
-  if (!list.some((s) => s.id === selected)) selected = list[0]?.id ?? null;
+function render(seek = false, scroll = grid.scrollTop) {
+  filtered = filterShots(shots, view, query);
+  if (!filtered.some((s) => s.id === selected)) {
+    selected = filtered[0]?.id ?? null;
+    seek = true;
+  }
   title.textContent = VIEWS[view];
   renderNav();
-  renderGrid();
   renderDetail();
+  renderGrid(seek, scroll);
 }
 
 async function refresh() {
@@ -414,9 +394,7 @@ async function refresh() {
   // 新しく撮影した画像を選んだ状態にする
   const added = shots[0] && shots[0].id !== before && !shots[0].trashed;
   if (added) selected = shots[0]!.id;
-  render();
-  if (added && selected === shots[0]?.id) grid.scrollTop = 0;
-  else if (savedScroll) grid.scrollTop = savedScroll;
+  render(false, added && selected === shots[0]?.id ? 0 : savedScroll || grid.scrollTop);
   savedScroll = 0;
 }
 
@@ -429,7 +407,7 @@ async function refreshStatus() {
 
 search.addEventListener('input', () => {
   query = search.value;
-  render();
+  render(true);
 });
 
 addEventListener('keydown', (e) => {
@@ -446,7 +424,7 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) void importImage(e.key === 'v');
     return;
   }
-  const list = visible();
+  const list = filtered;
   const index = list.findIndex((s) => s.id === selected);
   const current = list[index];
   if (!current) return;
@@ -456,8 +434,11 @@ addEventListener('keydown', (e) => {
   else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
   else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) openShot(current);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
-  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-    const next = list[index + (e.key === 'ArrowRight' ? 1 : -1)];
+  else if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1
+      : e.key === 'ArrowRight' ? index + 1 : e.key === 'ArrowLeft' ? index - 1
+      : cards.adjacent(index, e.key === 'ArrowDown' ? 1 : -1);
+    const next = list[to];
     if (next) select(next.id);
   } else return;
   e.preventDefault();
@@ -476,6 +457,7 @@ void listen<boolean>('library-visible', ({ payload: visible }) => {
   suspended = !visible;
   if (suspended) {
     savedScroll = grid.scrollTop;
+    cards.clear();
     grid.replaceChildren();
     aside.replaceChildren();
   } else void run(refresh);
