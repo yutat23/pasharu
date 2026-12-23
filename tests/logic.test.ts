@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { between, isUsable, move, resize } from '../src/selection.ts';
+import { dayLabel, filterShots, groupByDay } from '../src/shots.ts';
+
+const screen = { x: 1000, y: 800 };
+const rect = { x: 100, y: 100, width: 200, height: 100 };
+
+test('どの向きにドラッグしても同じ範囲になる', () => {
+  assert.deepEqual(between({ x: 300, y: 200 }, { x: 100, y: 100 }, screen), rect);
+});
+test('範囲は画面の外に出ない', () => {
+  assert.deepEqual(between({ x: 900, y: 700 }, { x: 1200, y: 900 }, screen), { x: 900, y: 700, width: 100, height: 100 });
+  assert.deepEqual(move(rect, -500, 5000, screen), { x: 0, y: 700, width: 200, height: 100 });
+});
+test('つまみは反対側を越えると入れ替わる', () => {
+  assert.deepEqual(resize(rect, 'e', -300, 50, screen), { x: 0, y: 100, width: 100, height: 100 });
+  assert.deepEqual(resize(rect, 'nw', 10, 20, screen), { x: 110, y: 120, width: 190, height: 80 });
+});
+test('クリックだけでは撮影できない', () => {
+  assert.equal(isUsable(null), false);
+  assert.equal(isUsable({ ...rect, width: 1 }), false);
+});
+
+const now = new Date(2026, 0, 1, 9);
+const shot = (id: number, date: Date, extra = {}) => ({
+  id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, ...extra,
+});
+test('年をまたいでも昨日を判定できる', () => {
+  assert.equal(dayLabel(new Date(2026, 0, 1, 0, 0).getTime(), now), '今日');
+  assert.equal(dayLabel(new Date(2025, 11, 31, 23, 59).getTime(), now), '昨日');
+  assert.equal(dayLabel(new Date(2025, 11, 30).getTime(), now), '2025年12月30日');
+});
+test('ごみ箱の画像はほかの一覧に出ない', () => {
+  const list = [shot(1, now), shot(2, now, { favorite: true, trashed: true }), shot(3, now, { favorite: true })];
+  const ids = (v: 'all' | 'favorite' | 'trash', q = '') => filterShots(list, v, q).map((s) => s.id);
+  assert.deepEqual(ids('all'), [1, 3]);
+  assert.deepEqual(ids('favorite'), [3]);
+  assert.deepEqual(ids('trash'), [2]);
+  assert.deepEqual(ids('all', '画像 ３'), [3]);
+  assert.equal(groupByDay(list, now).length, 1);
+});

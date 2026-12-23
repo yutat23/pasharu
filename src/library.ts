@@ -1,0 +1,315 @@
+import { listen } from '@tauri-apps/api/event';
+import { api, find, imageUrl, type Shot, type Status } from './api';
+import { filterShots, groupByDay, timeLabel, type View } from './shots';
+
+const ICONS = {
+  all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  favorite: 'M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.3L12 17.1l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
+  search: 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L21 21',
+  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
+  save: 'M12 4v11M8 11l4 4 4-4M5 20h14',
+};
+const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', trash: 'ごみ箱' };
+
+type Child = Node | string;
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+function icon(name: keyof typeof ICONS): SVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+let shots: Shot[] = [];
+let status: Status | null = null;
+let view: View = 'all';
+let query = '';
+let selected: number | null = null;
+
+const nav = el('nav');
+const title = el('h1');
+const search = el('input', { type: 'search', placeholder: '名前で検索' });
+search.setAttribute('aria-label', '履歴を検索');
+const notices = el('div');
+const grid = el('div', { id: 'grid' });
+const aside = el('aside');
+const toast = el('div', { id: 'toast', className: 'chip', hidden: true });
+toast.setAttribute('role', 'status');
+const header = el(
+  'header',
+  {},
+  title,
+  el('label', { className: 'search' }, icon('search'), search),
+  el('button', { className: 'primary', textContent: '撮影', onclick: () => run(api.startCapture) }),
+);
+header.dataset.tauriDragRegion = '';
+nav.dataset.tauriDragRegion = '';
+find('#app').append(nav, el('main', {}, header, notices, grid), aside);
+document.body.append(toast);
+
+let toastTimer = 0;
+function say(text: string) {
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.hidden = true), 2500);
+}
+
+async function run(action: () => Promise<unknown>, done?: string) {
+  try {
+    const result = await action();
+    if (done && result !== false) say(done);
+  } catch (e) {
+    say(String(e));
+  }
+}
+
+const visible = () => filterShots(shots, view, query);
+
+function renderNav() {
+  nav.replaceChildren(
+    ...(Object.keys(VIEWS) as View[]).map((v) => {
+      const button = el(
+        'button',
+        {
+          onclick: () => {
+            view = v;
+            render();
+          },
+        },
+        icon(v),
+        VIEWS[v],
+        el('small', { textContent: String(filterShots(shots, v, '').length) }),
+      );
+      button.setAttribute('aria-current', String(v === view));
+      return button;
+    }),
+  );
+}
+
+function renderNotices() {
+  const list: HTMLElement[] = [];
+  if (status && !status.canCapture) {
+    list.push(
+      el(
+        'div',
+        { className: 'notice' },
+        el('p', {
+          textContent:
+            '撮影するには画面収録の許可が必要です。設定で pasharu をオンにしてから、再起動してください。',
+        }),
+        el('button', { textContent: '設定を開く', onclick: () => run(api.requestAccess) }),
+        el('button', { textContent: '再起動', onclick: () => run(api.restart) }),
+      ),
+    );
+  }
+  if (status?.failedShortcuts.length) {
+    list.push(
+      el(
+        'div',
+        { className: 'notice' },
+        el('p', {
+          textContent: `ほかのアプリが使っているため、次のショートカットは使えません: ${status.failedShortcuts.join('、')}`,
+        }),
+      ),
+    );
+  }
+  notices.replaceChildren(...list);
+}
+
+function card(shot: Shot) {
+  const image = el('img', { alt: '', loading: 'lazy', src: imageUrl('thumb', shot.id) });
+  const button = el(
+    'button',
+    { className: 'card', onclick: () => select(shot.id) },
+    el('span', {}, image),
+    el('b', { textContent: shot.name }),
+    el('small', { textContent: timeLabel(shot.createdAt) }),
+  );
+  button.dataset.id = String(shot.id);
+  button.setAttribute('aria-pressed', String(shot.id === selected));
+  return button;
+}
+
+function renderGrid() {
+  const list = visible();
+  const scroll = grid.scrollTop;
+  if (list.length) {
+    grid.replaceChildren(
+      ...groupByDay(list, new Date()).flatMap(([day, items]) => [
+        el('h2', { textContent: day }),
+        el('div', { className: 'cards' }, ...items.map(card)),
+      ]),
+    );
+    grid.scrollTop = scroll;
+    return;
+  }
+  const key = status?.mac ? status.regionShortcut.replace('Alt+', '⌥') : status?.regionShortcut;
+  const [head, body] = query
+    ? ['見つかりません', '別の名前で検索してください。']
+    : view === 'favorite'
+      ? ['お気に入りはまだありません', '画像を選び、星を押すとここに並びます。']
+      : view === 'trash'
+        ? ['ごみ箱は空です', '']
+        : ['まだ撮影していません', `${key ?? ''} を押すと、範囲を選んで撮影できます。`];
+  grid.replaceChildren(
+    el('div', { className: 'empty' }, el('strong', { textContent: head }), el('div', { textContent: body })),
+  );
+}
+
+function renderDetail() {
+  const shot = visible().find((s) => s.id === selected);
+  aside.dataset.id = String(shot?.id ?? '');
+  if (!shot) {
+    aside.replaceChildren();
+    return;
+  }
+  const { id } = shot;
+  const name = el('input', { id: 'name', value: shot.name });
+  name.setAttribute('aria-label', '名前');
+  name.addEventListener('change', () => {
+    if (name.value.trim()) void run(() => api.rename(id, name.value));
+    else name.value = shot.name;
+  });
+  name.addEventListener('keydown', (e) => {
+    // 日本語入力の確定の Enter では閉じない
+    if (e.isComposing) return;
+    if (e.key === 'Escape') name.value = shot.name;
+    if (e.key === 'Enter' || e.key === 'Escape') name.blur();
+  });
+
+  const star = el(
+    'button',
+    { onclick: () => run(() => api.setFavorite(id, !shot.favorite)) },
+    icon('favorite'),
+    'お気に入り',
+  );
+  star.setAttribute('aria-pressed', String(shot.favorite));
+  const tools = el(
+    'div',
+    { className: 'tools' },
+    el('button', { onclick: () => copy(id) }, icon('copy'), 'コピー'),
+    el('button', { onclick: () => run(() => api.save(id), '保存しました') }, icon('save'), '保存'),
+    star,
+  );
+  const removal = shot.trashed
+    ? [
+        el('button', { textContent: '元に戻す', onclick: () => run(() => api.setTrashed(id, false)) }),
+        confirmButton('完全に削除', 'もう一度押すと削除します', () => run(() => api.deleteForever(id), '削除しました')),
+      ]
+    : [el('button', { textContent: 'ごみ箱に入れる', onclick: () => trash(id) })];
+  const row = (k: string, v: string) =>
+    el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }));
+  aside.replaceChildren(
+    el('div', { className: 'picture' }, el('img', { alt: shot.name, src: imageUrl('image', id) })),
+    name,
+    tools,
+    el(
+      'dl',
+      {},
+      row('撮影', new Date(shot.createdAt).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' })),
+      row('大きさ', `${shot.width} × ${shot.height}`),
+    ),
+    ...removal,
+  );
+}
+
+/** 取り消せない操作は 2 回押して実行する */
+function confirmButton(label: string, confirm: string, action: () => void) {
+  const button = el('button', { className: 'danger', textContent: label });
+  let armed = false;
+  button.onclick = () => {
+    if (armed) return action();
+    armed = true;
+    button.textContent = confirm;
+    setTimeout(() => {
+      armed = false;
+      button.textContent = label;
+    }, 3000);
+  };
+  return button;
+}
+
+const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
+const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
+
+function select(id: number) {
+  selected = id;
+  for (const c of grid.querySelectorAll<HTMLElement>('.card')) {
+    const on = c.dataset.id === String(id);
+    c.setAttribute('aria-pressed', String(on));
+    if (on) {
+      c.focus({ preventScroll: true });
+      c.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  renderDetail();
+}
+
+function render() {
+  const list = visible();
+  if (!list.some((s) => s.id === selected)) selected = list[0]?.id ?? null;
+  title.textContent = VIEWS[view];
+  renderNav();
+  renderGrid();
+  renderDetail();
+}
+
+async function refresh() {
+  const before = shots[0]?.id;
+  shots = await api.listShots();
+  // 新しく撮影した画像を選んだ状態にする
+  if (shots[0] && shots[0].id !== before && !shots[0].trashed) selected = shots[0].id;
+  render();
+}
+
+async function refreshStatus() {
+  status = await api.status();
+  document.body.classList.toggle('mac', status.mac);
+  renderNotices();
+}
+
+search.addEventListener('input', () => {
+  query = search.value;
+  render();
+});
+
+addEventListener('keydown', (e) => {
+  const command = e.metaKey || e.ctrlKey;
+  if (command && e.key === 'f') {
+    e.preventDefault();
+    search.select();
+    return;
+  }
+  if (e.target instanceof HTMLInputElement) return;
+  const list = visible();
+  const index = list.findIndex((s) => s.id === selected);
+  const current = list[index];
+  if (!current) return;
+  if (command && e.key === 'c') void copy(current.id);
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const next = list[index + (e.key === 'ArrowRight' ? 1 : -1)];
+    if (next) select(next.id);
+  } else return;
+  e.preventDefault();
+});
+
+void listen('shots-changed', () => run(refresh));
+void listen('status-changed', () => run(refreshStatus));
+addEventListener('focus', () => void run(refreshStatus));
+await run(refreshStatus);
+await run(refresh);

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>pasharu</title>
+    <link rel="stylesheet" href="/src/base.css" />
+    <link rel="stylesheet" href="/src/overlay.css" />
+  </head>
+  <body>
+    <img id="shot" alt="" draggable="false" />
+    <div id="dim"></div>
+    <div id="selection" hidden></div>
+    <div id="size" class="chip" hidden></div>
+    <div id="loupe" hidden><canvas width="132" height="132"></canvas><div class="chip"><i></i><span></span></div></div>
+    <div id="bar"><button id="shoot" class="primary" disabled>撮影</button><button id="cancel">中止</button><span></span></div>
+    <script type="module" src="/src/overlay.ts"></script>
+  </body>
+</html>

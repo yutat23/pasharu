@@ -1,0 +1,162 @@
+//! ウィンドウの作成と表示。
+
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+use crate::{platform, Result};
+
+const LIBRARY: &str = "library";
+const PREVIEW: &str = "preview";
+const OVERLAY_PREFIX: &str = "overlay-";
+const PREVIEW_SIZE: (f64, f64) = (304.0, 282.0);
+const PREVIEW_MARGIN: f64 = 18.0;
+
+pub fn show_library(app: &AppHandle) -> Result<()> {
+    let window = match app.get_webview_window(LIBRARY) {
+        Some(w) => w,
+        None => {
+            let b = WebviewWindowBuilder::new(app, LIBRARY, WebviewUrl::App("index.html".into()))
+                .title("pasharu")
+                .inner_size(1120.0, 740.0)
+                .min_inner_size(820.0, 520.0)
+                .center();
+            #[cfg(target_os = "macos")]
+            let b = b
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(20.0, 26.0))
+                .transparent(true)
+                .effects(
+                    tauri::window::EffectsBuilder::new()
+                        .effect(tauri::window::Effect::Sidebar)
+                        .build(),
+                );
+            b.build()?
+        }
+    };
+    window.unminimize()?;
+    window.show()?;
+    platform::activate_self(app);
+    window.set_focus()?;
+    Ok(())
+}
+
+fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow> {
+    let label = format!("{OVERLAY_PREFIX}{index}");
+    if let Some(window) = app.get_webview_window(&label) {
+        return Ok(window);
+    }
+    let url = WebviewUrl::App(format!("overlay.html?index={index}").into());
+    Ok(WebviewWindowBuilder::new(app, label, url)
+        .title("pasharu")
+        .decorations(false)
+        .resizable(false)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()?)
+}
+
+/// 選択画面を裏で用意しておく。作成に時間がかかるため、一度作ったら使い回す。
+pub fn prepare_overlays(app: &AppHandle, count: usize) -> Result<()> {
+    (0..count).try_for_each(|i| overlay(app, i).map(drop))
+}
+
+/// 1 つのモニターいっぱいに広げ、静止画の読み込みを始めさせる。
+/// 画像の準備が終わるまでは表示しない（`show_overlay` を参照）。
+pub fn open_overlay(
+    app: &AppHandle,
+    session: u64,
+    index: usize,
+    place: (i32, i32, u32, u32),
+) -> Result<()> {
+    let window = overlay(app, index)?;
+    platform::place_overlay(&window, place)?;
+    // 作成したばかりで受け取れなくても、読み込み後に `overlay_session` で気付く
+    app.emit_to(window.label(), "overlay-begin", session)?;
+    Ok(())
+}
+
+pub fn show_overlay(window: &WebviewWindow, focus: bool) -> Result<()> {
+    window.show()?;
+    if focus {
+        platform::activate_self(window.app_handle());
+        window.set_focus()?;
+    }
+    Ok(())
+}
+
+pub fn close_overlays(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(OVERLAY_PREFIX) {
+            let _ = window.hide();
+            let _ = app.emit_to(label.as_str(), "overlay-end", ());
+        }
+    }
+}
+
+pub fn open_preview(app: &AppHandle) -> Result<()> {
+    if app.get_webview_window(PREVIEW).is_some() {
+        app.emit_to(PREVIEW, "preview-changed", ())?;
+        return Ok(());
+    }
+    let b = WebviewWindowBuilder::new(app, PREVIEW, WebviewUrl::App("preview.html".into()))
+        .title("pasharu")
+        .inner_size(PREVIEW_SIZE.0, PREVIEW_SIZE.1)
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .accept_first_mouse(true)
+        .visible(false);
+    #[cfg(target_os = "macos")]
+    let b = b.transparent(true).effects(
+        tauri::window::EffectsBuilder::new()
+            .effect(tauri::window::Effect::Popover)
+            .state(tauri::window::EffectState::Active)
+            .radius(22.0)
+            .build(),
+    );
+    b.build()?;
+    Ok(())
+}
+
+/// カーソルのある画面の右下に、操作を奪わずに出す。
+pub fn show_preview(window: &WebviewWindow) -> Result<()> {
+    let monitor = window
+        .cursor_position()
+        .ok()
+        .and_then(|p| window.monitor_from_point(p.x, p.y).ok().flatten())
+        .or(window.primary_monitor()?);
+    if let Some(m) = monitor {
+        let scale = m.scale_factor();
+        let area = m.work_area();
+        let place = |start: i32, length: u32, size: f64| {
+            start + length as i32 - ((size + PREVIEW_MARGIN) * scale) as i32
+        };
+        window.set_position(PhysicalPosition::new(
+            place(area.position.x, area.size.width, PREVIEW_SIZE.0),
+            place(area.position.y, area.size.height, PREVIEW_SIZE.1),
+        ))?;
+        window.set_size(LogicalSize::new(PREVIEW_SIZE.0, PREVIEW_SIZE.1))?;
+    }
+    platform::show_passive(window);
+    Ok(())
+}
+
+/// 次の撮影に写り込まないように隠す。
+pub fn hide_preview(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(PREVIEW) {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+            // 画面から実際に消えるまで少し待つ
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
+    }
+}
