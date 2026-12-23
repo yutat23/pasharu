@@ -1,36 +1,54 @@
 # pasharu
 
-常駐型のスクリーンショットアプリ（macOS / Windows）。Tauri 2、Rust、TypeScript で作っています。
+macOS と Windows のメニューバー・通知領域に常駐するスクリーンショット・画面録画アプリです。範囲を決めたら、すぐ貼り付ける、書き込む、文字を抽出する、縦に長いページをつなぐ、動画で残す、といった使い分けができます。
 
-## できること
+## 最初の撮影
 
 | 操作 | macOS | Windows |
 |---|---|---|
 | 範囲を撮影 | ⌥1 | Ctrl+Alt+1 |
-| 全画面を撮影（カーソルのある画面） | ⌥3 | Ctrl+Alt+3 |
+| ウィンドウを撮影 | ⌥2 | Ctrl+Alt+2 |
+| ポインターがある画面全体を撮影 | ⌥3 | Ctrl+Alt+3 |
+| 前回の範囲をもう一度撮影 | ⌥4 | Ctrl+Alt+4 |
+| 録画の範囲を選択・録画を停止 | ⌥5 | Ctrl+Alt+5 |
+| スクロール撮影を開始・次の画面を追加 | ⌥6 | Ctrl+Alt+6 |
 | 履歴を開く | ⌥H | Ctrl+Alt+H |
 
-- 撮影した画像は自動でクリップボードにコピーされ、履歴に残ります。
-- 範囲選択では、ドラッグのあと、つまみや矢印キー（Shift で 10 倍）で調整できます。Enter で撮影、Esc で中止、C でカーソル位置の色をコピーします。
-- 編集では、文字、矢印、図形、ペン、マーカー、番号、ルーペ、モザイク、強調、切り抜きを使えます。編集は自動で保存され、あとから直せます。
-- 文字のフォントと縁取り、矢印の先の形と曲がり具合、図形の角の丸さなどは、右のパネルで調整できます。細かい項目は「詳しい設定」にあり、最後に使った設定を次回も使います。
-- ルーペは、モザイクで隠した部分を隠したまま拡大します。
-- 履歴では、検索、お気に入り、名前の変更、コピー、ファイルへの保存、ごみ箱を使えます。
-- 新しいバージョンが出ると、履歴の画面とメニューで知らせます。「更新する」を押すと、編集中の内容を保存してから入れ替え、再起動します。自動の確認は、履歴の左下でオフにできます。
+範囲をドラッグして Enter で確定します。標準ではクリップボードにコピーし、履歴にも残します。機密情報を隠してから貼り付けるときは、確定時に **E** を押すと、撮影直後の画像をコピーせずに編集を始められます。
+
+- macOS では初回に画面収録の許可が必要です。履歴の「設定を開く」から許可し、アプリを再起動してください。
+- 履歴の「撮影の設定」で保存方法、撮影後のプレビュー、ドラッグ直後の確定、ショートカットを変更できます。他のアプリと競合するキーは変更または解除できます。
+- 常駐時のメモリを抑えたいときは「撮影の設定 → 常駐」で「起動時に履歴を開かない」「非表示の画面を早めに解放」をオンにします。次回の表示に少し時間がかかります。
+
+[使い方とキー操作](docs/guide.md) ・ [動作確認と負荷の測り方](docs/verification.md)
+
+## 画像と録画の扱い
+
+- 静止画は切り抜き、文字、図形、矢印、吹き出し、番号、寸法線、ルーペ、背景色での消去などをあとから直せます。履歴から画像を選ぶか、PNG・JPEG ファイルやクリップボードの画像を開きます。
+- 録画は音声なしの H.264 MP4 です。再生画面から静止画を取り出したり、区間と範囲を選び、固定位置を塗りつぶして別の MP4 や短い GIF にできます。
+- 文字認識は端末上で実行します。認識結果を検索し、隠したい行を選ぶこともできます。認識漏れや位置のずれがないか、出力を確認してください。
+- 履歴は OS のアプリデータフォルダーに保存されます。macOS では `~/Library/Application Support/com.yutat23.pasharu`、Windows では `%APPDATA%\com.yutat23.pasharu` が保存先です。
+
+**共有するファイルに注意してください。** 元画像、挿入した画像の控え、編集前の動画には、切り抜いた部分や隠した文字が残ります。画像はアプリの「コピー」「保存」を使い、動画は加工後に作成した方を選んでください。履歴に保存したくない静止画には「コピーのみ」が使えます。クリップボードには画像が残ります。
 
 ## 開発
 
-Node.js 22.18 以上、pnpm、Rust 1.93 以上が必要です。
+Tauri 2、Rust、TypeScript を使用しています。Node.js 22.18 以上、pnpm、Rust 1.93 以上と、対象 OS の Tauri ビルド環境を用意してください。動画の処理には macOS の AVFoundation と Windows の Media Foundation を使います。FFmpeg の同梱は不要です。
 
 ```sh
-pnpm install
-pnpm tauri dev      # 起動
-pnpm tauri build    # 配布用のビルド
-pnpm test           # 画面側のテスト
-cd src-tauri && cargo test
+pnpm install --frozen-lockfile
+pnpm tauri dev
 ```
 
-macOS では「システム設定 > プライバシーとセキュリティ > 画面収録」の許可が必要です。署名していないビルドは、作り直すたびに許可が外れることがあります。
+テスト用の画面も本番と同じフロントエンドを読み込みます。Rust 側を検証する前に `pnpm build` で生成してください。
+
+```sh
+pnpm test
+pnpm build
+cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features webview-test --test webview
+pnpm tauri build
+```
 
 Tauri 2.13 に合わせた `tauri-plugin-dialog` 2.9 は Rust 1.94 以上が必要なため、Tauri は Rust 側も npm 側も 2.12 系に揃えています。
 
@@ -59,16 +77,13 @@ Tauri 2.13 に合わせた `tauri-plugin-dialog` 2.9 は Rust 1.94 以上が必�
 
 ## 構成
 
-- `src-tauri/src/capture.rs`: 画面の取得と切り抜き
-- `src-tauri/src/store.rs`: 画像と履歴の保存
-- `src-tauri/src/windows.rs`: 履歴、範囲選択、プレビューの各ウィンドウ
-- `src-tauri/src/platform.rs`: OS ごとの処理
-- `src-tauri/src/update.rs`: 自動アップデート
-- `src/edit/model.ts`: 編集内容のデータと計算
-- `src/edit/render.ts`: 編集内容の描画と書き出し
-- `src/edit/encode.ts`: 書き出しの PNG への変換（別スレッド）
-- `src/library.ts`、`src/editor.ts`、`src/overlay.ts`、`src/preview.ts`: 各ウィンドウの画面
-
-編集しても元の画像は `images` に残ります。モザイクで隠した部分も含まれるので、人に渡すときは `images` のファイルではなく、アプリの「コピー」か「保存」を使ってください。
-
-画像と履歴は、OS のアプリデータフォルダ（macOS は `~/Library/Application Support/com.yutat23.pasharu`）に保存されます。
+| 場所 | 主な役割 |
+|---|---|
+| `src-tauri/src/capture.rs`、`photo.rs`、`scroll/` | 静止画、ウィンドウ撮影、スクロール連結 |
+| `src-tauri/src/recording/`、`playback.rs` | 画面取得、動画の変換、再生、切り出し、GIF |
+| `src-tauri/src/ocr/` | macOS Vision と Windows の文字認識 |
+| `src-tauri/src/store.rs`、`store/`、`batch.rs` | SQLite、画像と動画の保存、一括書き出し |
+| `src-tauri/src/windows.rs`、`idle.rs`、`settings.rs` | 画面の作成と解放、常駐、キー設定 |
+| `src/editor.ts`、`src/edit/` | 注釈の操作、描画、書き出し |
+| `src/library.ts`、`src/gallery.ts`、`src/player.ts`、`src/clip.ts` | 履歴の一覧、再生、動画編集 |
+| `src/overlay.ts`、`src/region-size.ts` | 撮影範囲の選択と数値指定 |
