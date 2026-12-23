@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { between, isUsable, move, recordingSize, resize } from '../src/selection.ts';
+import { between, isUsable, move, placeRegion, recordingSize, rescaleRect, resize } from '../src/selection.ts';
 import { dayLabel, durationLabel, filterShots, groupByDay } from '../src/shots.ts';
 
 const screen = { x: 1000, y: 800 };
@@ -62,4 +62,18 @@ test('ごみ箱の画像はほかの一覧に出ない', () => {
   assert.deepEqual(ids('trash'), [2]);
   assert.deepEqual(ids('all', '画像 ３'), [3]);
   assert.equal(groupByDay(list, now).length, 1);
+});
+
+test('任意の解像度や表示倍率で四辺を元の画素位置に戻せる', () => {
+  const rect = { x: 213, y: 91, width: 829, height: 455 };
+  for (const screen of [{ x: 1504, y: 846 }, { x: 1920, y: 1080 }, { x: 1024, y: 700 }]) {
+    const source = { x: 2560, y: 1600 };
+    const css = rescaleRect(rect, source, screen);
+    assert.deepEqual(rescaleRect(css, screen, source, true), rect);
+  }
+});
+test('画面の端でも指定した大きさで収め、中央にも配置できる', () => {
+  const display = { x: 1920, y: 1080 };
+  assert.deepEqual(placeRegion(1280, 720, display), { x: 320, y: 180, width: 1280, height: 720 });
+  assert.deepEqual(placeRegion(1280, 720, display, { x: 1420, y: 500 }), { x: 640, y: 360, width: 1280, height: 720 });
 });

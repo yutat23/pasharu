@@ -28,7 +28,10 @@ body.windows #selection i { display: none; }
 #selection i[data-handle='w'], #selection i[data-handle='e'] { top: 50%; cursor: ew-resize; }
 #selection i[data-handle='nw'], #selection i[data-handle='se'] { cursor: nwse-resize; }
 #selection i[data-handle='ne'], #selection i[data-handle='sw'] { cursor: nesw-resize; }
-#size { position: fixed; transform: translateX(-50%); pointer-events: none; }
+#size { position: fixed; transform: translateX(-50%); cursor: pointer; height: 26px; }
+#size:disabled { opacity: 1; pointer-events: none; }
+#size:not(:disabled)::after { content: ' ▾'; }
+#size:hover { background: #0066e6; }
 #loupe { position: fixed; left: 0; top: 0; width: 132px; pointer-events: none; display: grid; justify-items: center; gap: 8px; }
 #loupe canvas { border-radius: 50%; border: 4px solid #fff; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); }
 #loupe .chip { display: flex; align-items: center; gap: 7px; }
@@ -57,9 +60,11 @@ body.windows #selection i { display: none; }
 body.video #selection { border-color: #ff4b50; }
 body.video #shoot { background: #c82832; }
 body:not(.video) #video::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #e83c41; }
-@media (max-width: 1040px) {
+@media (max-width: 1140px) {
   body:not(.scroll, .video) #bar span { display: none; }
   body:is(.scroll, .video) #bar { flex-wrap: wrap; width: min(800px, 96vw); justify-content: center; }
+  body.video #bar { gap: 6px; }
+  body.video #bar button { padding-inline: 9px; }
   body:is(.scroll, .video) #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; }
 }
-@media (max-width: 740px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }
+@media (max-width: 850px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }

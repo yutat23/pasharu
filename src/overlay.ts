@@ -1,14 +1,15 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type Region } from './api';
 import { showOcr } from './ocr';
-import { HANDLES, between, isUsable, move, recordingSize, resize, type Handle, type Point, type Rect } from './selection';
+import { HANDLES, between, isUsable, move, recordingSize, rescaleRect, resize, type Handle, type Point, type Rect } from './selection';
 
 const index = Number(new URLSearchParams(location.search).get('index'));
 
 const shot = find<HTMLImageElement>('#shot');
 const dim = find('#dim');
 const box = find('#selection');
-const size = find('#size');
+const size = find<HTMLButtonElement>('#size');
+const precise = find<HTMLButtonElement>('#precise');
 const loupe = find('#loupe');
 const lens = find<HTMLCanvasElement>('canvas', loupe);
 const swatch = find('i', loupe);
@@ -55,7 +56,7 @@ let maxHeight: 720 | 1080 = 1080;
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
 let pointer: Point | null = null;
-let reader: HTMLDialogElement | undefined;
+let modal: HTMLDialogElement | undefined;
 /** 撮影か中止を伝えたあと、または待機中 */
 let done = true;
 
@@ -64,8 +65,8 @@ const at = (e: PointerEvent): Point => ({ x: e.clientX, y: e.clientY });
 const normalized = (r: Rect): Region => ({
   x: r.x / innerWidth, y: r.y / innerHeight, width: r.width / innerWidth, height: r.height / innerHeight,
 });
-const videoSize = (r: Rect) => recordingSize(normalized(r),
-  mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight }, maxHeight);
+const sourceSize = () => recording && mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight };
+const videoSize = (r: Rect) => recordingSize(normalized(r), sourceSize(), maxHeight);
 
 function renderBar() {
   shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
@@ -75,6 +76,7 @@ function renderBar() {
   video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
   mode.hidden = recording || scrolling;
+  precise.hidden = picking;
   edit.hidden = recording || scrolling || photo.output === 'edit';
   fps.hidden = full.hidden = cursor.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
@@ -102,6 +104,7 @@ function render() {
   const visible = !!rect && (rect.width > 0 || rect.height > 0);
   dim.hidden = visible;
   box.hidden = size.hidden = !visible;
+  size.disabled = picking || !!drag;
   bar.hidden = !!drag;
   if (!drag) renderBar();
   if (!rect) return;
@@ -121,7 +124,7 @@ function render() {
     shoot.disabled = true;
     hint.textContent = '幅 64 px、高さ 96 px 以上';
   }
-  size.style.left = `${Math.min(Math.max(x + width / 2, 60), innerWidth - 60)}px`;
+  size.style.left = `${Math.min(Math.max(x + width / 2, 92), innerWidth - 92)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
 }
 
@@ -217,14 +220,33 @@ function extractText() {
   if (done || drag || picking || recording || scrolling || !isUsable(rect)) return;
   const id = session;
   loupe.hidden = true;
-  reader = showOcr({ kind: 'region', session, index, region: normalized(rect) }, () => {
+  modal = showOcr({ kind: 'region', session, index, region: normalized(rect) }, () => {
     if (session === id) cancel();
   });
 }
 
+async function specifySize() {
+  if (done || drag || picking || modal?.open || !shot.naturalWidth) return;
+  const id = session;
+  loupe.hidden = true;
+  const { specifyRegion } = await import('./region-size');
+  if (session !== id || done || drag || picking || modal?.open) return;
+  const source = sourceSize();
+  const min = recording ? { x: 64, y: 64 } : scrolling ? { x: 64, y: 96 }
+    : { x: Math.ceil(3 * source.x / innerWidth), y: Math.ceil(3 * source.y / innerHeight) };
+  const initial = rect && rescaleRect(rect, bounds(), source, true);
+  modal = specifyRegion(recording ? 'record' : scrolling ? 'scroll' : 'region',
+    source, min, initial, maxHeight, (r) => {
+      if (id !== session || done) return;
+      rect = rescaleRect(r, source, bounds());
+      void emit('selection-started', { session, index });
+      render();
+    });
+}
+
 addEventListener('pointerdown', (e) => {
   const target = e.target as Element;
-  if (done || reader?.open || e.button !== 0 || bar.contains(target)) return;
+  if (done || modal?.open || e.button !== 0 || bar.contains(target) || target === size) return;
   if (picking) {
     highlight(at(e));
     return;
@@ -244,7 +266,7 @@ addEventListener('pointerdown', (e) => {
 });
 
 addEventListener('pointermove', (e) => {
-  if (done || reader?.open) return;
+  if (done || modal?.open) return;
   const p = at(e);
   if (picking && bar.contains(e.target as Element)) return;
   pointer = p;
@@ -257,7 +279,7 @@ addEventListener('pointermove', (e) => {
     else rect = move(drag.origin, dx, dy, bounds());
     render();
   }
-  if (bar.contains(e.target as Element)) loupe.hidden = true;
+  if (bar.contains(e.target as Element) || e.target === size) loupe.hidden = true;
   else renderLoupe(p);
 });
 
@@ -278,7 +300,7 @@ addEventListener('click', (e) => {
   if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey ? 'edit' : null);
 });
 addEventListener('contextmenu', (e) => {
-  if (reader?.open) return;
+  if (modal?.open) return;
   e.preventDefault();
   cancel();
 });
@@ -291,9 +313,10 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
-  if (done || reader?.open || e.target === limit) return;
+  if (done || modal?.open || e.target === limit) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
+  else if (e.key.toLowerCase() === 'w' && !e.altKey && !e.metaKey && !e.ctrlKey) void specifySize();
   else if (e.key.toLowerCase() === 'r') {
     if (!e.repeat) toggleSpecial('record');
   } else if (e.key.toLowerCase() === 's') {
@@ -312,9 +335,11 @@ addEventListener('keydown', (e) => {
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
   } else if (!picking && arrow && rect) {
-    const step = e.shiftKey ? 10 : 1;
-    const dx = arrow[0] * step;
-    const dy = arrow[1] * step;
+    // Retina や拡大表示でも 1 画素ずつ操作する。録画の幅と高さは偶数にする。
+    const step = e.shiftKey ? 10 : recording && (e.metaKey || e.ctrlKey) ? 2 : 1;
+    const source = sourceSize();
+    const dx = arrow[0] * step * innerWidth / source.x;
+    const dy = arrow[1] * step * innerHeight / source.y;
     if (e.metaKey || e.ctrlKey) {
       const next = resize(rect, 'se', dx, dy, bounds());
       if (rect.width + dx >= 3 && rect.height + dy >= 3) rect = next;
@@ -325,6 +350,7 @@ addEventListener('keydown', (e) => {
 });
 
 shoot.addEventListener('click', () => void finish());
+for (const b of [precise, size]) b.onclick = () => { b.blur(); void specifySize(); };
 edit.addEventListener('click', () => void finish('edit'));
 ocr.addEventListener('click', extractText);
 mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
@@ -353,7 +379,7 @@ cursor.addEventListener('click', () => {
 find('#cancel').addEventListener('click', cancel);
 void listen<{ session: number; mode: string }>('overlay-special', ({ payload }) => {
   if (payload.session !== session || done) return;
-  reader?.close();
+  modal?.close();
   recording = payload.mode === 'record';
   scrolling = payload.mode === 'scroll';
   if (picking) void setPicking(false);
@@ -361,20 +387,20 @@ void listen<{ session: number; mode: string }>('overlay-special', ({ payload }) 
 });
 void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
   if (payload.session !== session || done || recording || scrolling) return;
-  reader?.close();
+  modal?.close();
   void setPicking(payload.picking);
 });
 void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
   if (payload.session !== session || payload.index === index) return;
-  reader?.close();
+  modal?.close();
   rect = null;
   loupe.hidden = true;
   render();
 });
 
 function reset() {
-  reader?.close();
-  reader = undefined;
+  modal?.close();
+  modal = undefined;
   rect = null;
   drag = null;
   picking = false;

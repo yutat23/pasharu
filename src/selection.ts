@@ -55,3 +55,23 @@ export function recordingSize(region: Rect, display: Point, maxHeight: 720 | 108
   const scale = Math.min(1, maxHeight * 16 / 9 / Math.max(w, h), maxHeight / Math.min(w, h));
   return { x: Math.round(w * scale) & ~1, y: Math.round(h * scale) & ~1 };
 }
+
+/** 画面上の CSS ピクセルと、撮影元の画素を相互に変換する。四辺の丸めを撮影側に合わせる。 */
+export function rescaleRect(r: Rect, from: Point, to: Point, integral = false): Rect {
+  const scale = (n: number, axis: keyof Point) => {
+    const v = n * to[axis] / from[axis];
+    return integral ? Math.round(v) : v;
+  };
+  const x = scale(r.x, 'x');
+  const y = scale(r.y, 'y');
+  return { x, y, width: scale(r.x + r.width, 'x') - x, height: scale(r.y + r.height, 'y') - y };
+}
+
+/** 右端・下端の近くでも指定サイズを優先して位置を調整する。 */
+export function placeRegion(width: number, height: number, limit: Point, origin?: Point): Rect {
+  return {
+    x: Math.min(Math.max(0, origin?.x ?? Math.floor((limit.x - width) / 2)), limit.x - width),
+    y: Math.min(Math.max(0, origin?.y ?? Math.floor((limit.y - height) / 2)), limit.y - height),
+    width, height,
+  };
+}

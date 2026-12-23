@@ -1,0 +1,24 @@
+#region-size {
+  width: min(440px, 92vw);
+  max-height: 90vh;
+  border: none;
+  border-radius: 20px;
+  padding: 22px;
+  cursor: default;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 16px 60px rgb(0 0 0 / .3);
+}
+#region-size::backdrop { background: rgb(0 10 22 / .25); }
+#region-size form { display: flex; flex-direction: column; gap: 18px; }
+#region-size h2 { margin: 0; font-size: 16px; }
+#region-size small { color: var(--sub); font-size: 12px; }
+#region-size .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+#region-size .presets button { font-size: 12px; padding: 0 12px; }
+#region-size .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; }
+#region-size :is(.title, .row, .actions, label) { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#region-size .actions { justify-content: flex-end; }
+#region-size input[type=number] { width: calc(100% - 40px); height: 34px; font-variant-numeric: tabular-nums; padding: 0 10px; border: 0; border-radius: 8px; background: var(--fill); }
+#region-size input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+#region-size output { border-top: 1px solid var(--line); padding-top: 16px; color: var(--sub); }
+#region-size form:has(.primary:disabled) output { color: var(--danger); }
