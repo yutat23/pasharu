@@ -160,6 +160,9 @@ fn read(gray: &GrayImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
             &mut result,
         )
     };
+    if status == -5 {
+        return Err("Rosetta での文字認識に失敗しました。Finder で pasharu の「情報を見る」から「Rosetta を使用して開く」をオフにし、アプリを再起動してください。".into());
+    }
     if status != 0 || result.is_null() {
         return Err(format!("文字を読み取れませんでした（Vision {status}）").into());
     }

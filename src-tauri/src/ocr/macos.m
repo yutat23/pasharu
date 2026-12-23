@@ -1,4 +1,5 @@
 #import <Vision/Vision.h>
+#include <sys/sysctl.h>
 
 // Vision に渡す画像は、編集を反映して白地に合成したグレースケール。
 int32_t pasharu_ocr(const uint8_t *gray, uint32_t width, uint32_t height, int32_t language, char **out) {
@@ -17,7 +18,16 @@ int32_t pasharu_ocr(const uint8_t *gray, uint32_t width, uint32_t height, int32_
             if (@available(macOS 13.0, *)) request.automaticallyDetectsLanguage = language == 0;
             VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
             NSError *error = nil;
-            if (![handler performRequests:@[request] error:&error]) return error.code ?: -2;
+            if (![handler performRequests:@[request] error:&error]) {
+#if defined(__x86_64__)
+                // Apple シリコンで Intel 版を強制すると、Vision が内部エラーを返す場合がある。
+                int translated = 0;
+                size_t length = sizeof(translated);
+                if (sysctlbyname("sysctl.proc_translated", &translated, &length, NULL, 0) == 0 && translated)
+                    return -5;
+#endif
+                return error.code ?: -2;
+            }
             NSMutableArray<NSDictionary *> *lines = [NSMutableArray array];
             for (VNRecognizedTextObservation *observation in request.results) {
                 NSString *line = [observation topCandidates:1].firstObject.string;
