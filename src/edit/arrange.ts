@@ -1,5 +1,5 @@
 /** 注釈をまとめて操作する。選択状態は履歴や保存する画像には含めない */
-import { boundsOf, nextId, sourceInside, translate, type Doc, type Item, type Measure } from './model.ts';
+import { boundsOf, editable, nextId, sourceInside, translate, type Doc, type Item, type Measure } from './model.ts';
 import type { Rect } from '../selection.ts';
 
 type Selection = ReadonlySet<number>;
@@ -7,6 +7,7 @@ export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom
 
 export function enclosed(doc: Doc, rect: Rect, measure: Measure): number[] {
   return doc.items.filter((item) => {
+    if (!editable(item)) return false;
     const r = boundsOf(item, measure);
     return r.x >= rect.x && r.y >= rect.y && r.x + r.width <= rect.x + rect.width && r.y + r.height <= rect.y + rect.height;
   }).map((i) => i.id);
@@ -14,7 +15,7 @@ export function enclosed(doc: Doc, rect: Rect, measure: Measure): number[] {
 
 export function moveItems(doc: Doc, ids: Selection, dx: number, dy: number): Doc {
   if (!dx && !dy) return doc;
-  return { ...doc, items: doc.items.map((i) => ids.has(i.id) ? translate(i, dx, dy) : i) };
+  return { ...doc, items: doc.items.map((i) => ids.has(i.id) && editable(i) ? translate(i, dx, dy) : i) };
 }
 
 /** 選択した注釈の重ね順と、番号を付けた順序をそれぞれ保つ */
@@ -47,7 +48,7 @@ export function pasteItems(doc: Doc, items: Item[], target: Rect, offset: number
 export function align(doc: Doc, ids: Selection, mode: Alignment, measure: Measure): Doc {
   const horizontal = ['left', 'center', 'right', 'horizontal'].includes(mode);
   const distribute = mode === 'horizontal' || mode === 'vertical';
-  const entries = doc.items.filter((item) => ids.has(item.id)).map((item) => {
+  const entries = doc.items.filter((item) => ids.has(item.id) && editable(item)).map((item) => {
     const r = boundsOf(item, measure);
     return { id: item.id, start: horizontal ? r.x : r.y, length: horizontal ? r.width : r.height };
   });

@@ -7,6 +7,8 @@ export type HeadStyle = 'none' | 'triangle' | 'stealth' | 'open' | 'circle' | 'b
 
 interface Base {
   id: number;
+  locked?: boolean;
+  hidden?: boolean;
   /** 不透明度（%） */
   opacity: number;
   shadow: boolean;
@@ -214,20 +216,44 @@ export const replaceItem = (doc: Doc, item: Item): Doc => ({
 });
 export const removeItem = (doc: Doc, id: number): Doc => ({ ...doc, items: doc.items.filter((i) => i.id !== id) });
 
-/** 重ね順を一番手前か一番奥に変える。番号の順序は置いた順のまま保つ */
-export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: 'front' | 'back'): Doc {
+/** 塗りで隠した場所を後から重ねたぼかしで上書きしない。 */
+export function layer(item: Item): number {
+  if (item.type === 'mosaic') return item.mode === 'fill' ? 1 : 0;
+  return item.type === 'spot' ? 2 : 3;
+}
+
+export const visible = (item: Item) => item.type === 'mosaic' || !item.hidden;
+export const editable = (item: Item) => visible(item) && !item.locked;
+
+/** 同じ描画順の注釈だけを動かす。番号の順序は置いた順のまま保つ。 */
+export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: 'front' | 'back' | 'up' | 'down'): Doc {
   const ids = typeof selection === 'number' ? new Set([selection]) : selection;
-  const chosen = doc.items.filter((i) => ids.has(i.id));
-  if (!chosen.length) return doc;
-  const rest = doc.items.filter((i) => !ids.has(i.id));
-  return { ...doc, items: to === 'front' ? [...rest, ...chosen] : [...chosen, ...rest] };
+  const foreground = doc.items.filter((i) => layer(i) === 3);
+  const chosen = (i: Item) => ids.has(i.id) && editable(i);
+  if (!foreground.some(chosen)) return doc;
+  if (to === 'front' || to === 'back') {
+    const sign = to === 'front' ? 1 : -1;
+    foreground.sort((a, b) => sign * (Number(chosen(a)) - Number(chosen(b))));
+  } else {
+    const step = to === 'up' ? 1 : -1;
+    for (let i = step === 1 ? foreground.length - 2 : 1; i >= 0 && i < foreground.length; i -= step) {
+      const here = foreground[i]!;
+      const next = foreground[i + step]!;
+      if (chosen(here) && !chosen(next)) {
+        foreground[i] = next;
+        foreground[i + step] = here;
+      }
+    }
+  }
+  let index = 0;
+  return { ...doc, items: doc.items.map((i) => layer(i) === 3 ? foreground[index++]! : i) };
 }
 
 const KANA = [...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン'];
 
 /** 番号スタンプの表示。番号は保存せず、置いた順（ID の順）から毎回求める */
 export function stepLabel(doc: Doc, item: StepItem): string {
-  const order = doc.items.filter((i) => i.type === 'step' && i.id <= item.id).length + item.start - 1;
+  const order = doc.items.filter((i) => i.type === 'step' && !i.hidden && i.id <= item.id).length + item.start - 1;
   if (item.label === 'number') return String(order);
   if (item.label === 'kana') return KANA[(order - 1) % KANA.length] ?? String(order);
   let n = order;
@@ -424,10 +450,15 @@ function insidePolygon(p: Point, corners: Point[]): boolean {
 
 /** 手前にあるものを優先して探す。モザイクと強調は必ず奥に描くので、最後に見る */
 export function itemAt(doc: Doc, p: Point, tolerance: number, measure: Measure): Item | null {
-  const under = (i: Item) => i.type === 'mosaic' || i.type === 'spot';
-  const front = doc.items.filter((i) => !under(i)).reverse();
-  const back = doc.items.filter(under).reverse();
-  return [...front, ...back].find((i) => hits(i, p, tolerance, measure)) ?? null;
+  let found: Item | null = null;
+  for (let index = doc.items.length - 1; index >= 0; index--) {
+    const item = doc.items[index]!;
+    if (!editable(item) || (found && layer(found) >= layer(item))) continue;
+    if (!hits(item, p, tolerance, measure)) continue;
+    if (layer(item) === 3) return item;
+    found = item;
+  }
+  return found;
 }
 
 export function translate(item: Item, dx: number, dy: number): Item {

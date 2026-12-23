@@ -621,7 +621,12 @@ function drawBase(ctx: Ctx, source: Source, doc: Doc, smooth = true) {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(source.image, 0, 0);
   });
-  for (const item of doc.items) if (item.type === 'mosaic') isolated(ctx, () => drawMosaic(ctx, source, item));
+  // 塗りは最後に描く。ルーペの中でも、重なったぼかしから元の情報を見せない。
+  for (const fill of [false, true]) {
+    for (const item of doc.items) {
+      if (item.type === 'mosaic' && (item.mode === 'fill') === fill) isolated(ctx, () => drawMosaic(ctx, source, item));
+    }
+  }
 }
 
 /** 編集画面と書き出しで同じ枠を使う。切り抜きの外側は余白にも写さない */
@@ -655,7 +660,7 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
     ctx.clip();
   }
   drawBase(ctx, source, doc);
-  const spots = doc.items.filter((i) => i.type === 'spot');
+  const spots = doc.items.filter((i): i is m.SpotItem => !i.hidden && i.type === 'spot');
   if (spots.length) {
     isolated(ctx, () => {
       // 範囲が重なっても明るいままにするため、1 つずつ外側だけに絞り込む
@@ -678,7 +683,9 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
       });
     }
   }
-  for (const item of doc.items) isolated(ctx, () => drawItem(ctx, source, doc, item));
+  for (const item of doc.items) {
+    if (!item.hidden && item.type !== 'spot' && item.type !== 'mosaic') isolated(ctx, () => drawItem(ctx, source, doc, item));
+  }
   ctx.restore();
 }
 

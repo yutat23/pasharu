@@ -213,3 +213,29 @@ test('小さい画像への貼り付けで外にはみ出すのを防ぎ、既�
     { x: 120, y: 20, width: 30, height: 30 }, { x: 220, y: 20, width: 30, height: 30 },
   ]);
 });
+
+test('ロックと非表示はクリック、囲み選択、まとめて移動の対象から外れる', () => {
+  const d = doc(shape(1, { fill: true }), shape(2, { fill: true, locked: true }), shape(3, { fill: true, hidden: true }));
+  assert.equal(m.itemAt(d, { x: 125, y: 130 }, 0, measure)?.id, 1);
+  assert.deepEqual(enclosed(d, { x: 0, y: 0, width: 500, height: 500 }, measure), [1]);
+  const moved = moveItems(d, new Set([1, 2, 3]), 40, 30);
+  assert.deepEqual(moved.items.map((i) => m.boundsOf(i, measure).x), [140, 100, 100]);
+  assert.deepEqual(m.parseDoc(JSON.stringify(d)), d);
+});
+
+test('塗りは重なるぼかしより手前で、非表示の対象にしない', () => {
+  const fill: m.MosaicItem = { id: 9, type: 'mosaic', x: 0, y: 0, width: 400, height: 400, mode: 'fill', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', ...common };
+  const d = doc(fill, { ...fill, id: 10, mode: 'blur' });
+  assert.equal(m.itemAt(d, { x: 125, y: 130 }, 0, measure)?.id, 9);
+  assert.equal(m.visible({ ...fill, hidden: true }), true);
+});
+
+test('まとめて一段移動しても選択中の順番や番号は変わらず、非表示の番号は詰まる', () => {
+  const d = doc(step(1), step(2), step(3), step(4), step(5));
+  const ids = new Set([2, 3, 5]);
+  const up = m.reorder(d, ids, 'up');
+  assert.deepEqual(labels(up), ['1', '4', '2', '3', '5']);
+  const down = m.reorder(d, ids, 'down');
+  assert.deepEqual(labels(down), ['2', '3', '1', '5', '4']);
+  assert.equal(m.stepLabel(doc(step(1), { ...step(2), hidden: true }, step(3)), step(3)), '2');
+});

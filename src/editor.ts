@@ -7,6 +7,7 @@ import * as m from './edit/model';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from './edit/arrange';
 import { layout } from './edit/layout';
 import { frameControls } from './edit/frame-controls';
+import { layerList } from './edit/layers';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -116,17 +117,33 @@ let typing: { id: number; before: m.Doc } | null = null;
 let drag: ((p: Point, square: boolean) => void) | null = null;
 let endDrag: (() => void) | null = null;
 
-const selectedItems = () => history.doc.items.filter((i) => selected.has(i.id));
+const selectedItems = () => history.doc.items.filter((i) => selected.has(i.id) && m.editable(i));
 const selectedItem = () => selected.size === 1 ? history.doc.items.find((i) => selected.has(i.id)) ?? null : null;
 const choose = (id: number | null) => { selected = new Set(id === null ? [] : [id]); };
 
 // ---------- 画面
 const recent = el('div', { className: 'list' });
+const layers = layerList(recent, toolName, (id, action) => {
+  finishText();
+  finishStyling();
+  const item = history.doc.items.find((i) => i.id === id);
+  if (!item) return;
+  if (action === 'hide' || action === 'lock') {
+    selected.delete(id);
+    changeSelection((doc) => m.replaceItem(doc, action === 'lock'
+      ? { ...item, locked: !item.locked || undefined }
+      : { ...item, hidden: !item.hidden || undefined }));
+    return;
+  }
+  if (tool === 'crop') setTool('select');
+  tool = 'select';
+  if (action === 'select') select(id);
+  else toggleSelection(id);
+});
 const nav = el(
   'nav',
   {},
-  el('h2', { textContent: '最近' }),
-  recent,
+  layers.tabs, recent, layers.list,
   el('button', { textContent: 'すべて表示', onclick: () => run(api.openLibrary) }),
 );
 const title = el('h1');
@@ -340,6 +357,7 @@ function render() {
     b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
   }
   renderHeader();
+  layers.update(history.doc, selected);
   renderInspector();
   requestDraw();
 }
@@ -424,12 +442,21 @@ function setTool(next: Tool) {
   const cropping = tool === 'crop' || next === 'crop';
   tool = next;
   choose(null);
+  aside.scrollTop = 0;
   if (cropping) fit();
   render();
 }
 
 function select(id: number | null) {
   choose(id);
+  aside.scrollTop = 0;
+  render();
+}
+
+function toggleSelection(id: number) {
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  aside.scrollTop = 0;
   render();
 }
 
@@ -565,6 +592,8 @@ function selectionControls() {
   const tools = [];
   if (selectedItems().some((i) => i.type !== 'mosaic' && i.type !== 'spot')) {
     tools.push(el('div', { className: 'pair' },
+      el('button', { textContent: '手前へ', title: '手前へ（]）', onclick: () => changeSelection((d) => m.reorder(d, selected, 'up')) }),
+      el('button', { textContent: '奥へ', title: '奥へ（[）', onclick: () => changeSelection((d) => m.reorder(d, selected, 'down')) }),
       el('button', { textContent: '一番手前へ', onclick: () => changeSelection((d) => m.reorder(d, selected, 'front')) }),
       el('button', { textContent: '一番奥へ', onclick: () => changeSelection((d) => m.reorder(d, selected, 'back')) })));
   }
@@ -572,7 +601,9 @@ function selectionControls() {
     el('div', { className: 'pair' },
       el('button', { textContent: '複製', onclick: () => paste(selectedItems()) }),
       el('button', { textContent: '注釈をコピー', onclick: copySelection })),
-    el('button', { className: 'danger', textContent: '削除', onclick: removeSelected }),
+    el('div', { className: 'pair' },
+      el('button', { textContent: 'ロック', onclick: lockSelection }),
+      el('button', { className: 'danger', textContent: '削除', onclick: removeSelected })),
   );
   return tools;
 }
@@ -994,6 +1025,15 @@ function fontPicker(value: string, onPick: (font: string) => void): HTMLElement 
   return group;
 }
 
+function lockSelection() {
+  if (!selected.size) return;
+  const ids = selected;
+  choose(null);
+  tool = 'select';
+  changeSelection((doc) => ({ ...doc, items: doc.items.map((i) => ids.has(i.id) ? { ...i, locked: true } : i) }));
+  layers.show(true);
+}
+
 function removeSelected() {
   if (!selected.size) return;
   const remove = selected;
@@ -1216,11 +1256,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (tool === 'select') {
     const hit = m.itemAt(before, p, tolerance, measureText);
     if (!hit) return startMarquee(p, e.shiftKey);
-    if (e.shiftKey) {
-      if (selected.has(hit.id)) selected.delete(hit.id);
-      else selected.add(hit.id);
-      return render();
-    }
+    if (e.shiftKey) return toggleSelection(hit.id);
     if (!selected.has(hit.id)) select(hit.id);
     return startMove(p, before, e.altKey);
   }
@@ -1382,6 +1418,7 @@ function showKeys() {
       list('道具', TOOLS.map(([, name, key]) => [name, key])),
       list('編集と表示', [
         ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
+        ['注釈の一覧', 'Q'], ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
         ['注釈をコピー', command + ' Shift C'], ['注釈を貼り付け', command + ' V'],
         ['元に戻す', command + ' Z'], ['やり直す', command + ' Shift Z'],
         ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
@@ -1413,11 +1450,12 @@ addEventListener('keydown', (e) => {
     else if (key === 'y') redo();
     else if (key === 'a') {
       setTool('select');
-      selected = new Set(history.doc.items.map((i) => i.id));
+      selected = new Set(history.doc.items.filter(m.editable).map((i) => i.id));
       render();
     } else if (key === 'c' && e.shiftKey && selected.size) copySelection();
     else if (key === 'c') void copy();
     else if (key === 'p') pinButton.click();
+    else if (key === 'l' && selected.size) lockSelection();
     else if (key === 't' && e.shiftKey) ocrButton.click();
     else if (key === 'v' && copiedItems.length) paste(copiedItems);
     else if (key === 's') (e.shiftKey ? jpegButton : saveButton).click();
@@ -1430,6 +1468,10 @@ addEventListener('keydown', (e) => {
     panning = true;
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
+  else if (key === 'q') layers.toggle();
+  else if ((key === '[' || key === ']') && selected.size) {
+    changeSelection((d) => m.reorder(d, selected, key === ']' ? 'up' : 'down'));
+  }
   else if (key === 'escape') {
     if (selected.size) select(null);
     else setTool('select');

@@ -1,7 +1,6 @@
 #app { height: 100%; display: grid; grid-template-columns: 112px minmax(0, 1fr); }
 nav { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 64px 0 16px; border-right: 1px solid var(--line); }
 body:not(.mac) nav { background: var(--side); padding-top: 16px; }
-nav h2 { margin: 0 12px; font-size: 12px; }
 nav .list { flex: 1; min-height: 0; overflow-y: auto; padding: 3px 12px; display: flex; flex-direction: column; gap: 10px; }
 nav .list button { flex: none; height: 58px; padding: 0; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
 nav .list button[aria-current='true'] { box-shadow: 0 0 0 3px var(--accent); }
@@ -46,6 +45,8 @@ aside small { font-size: 11px; color: var(--sub); }
 .bare { padding: 0 10px; height: 24px; font-size: 12px; }
 .bare[aria-pressed='true'] { color: white; background: var(--accent); }
 aside p { margin: 0; line-height: 1.7; color: var(--sub); }
+aside .danger { color: var(--danger); }
+#toast { bottom: 88px; pointer-events: none; max-width: 75vw; white-space: normal; }
 .row { display: flex; align-items: center; justify-content: space-between; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .swatches { display: flex; justify-content: space-between; }
@@ -93,3 +94,22 @@ aside input[type='search'] { width: 100%; height: 30px; text-align: left; }
 .fonts { position: relative; max-height: 210px; overflow-y: auto; border-radius: 10px; background: var(--fill); padding: 4px; }
 .fonts button { display: block; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; background: none; font-size: 14px; font-weight: 400; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; content-visibility: auto; contain-intrinsic-height: 30px; }
 .fonts button[aria-pressed='true'] { background: var(--accent); color: #fff; }
+
+/* 最近の画像と注釈一覧を切り替える */
+nav { min-width: 0; }
+nav .tabs { margin: 0 8px; }
+body.layers #app { grid-template-columns: clamp(164px, 100vw - 736px, 204px) minmax(0, 1fr); }
+body.layers #tools button { width: clamp(32px, (100vw - 530px) / 13, 44px); height: clamp(32px, (100vw - 530px) / 13, 44px); }
+#layers { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px; }
+#layers p { color: var(--sub); padding: 0 6px; line-height: 1.7; }
+.layer { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; margin-bottom: 3px; }
+.layer:has([aria-pressed='true']) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.layer button { display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 6px; background: none; color: var(--sub); }
+.layer button:not(:disabled):hover { background: var(--fill); }
+.layer button:not(.pick), .layer > span { flex: none; width: 24px; height: 26px; }
+.layer .pick { flex: 1; min-width: 0; padding: 0 4px; gap: 6px; font-size: 12px; color: inherit; justify-content: flex-start; }
+.layer .pick span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.layer .pick svg { filter: drop-shadow(0 0 0.7px #777); }
+.layer .lock, .layer .hidden, .layer .pick[aria-pressed='true'] { color: var(--accent); }
+.layer .unlock { opacity: 0.55; }
+.layer button svg { width: 15px; height: 15px; }
