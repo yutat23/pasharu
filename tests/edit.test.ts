@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as m from '../src/edit/model.ts';
+import { align, enclosed, moveItems, pasteItems, type Alignment } from '../src/edit/arrange.ts';
 
 const measure = (t: m.TextItem) => ({ width: t.text.length * t.size, height: t.size });
 const common = { opacity: 100, shadow: false };
@@ -169,4 +170,46 @@ test('吹き出しの先端は四方を指せて、文字と一緒にも単独�
   const to = { x: 160, y: 220 };
   assert.deepEqual(m.dragGrip(text, 'tip', text.tip, to, false, measure), { ...text, tip: to });
   assert.deepEqual(m.translate(text, 10, 20), { ...text, x: 110, y: 120, tip: to });
+});
+
+test('囲んだ注釈だけをまとめて移動し、元に戻せる', () => {
+  const original = doc(shape(1), step(2), { ...arrow, id: 3 });
+  const ids = new Set(enclosed(original, { x: 90, y: 20, width: 250, height: 230 }, measure));
+  assert.deepEqual([...ids], [1, 2]);
+  const h = new m.History(original);
+  h.doc = moveItems(h.doc, ids, 5, 10);
+  assert.ok(h.commit(original));
+  assert.deepEqual(h.doc.items, [m.translate(shape(1), 5, 10), m.translate(step(2), 5, 10), original.items[2]]);
+  assert.equal(h.undo(), true);
+  assert.equal(h.doc, original);
+});
+
+test('整列と均等配置では両端の幅を考慮して選択外は動かさない', () => {
+  const d = doc(shape(1, { x: 10, width: 10 }), shape(2, { x: 110, width: 30 }), shape(3, { x: 35, width: 20 }), step(4));
+  const ids = new Set([1, 2, 3]);
+  const positions = (mode: Alignment) => align(d, ids, mode, measure).items.map((i) => m.boundsOf(i, measure).x);
+  assert.deepEqual(positions('horizontal'), [10, 110, 55, 385]);
+  assert.deepEqual(positions('right'), [130, 110, 120, 385]);
+  assert.deepEqual(positions('center'), [70, 60, 65, 385]);
+  assert.deepEqual(positions('left'), [10, 10, 10, 385]);
+  const vertical = align(doc(step(1), shape(2)), ids, 'middle', measure);
+  assert.deepEqual(vertical.items.map((i) => m.boundsOf(i, measure).y), [102.5, 67.5]);
+  assert.equal(align(d, new Set([1, 2]), 'vertical', measure), d);
+});
+
+test('重ね順の異なる番号をまとめて複製しても採番順を保つ', () => {
+  const d = doc(step(1), step(2), step(3));
+  const reordered = m.reorder(d, new Set([2, 3]), 'back');
+  assert.deepEqual(labels(reordered), ['2', '3', '1']);
+  const copy = pasteItems(reordered, reordered.items, { x: 0, y: 0, width: 1000, height: 200 }, 15, measure);
+  assert.deepEqual(labels(copy.doc), ['2', '3', '1', '5', '6', '4']);
+  assert.deepEqual([...copy.ids], [4, 5, 6]);
+});
+
+test('小さい画像への貼り付けで外にはみ出すのを防ぎ、既存の番号に続ける', () => {
+  const copy = pasteItems(doc(step(1, 'alphabet')), [step(4), step(5)], { x: 50, y: 0, width: 200, height: 50 }, 15, measure);
+  assert.deepEqual(labels(copy.doc), ['A', 'B', 'C']);
+  assert.deepEqual(copy.doc.items.slice(1).map((i) => m.boundsOf(i, measure)), [
+    { x: 120, y: 20, width: 30, height: 30 }, { x: 220, y: 20, width: 30, height: 30 },
+  ]);
 });

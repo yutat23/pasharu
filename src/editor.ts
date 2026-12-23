@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, find, imageUrl, type Font, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import * as m from './edit/model';
+import { align, enclosed, moveItems, pasteItems, type Alignment } from './edit/arrange';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -101,7 +102,10 @@ let shot: Shot | null = null;
 let source: Source | null = null;
 let history = new m.History(m.emptyDoc());
 let tool: Tool = 'select';
-let selected: number | null = null;
+let selected = new Set<number>();
+let marquee: Rect | null = null;
+let copiedItems: m.Item[] = [];
+let panning = false;
 let view = { x: 0, y: 0, scale: 1 };
 let fitted = true;
 /** 入力中の文字 */
@@ -109,7 +113,9 @@ let typing: { id: number; before: m.Doc } | null = null;
 let drag: ((p: Point, square: boolean) => void) | null = null;
 let endDrag: (() => void) | null = null;
 
-const selectedItem = () => history.doc.items.find((i) => i.id === selected) ?? null;
+const selectedItems = () => history.doc.items.filter((i) => selected.has(i.id));
+const selectedItem = () => selected.size === 1 ? history.doc.items.find((i) => selected.has(i.id)) ?? null : null;
+const choose = (id: number | null) => { selected = new Set(id === null ? [] : [id]); };
 
 // ---------- 画面
 const recent = el('div', { className: 'list' });
@@ -268,15 +274,22 @@ function drawGrips(points: Point[]) {
 }
 
 function drawSelection() {
-  const item = selectedItem();
-  if (!item || typing) return;
-  if (item.type !== 'arrow' && item.type !== 'ruler') {
-    const r = screenRect(m.boundsOf(item, measureText));
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = '#0066e6';
+  if (typing) return;
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#0066e6';
+  for (const item of selectedItems()) {
+    if (selected.size > 1 || (item.type !== 'arrow' && item.type !== 'ruler')) {
+      const r = screenRect(m.boundsOf(item, measureText));
+      ctx.strokeRect(r.x, r.y, Math.max(r.width, 2), Math.max(r.height, 2));
+    }
+    if (selected.size === 1) drawGrips(m.gripsOf(item, measureText).map((g) => g.at));
+  }
+  if (marquee) {
+    const r = screenRect(marquee);
+    ctx.fillStyle = 'rgb(0 102 230 / 0.1)';
+    ctx.fillRect(r.x, r.y, r.width, r.height);
     ctx.strokeRect(r.x, r.y, r.width, r.height);
   }
-  drawGrips(m.gripsOf(item, measureText).map((g) => g.at));
 }
 
 function drawCrop(crop: Rect) {
@@ -370,7 +383,7 @@ function redo() {
   if (history.redo()) afterTimeTravel();
 }
 function afterTimeTravel() {
-  if (!selectedItem()) selected = null;
+  selected = new Set(selectedItems().map((i) => i.id));
   markDirty();
   if (fitted) fit();
   render();
@@ -381,16 +394,16 @@ const copy = () => shot && run(() => flush().then(() => api.copy(shot!.id)), '�
 // ---------- 設定
 function setTool(next: Tool) {
   finishText();
+  finishStyling();
   const cropping = tool === 'crop' || next === 'crop';
   tool = next;
-  selected = null;
+  choose(null);
   if (cropping) fit();
   render();
 }
 
 function select(id: number | null) {
-  if (selected === id) return requestDraw();
-  selected = id;
+  choose(id);
   render();
 }
 
@@ -409,7 +422,7 @@ function applyStyle(type: m.ItemType, patch: Style, final = true) {
   const scaled = Object.fromEntries(
     Object.entries(patch).map(([k, v]) => [k, LENGTHS.has(k) && typeof v === 'number' ? v * unit() : v]),
   );
-  const target = selected ?? typing?.id;
+  const target = selectedItem()?.id ?? typing?.id;
   const restyled = (i: m.Item) => {
     const next = { ...i, ...scaled } as m.Item;
     // 調整の途中で拡大元が端に寄っても、倍率を戻せば元の場所に戻るようにする
@@ -449,6 +462,15 @@ function renderInspector() {
 
 function buildInspector() {
   const item = selectedItem();
+  if (selected.size > 1) {
+    aside.replaceChildren(
+      el('h2', { textContent: `${selected.size} 個の注釈を選択中` }),
+      ...arrangementControls(),
+      ...selectionControls(),
+      el('p', { textContent: 'Shift を押しながらクリックすると、選択に追加したり外したりできます。' }),
+    );
+    return;
+  }
   const type = item?.type ?? (tool === 'select' || tool === 'crop' ? null : tool);
   aside.replaceChildren(el('h2', { textContent: toolName(type ?? tool) }));
   if (type) aside.append(...controls(type, item));
@@ -466,7 +488,8 @@ function buildInspector() {
     aside.append(el('div', { className: 'pair' }, reset, el('button', { className: 'primary', textContent: '完了', onclick: () => setTool('select') })));
   } else {
     aside.append(
-      el('p', { textContent: '文字や図形をクリックして選び、移動や大きさの変更をします。編集は自動で保存されます。' }),
+      el('p', { textContent: 'Shift ＋ クリック、またはドラッグで囲んで複数選択できます。編集は自動で保存されます。' }),
+      ...(copiedItems.length ? [el('button', { textContent: '注釈を貼り付け', onclick: () => paste(copiedItems) })] : []),
       el('button', {
         textContent: '編集をすべて取り消す',
         disabled: m.isEmpty(history.doc),
@@ -479,26 +502,45 @@ function buildInspector() {
       }),
     );
   }
-  if (item && !typing) {
-    const { id } = item;
-    const change = (f: (doc: m.Doc) => m.Doc) => () => {
-      const before = history.doc;
-      history.doc = f(before);
-      commit(before);
-    };
-    aside.append(placement(item));
-    if (item.type !== 'mosaic' && item.type !== 'spot') {
-      aside.append(
-        el(
-          'div',
-          { className: 'pair' },
-          el('button', { textContent: '一番手前へ', onclick: change((d) => m.reorder(d, id, 'front')) }),
-          el('button', { textContent: '一番奥へ', onclick: change((d) => m.reorder(d, id, 'back')) }),
-        ),
-      );
-    }
-    aside.append(el('button', { className: 'danger', textContent: '削除', onclick: removeSelected }));
+  if (item && !typing) aside.append(placement(item), ...selectionControls());
+}
+
+function changeSelection(change: (doc: m.Doc) => m.Doc) {
+  const before = history.doc;
+  history.doc = change(before);
+  commit(before);
+}
+
+function arrangementControls() {
+  const button = (mode: Alignment, label: string) => el('button', {
+    textContent: label,
+    disabled: selected.size < 3 && (mode === 'horizontal' || mode === 'vertical'),
+    onclick: () => changeSelection((d) => align(d, selected, mode, measureText)),
+  });
+  return [
+    el('div', { className: 'group' }, '位置をそろえる',
+      el('div', { className: 'align' },
+        button('left', '左'), button('center', '左右中央'), button('right', '右'),
+        button('top', '上'), button('middle', '上下中央'), button('bottom', '下'))),
+    el('div', { className: 'group' }, '間隔をそろえる',
+      el('div', { className: 'pair' }, button('horizontal', '横に等間隔'), button('vertical', '縦に等間隔'))),
+  ];
+}
+
+function selectionControls() {
+  const tools = [];
+  if (selectedItems().some((i) => i.type !== 'mosaic' && i.type !== 'spot')) {
+    tools.push(el('div', { className: 'pair' },
+      el('button', { textContent: '一番手前へ', onclick: () => changeSelection((d) => m.reorder(d, selected, 'front')) }),
+      el('button', { textContent: '一番奥へ', onclick: () => changeSelection((d) => m.reorder(d, selected, 'back')) })));
   }
+  tools.push(
+    el('div', { className: 'pair' },
+      el('button', { textContent: '複製', onclick: () => paste(selectedItems()) }),
+      el('button', { textContent: '注釈をコピー', onclick: copySelection })),
+    el('button', { className: 'danger', textContent: '削除', onclick: removeSelected }),
+  );
+  return tools;
 }
 
 /** 位置と大きさを数値で決める。単位は画像のピクセル */
@@ -911,10 +953,25 @@ function fontPicker(value: string, onPick: (font: string) => void): HTMLElement 
 }
 
 function removeSelected() {
-  if (selected === null) return;
+  if (!selected.size) return;
+  const remove = selected;
+  choose(null);
+  changeSelection((d) => ({ ...d, items: d.items.filter((i) => !remove.has(i.id)) }));
+}
+
+function copySelection() {
+  copiedItems = selectedItems();
+  say(`${copiedItems.length} 個の注釈をコピーしました。別の画像にも貼り付けられます`);
+}
+
+function paste(items: m.Item[]) {
+  if (!items.length || !source) return;
   const before = history.doc;
-  history.doc = m.removeItem(before, selected);
-  selected = null;
+  if (tool === 'crop') setTool('select');
+  tool = 'select';
+  const result = pasteItems(before, items, region(), 16 * unit(), measureText);
+  history.doc = result.doc;
+  selected = result.ids;
   commit(before);
 }
 
@@ -928,7 +985,7 @@ const typingItem = () => history.doc.items.find((i): i is m.TextItem => i.id ===
 
 function startText(item: m.TextItem, before: m.Doc) {
   typing = { id: item.id, before };
-  selected = item.id;
+  choose(item.id);
   textarea.value = item.text;
   stage.append(textarea);
   render();
@@ -990,7 +1047,7 @@ function finishText() {
   textarea.remove();
   if (!item?.text.trim()) {
     history.doc = m.removeItem(history.doc, id);
-    selected = null;
+    choose(null);
   }
   commit(before);
 }
@@ -1017,8 +1074,38 @@ function put(changed: m.Item) {
   history.doc = exists ? m.replaceItem(doc, item) : { ...doc, items: [...doc.items, item] };
 }
 
-function startMove(item: m.Item, from: Point, before: m.Doc) {
-  track((p) => put(m.translate(item, p.x - from.x, p.y - from.y)), before);
+function startMove(from: Point, before: m.Doc, duplicate = false) {
+  let origin = history.doc;
+  track((p, straight) => {
+    let [dx, dy] = [p.x - from.x, p.y - from.y];
+    if (duplicate) {
+      if (Math.hypot(dx, dy) * view.scale < 3) return;
+      const copy = pasteItems(origin, selectedItems(), region(), 0, measureText);
+      origin = copy.doc;
+      selected = copy.ids;
+      duplicate = false;
+    }
+    if (straight) {
+      if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+      else dx = 0;
+    }
+    history.doc = moveItems(origin, selected, dx, dy);
+  }, before);
+}
+
+function startMarquee(from: Point, extend: boolean) {
+  const initial = extend ? selected : new Set<number>();
+  selected = initial;
+  requestDraw();
+  drag = (p) => {
+    marquee = m.dragRect(from, p, false);
+    selected = new Set([...initial, ...enclosed(history.doc, marquee, measureText)]);
+    requestDraw();
+  };
+  endDrag = () => {
+    marquee = null;
+    render();
+  };
 }
 
 function startCrop(p: Point) {
@@ -1058,11 +1145,23 @@ function startCrop(p: Point) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !source) return;
+  if ((e.button !== 0 && e.button !== 1) || !source || drag) return;
   (document.activeElement as HTMLElement | null)?.blur();
   if (typing) return finishText();
   canvas.setPointerCapture(e.pointerId);
   const p = toImage(e);
+  if (panning || e.button === 1) {
+    e.preventDefault();
+    canvas.style.cursor = 'grabbing';
+    drag = (to) => {
+      view.x += (to.x - p.x) * view.scale;
+      view.y += (to.y - p.y) * view.scale;
+      fitted = false;
+      requestDraw();
+    };
+    endDrag = () => { canvas.style.cursor = panning ? 'grab' : 'default'; };
+    return;
+  }
   const before = history.doc;
   const tolerance = 6 / view.scale;
   if (tool === 'crop') return startCrop(p);
@@ -1074,13 +1173,18 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (tool === 'select') {
     const hit = m.itemAt(before, p, tolerance, measureText);
-    select(hit?.id ?? null);
-    if (hit) startMove(hit, p, before);
-    return;
+    if (!hit) return startMarquee(p, e.shiftKey);
+    if (e.shiftKey) {
+      if (selected.has(hit.id)) selected.delete(hit.id);
+      else selected.add(hit.id);
+      return render();
+    }
+    if (!selected.has(hit.id)) select(hit.id);
+    return startMove(p, before, e.altKey);
   }
   if (current && current.type === tool && m.hits(current, p, tolerance, measureText)) {
     if (m.isText(current)) return startText(current, before);
-    return startMove(current, p, before);
+    return startMove(p, before);
   }
   create(tool, p, before);
 });
@@ -1122,10 +1226,10 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
     const item = { ...base, x: from.x, y: from.y } as m.StepItem;
     put(item);
     select(id);
-    return startMove(item, from, before);
+    return startMove(from, before);
   }
   if (type === 'pen' || type === 'marker') {
-    selected = null;
+    choose(null);
     let points = [from];
     const draw = () => put({ ...base, points } as m.StrokeItem);
     draw();
@@ -1137,7 +1241,7 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
       draw();
     }, before);
   }
-  selected = null;
+  choose(null);
   if (type === 'loupe') {
     const item = { ...base, sx: from.x, sy: from.y, x: from.x, y: from.y } as m.LoupeItem;
     const r = region();
@@ -1150,7 +1254,7 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
     const x = inside(from.x + item.size * (right ? 0.9 : -0.9), r.x, r.width, item.size);
     const y = inside(from.y + half.height * (up ? -0.9 : 0.9), r.y, r.height, half.height);
     put({ ...item, x, y });
-    selected = id;
+    choose(id);
     requestDraw();
     return track((p) => {
       if (Math.hypot(p.x - from.x, p.y - from.y) * view.scale >= 6) put({ ...item, x: p.x, y: p.y });
@@ -1167,7 +1271,7 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
       } else put({ ...base, ...m.dragRect(from, p, square) } as m.Item);
     },
     before,
-    () => (selected = far ? id : null),
+    () => choose(far ? id : null),
   );
 }
 
@@ -1194,6 +1298,7 @@ const GRIP_CURSORS: Record<m.Grip, string> = {
   bend: 'pointer', source: 'move', tip: 'move',
 };
 function cursorAt(p: Point): string {
+  if (panning) return 'grab';
   const item = selectedItem();
   const grips = tool === 'crop' ? m.rectGrips(history.doc.crop ?? fullRect()) : item ? m.gripsOf(item, measureText) : [];
   const grip = grips.find((g) => near(g.at, p));
@@ -1224,39 +1329,40 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 addEventListener('keydown', (e) => {
-  if (e.isComposing) return;
+  if (e.isComposing || drag) return;
   // 数値や検索の入力中は、1 文字のショートカットや削除を効かせない
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'color') return;
   const command = e.metaKey || e.ctrlKey;
   const key = e.key.toLowerCase();
   const middle = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
   const arrow = ARROWS[e.key];
-  const item = selectedItem();
   if (command) {
     if (key === 'z') e.shiftKey ? redo() : undo();
     else if (key === 'y') redo();
+    else if (key === 'a') {
+      setTool('select');
+      selected = new Set(history.doc.items.map((i) => i.id));
+      render();
+    } else if (key === 'c' && e.shiftKey && selected.size) copySelection();
     else if (key === 'c') void copy();
+    else if (key === 'v' && copiedItems.length) paste(copiedItems);
     else if (key === 's') saveButton.click();
     else if (key === '0') fit();
     else if (key === '=' || key === '+' || key === ';') zoomAt(middle, 1.25);
     else if (key === '-') zoomAt(middle, 0.8);
-    else if (key === 'd' && item) {
-      const before = history.doc;
-      const id = m.nextId(before);
-      put({ ...m.translate(item, 16 * unit(), 16 * unit()), id });
-      selected = id;
-      commit(before);
-    } else return;
+    else if (key === 'd' && selected.size) paste(selectedItems());
+    else return;
+  } else if (key === ' ' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible'))) {
+    panning = true;
+    canvas.style.cursor = 'grab';
   } else if (key === 'escape') {
-    if (selected !== null) select(null);
+    if (selected.size) select(null);
     else setTool('select');
   } else if (key === 'enter' && tool === 'crop') setTool('select');
-  else if ((key === 'backspace' || key === 'delete') && item) removeSelected();
-  else if (arrow && item && !(e.target instanceof HTMLInputElement)) {
-    const before = history.doc;
+  else if ((key === 'backspace' || key === 'delete') && selected.size) removeSelected();
+  else if (arrow && selected.size && !(e.target instanceof HTMLInputElement)) {
     const step = (e.shiftKey ? 10 : 1) * unit();
-    put(m.translate(item, arrow[0] * step, arrow[1] * step));
-    commit(before);
+    changeSelection((d) => moveItems(d, selected, arrow[0] * step, arrow[1] * step));
   } else {
     const next = TOOLS.find(([, , letter]) => letter.toLowerCase() === key);
     if (!next || e.altKey) return;
@@ -1264,6 +1370,14 @@ addEventListener('keydown', (e) => {
   }
   e.preventDefault();
 });
+
+function releasePan() {
+  if (!panning) return;
+  panning = false;
+  if (!drag) canvas.style.cursor = 'default';
+}
+addEventListener('keyup', (e) => { if (e.key === ' ') releasePan(); });
+addEventListener('blur', releasePan);
 
 // ---------- 画像を開く
 async function refreshRecent() {
@@ -1300,7 +1414,7 @@ async function open(id: number) {
   source = sourceOf(image);
   history = new m.History(doc);
   tool = 'select';
-  selected = null;
+  choose(null);
   fit();
   render();
   await refreshRecent();

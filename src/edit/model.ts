@@ -211,11 +211,12 @@ export const replaceItem = (doc: Doc, item: Item): Doc => ({
 export const removeItem = (doc: Doc, id: number): Doc => ({ ...doc, items: doc.items.filter((i) => i.id !== id) });
 
 /** 重ね順を一番手前か一番奥に変える。番号の順序は置いた順のまま保つ */
-export function reorder(doc: Doc, id: number, to: 'front' | 'back'): Doc {
-  const item = doc.items.find((i) => i.id === id);
-  if (!item) return doc;
-  const rest = doc.items.filter((i) => i.id !== id);
-  return { ...doc, items: to === 'front' ? [...rest, item] : [item, ...rest] };
+export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: 'front' | 'back'): Doc {
+  const ids = typeof selection === 'number' ? new Set([selection]) : selection;
+  const chosen = doc.items.filter((i) => ids.has(i.id));
+  if (!chosen.length) return doc;
+  const rest = doc.items.filter((i) => !ids.has(i.id));
+  return { ...doc, items: to === 'front' ? [...rest, ...chosen] : [...chosen, ...rest] };
 }
 
 const KANA = [...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン'];
