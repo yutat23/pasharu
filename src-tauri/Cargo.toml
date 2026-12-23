@@ -9,6 +9,15 @@ rust-version = "1.93"
 name = "pasharu_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+webview-test = ["tauri/custom-protocol"]
+
+# macOS ではイベントループをプロセスのメインスレッドで実行する。
+[[test]]
+name = "webview"
+required-features = ["webview-test"]
+harness = false
+
 [dependencies]
 arboard = "3.7.0"
 chrono = "0.4.46"

@@ -1,5 +1,4 @@
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(webview_test)");
     println!("cargo:rerun-if-changed=src/recording/encoder.h");
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {
@@ -28,5 +27,12 @@ fn main() {
         }
         _ => {}
     }
-    tauri_build::build()
+    tauri_build::build();
+    // テストにもアプリと同じ Common Controls v6 のマニフェストをリンクする。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var_os("CARGO_FEATURE_WEBVIEW_TEST").is_some()
+    {
+        let out = std::env::var("OUT_DIR").unwrap();
+        println!("cargo:rustc-link-arg-tests={out}/resource.lib");
+    }
 }

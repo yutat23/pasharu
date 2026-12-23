@@ -1,4 +1,4 @@
-//! リリース用の画面を非表示の WebView2 で動かし、実際の IPC と SQLite を通して検証する。
+//! リリース用の画面を非表示の WebView で動かし、実際の IPC と SQLite を通して検証する。
 //! 通常の履歴、クリップボード、画面取得、グローバルショートカットは使わない。
 
 use std::{sync::mpsc, time::Duration};
@@ -36,9 +36,15 @@ addEventListener('DOMContentLoaded', async () => {
     await wait(() => !video.seeking && !query('#extract-frame').disabled, 'シーク');
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0);
-    const color = ctx.getImageData(20, 20, 1, 1).data;
+    let color;
+    await wait(() => {
+      ctx.drawImage(video, 0, 0);
+      color = ctx.getImageData(20, 20, 1, 1).data;
+      return color[3] === 255;
+    }, '復号 ' + [video.currentTime, video.readyState, video.videoWidth, video.videoHeight]);
     if (color[2] < 150 || color[0] > 100) throw Error('再生位置が不正 ' + color);
+    // 保存要求の直後にダイアログを閉じて、エディターを前面に出さない。
+    query('#extract-frame').click();
     query('#player .close').click();
     await report('ready');
   } catch (e) { await report(String(e)); }
@@ -92,9 +98,7 @@ addEventListener('DOMContentLoaded', async () => {
 });
 "#;
 
-#[test]
-#[ignore = "pnpm build の後に Windows で scripts/check-webview.ps1 を実行"]
-fn webview_fixture() -> Result<()> {
+pub fn run() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = store::Store::open(dir.path())?;
     let original = image::RgbaImage::from_pixel(640, 400, image::Rgba([224, 60, 10, 255]));
@@ -108,11 +112,14 @@ fn webview_fixture() -> Result<()> {
     let recording = clip(&store)?;
     let state = AppState::new(store);
     *lock(&state.editing) = Some(id);
+    #[cfg(windows)]
     let profile = dir.path().join("profile");
     let (tx, rx) = mpsc::channel();
-    let app = bridge(tauri::Builder::default().any_thread())
+    let app = bridge(tauri::Builder::default())
         .manage(state)
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let (event, wait) = mpsc::channel();
             app.listen("edit-test", move |e| {
                 let _ = event.send(e.payload().to_string());
@@ -150,6 +157,27 @@ fn webview_fixture() -> Result<()> {
                     if message != "ready" {
                         return Err(format!("録画の再生: {message}").into());
                     }
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let shots = state.store.list()?;
+                        if let Some(frame) = shots.iter().find(|shot| shot.id > recording) {
+                            let image = image::open(state.store.original_path(frame.id))?.to_rgba8();
+                            let color = image.get_pixel(20, 20).0;
+                            if image.dimensions() != (320, 180)
+                                || color[2] < 150
+                                || color[0] > 100
+                                || color[3] != 255
+                                || !frame.name.ends_with("00.00.01.500")
+                            {
+                                return Err(format!("切り出した画像が不正: {} {color:?}", frame.name).into());
+                            }
+                            break;
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            return Err("録画から静止画が保存されません".into());
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
                     // 再表示したときは古いタイマーを無効にする。隠れている編集画面は常に残す。
                     let short = Duration::from_millis(120);
                     idle::after(&handle, Group::Library, short);
@@ -171,23 +199,32 @@ fn webview_fixture() -> Result<()> {
                     }
                     Ok(())
                 })();
+                let code = match &result {
+                    Ok(()) => {
+                        println!("WebView: 編集と保存、録画の再生と切り出し、非表示画面の解放に成功");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("WebView: {e}");
+                        1
+                    }
+                };
                 let _ = tx.send(result);
-                handle.exit(0);
+                handle.exit(code);
             });
-            WebviewWindowBuilder::new(
-                app,
-                "library",
-                WebviewUrl::App(format!("index.html?recording={recording}").into()),
-            )
-            .visible(false)
-            .data_directory(profile.clone())
-            .initialization_script(PLAY)
-            .build()?;
-            WebviewWindowBuilder::new(app, "editor", WebviewUrl::App("editor.html".into()))
-                .visible(false)
-                .data_directory(profile)
-                .initialization_script(EDIT)
-                .build()?;
+            for (label, page, script) in [
+                ("library", format!("index.html?recording={recording}"), PLAY),
+                ("editor", "editor.html".into(), EDIT),
+            ] {
+                let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+                    .visible(false)
+                    .initialization_script(script);
+                #[cfg(windows)]
+                let builder = builder.data_directory(profile.clone());
+                #[cfg(target_os = "macos")]
+                let builder = builder.incognito(true);
+                builder.build()?;
+            }
             Ok(())
         })
         .build(tauri::generate_context!())?;

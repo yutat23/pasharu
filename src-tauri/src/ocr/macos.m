@@ -5,7 +5,7 @@ int32_t pasharu_ocr(const uint8_t *gray, uint32_t width, uint32_t height, int32_
     @autoreleasepool {
         CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
         CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, gray, (size_t)width * height, NULL);
-        CGImageRef image = CGImageCreate(width, height, 8, 8, width, space, kCGImageAlphaNone,
+        CGImageRef image = CGImageCreate(width, height, 8, 8, width, space, (CGBitmapInfo)kCGImageAlphaNone,
                                          provider, NULL, false, kCGRenderingIntentDefault);
         CGColorSpaceRelease(space);
         CGDataProviderRelease(provider);

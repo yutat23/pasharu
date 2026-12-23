@@ -11,9 +11,9 @@ mod scroll;
 mod store;
 mod update;
 mod windows;
-// WebView2 のテストをリンクするのは起動マニフェストも渡したときだけ。
-#[cfg(all(test, windows, not(dev), webview_test))]
-mod webview_test;
+#[cfg(feature = "webview-test")]
+#[doc(hidden)]
+pub mod webview_test;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};

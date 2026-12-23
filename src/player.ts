@@ -49,17 +49,28 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   };
   frame.onclick = async () => {
     video.pause();
+    video.controls = false;
+    const position = video.currentTime;
     saving = true;
     update();
     const canvas = el('canvas', { width: video.videoWidth, height: video.videoHeight });
     try {
-      const ctx = canvas.getContext('2d')!;
-      ctx.drawImage(video, 0, 0);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+      // WebKit では seeked 後も復号が間に合わず透明なことがある。録画には透明画素がない。
+      const deadline = performance.now() + 1500;
+      for (;;) {
+        if (!dialog.open) return;
+        if (video.seeking || video.currentTime !== position) throw Error('再生位置が変わりました。もう一度お試しください。');
+        ctx.drawImage(video, 0, 0);
+        if (ctx.getImageData(0, 0, 1, 1).data[3] === 255) break;
+        if (performance.now() > deadline) throw Error('この場面を読み取れませんでした。再生位置を変えてお試しください。');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const bytes = new Uint8Array(16 + data.byteLength);
       const header = new DataView(bytes.buffer);
       header.setBigInt64(0, BigInt(shot.id), true);
-      header.setBigUint64(8, BigInt(Math.min(durationMs, Math.round(video.currentTime * 1000))), true);
+      header.setBigUint64(8, BigInt(Math.min(durationMs, Math.round(position * 1000))), true);
       bytes.set(data, 16);
       const id = await api.extractFrame(bytes);
       if (!dialog.open) return;
@@ -70,6 +81,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
       saving = false;
       update();
     } finally {
+      video.controls = true;
       canvas.width = 0;
     }
   };
@@ -83,7 +95,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
     }
   };
   dialog.onkeydown = (e) => {
-    if (e.target === speed || e.target === video) return;
+    if (saving || e.target === speed || e.target === video) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       seek((e.shiftKey ? 5 : 0.1) * (e.key === 'ArrowLeft' ? -1 : 1));
