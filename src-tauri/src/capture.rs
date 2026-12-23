@@ -1,29 +1,42 @@
 //! 画面の取得と切り抜き。
 
 use image::RgbaImage;
-use serde::Deserialize;
-use xcap::Monitor;
+use serde::{Deserialize, Serialize};
+use xcap::{Monitor, Window};
 
 use crate::Result;
 
-/// 1 画面分の静止画。位置と大きさは OS の画面座標（macOS はポイント、Windows はピクセル）。
 pub struct Frame {
     pub image: RgbaImage,
+    pub display: Display,
+}
+
+/// OS の画面座標（macOS はポイント、Windows はピクセル）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub id: u32,
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
 }
 
-impl Frame {
+impl Display {
     pub fn contains(&self, (px, py): (f64, f64)) -> bool {
         let (x, y) = (f64::from(self.x), f64::from(self.y));
         px >= x && py >= y && px < x + f64::from(self.width) && py < y + f64::from(self.height)
     }
+
+    pub fn monitor(self) -> Result<Monitor> {
+        Monitor::all()?
+            .into_iter()
+            .find(|m| bounds(m).is_ok_and(|b| b == self))
+            .ok_or_else(|| "画面の構成が変わりました。範囲を選び直してください".into())
+    }
 }
 
 /// 画面に対する割合（0〜1）で表した範囲。表示倍率に左右されない。
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 pub struct Region {
     pub x: f64,
     pub y: f64,
@@ -42,20 +55,114 @@ pub fn capture_all() -> Result<Vec<Frame>> {
 /// 指定した位置を含む画面を撮る。見つからなければ最初の画面を使う。
 pub fn capture_at(point: (f64, f64)) -> Result<Frame> {
     let monitors = Monitor::all()?;
-    let hit = monitors.iter().find(|m| bounds(m).is_ok_and(|(x, y, w, h)| {
-        let (x, y) = (f64::from(x), f64::from(y));
-        point.0 >= x && point.1 >= y && point.0 < x + f64::from(w) && point.1 < y + f64::from(h)
-    }));
+    let hit = monitors
+        .iter()
+        .find(|m| bounds(m).is_ok_and(|b| b.contains(point)));
     grab(hit.or(monitors.first()).ok_or("画面が見つかりません")?)
 }
 
-fn bounds(m: &Monitor) -> Result<(i32, i32, u32, u32)> {
-    Ok((m.x()?, m.y()?, m.width()?, m.height()?))
+fn bounds(m: &Monitor) -> Result<Display> {
+    Ok(Display {
+        id: m.id()?,
+        x: m.x()?,
+        y: m.y()?,
+        width: m.width()?,
+        height: m.height()?,
+    })
 }
 
 fn grab(m: &Monitor) -> Result<Frame> {
-    let (x, y, width, height) = bounds(m)?;
-    Ok(Frame { image: m.capture_image()?, x, y, width, height })
+    Ok(Frame {
+        image: m.capture_image()?,
+        display: bounds(m)?,
+    })
+}
+
+/// 画像そのものは保持せず、画面の配置と倍率が変わっていないときだけ再撮影する。
+#[derive(Clone, Copy)]
+pub struct LastRegion {
+    pub display: Display,
+    pub pixels: (u32, u32),
+    pub region: Region,
+    pub edit: bool,
+}
+
+impl LastRegion {
+    pub fn repeat(self) -> Result<RgbaImage> {
+        let image = self.display.monitor()?.capture_image()?;
+        if image.dimensions() != self.pixels {
+            return Err("画面の解像度が変わりました。範囲を選び直してください".into());
+        }
+        crop(&image, self.region)
+    }
+}
+
+pub struct Target {
+    id: u32,
+    pid: u32,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl Target {
+    fn from_window(window: Window) -> Option<Self> {
+        let pid = window.pid().ok()?;
+        if pid == std::process::id() {
+            return None;
+        }
+        // macOS では Window::all が画面上にあるウィンドウだけを返す
+        #[cfg(not(target_os = "macos"))]
+        if window.is_minimized().ok()? {
+            return None;
+        }
+        let (width, height) = (window.width().ok()?, window.height().ok()?);
+        if width < 32 || height < 32 {
+            return None;
+        }
+        Some(Self {
+            id: window.id().ok()?,
+            pid,
+            x: window.x().ok()?,
+            y: window.y().ok()?,
+            width,
+            height,
+        })
+    }
+
+    /// 複数の画面をまたぐときは各画面に重なる部分だけを強調する。
+    pub fn highlight(&self, display: Display) -> Option<Region> {
+        let edge = |v: f64, max: u32| (v / f64::from(max)).clamp(0.0, 1.0);
+        let x = f64::from(self.x) - f64::from(display.x);
+        let y = f64::from(self.y) - f64::from(display.y);
+        let left = edge(x, display.width);
+        let top = edge(y, display.height);
+        let width = edge(x + f64::from(self.width), display.width) - left;
+        let height = edge(y + f64::from(self.height), display.height) - top;
+        (width > 0.0 && height > 0.0).then_some(Region {
+            x: left,
+            y: top,
+            width,
+            height,
+        })
+    }
+
+    pub fn capture(&self) -> Result<RgbaImage> {
+        let window = Window::all()?
+            .into_iter()
+            .find(|w| w.id().ok() == Some(self.id) && w.pid().ok() == Some(self.pid))
+            .ok_or("選んだウィンドウが見つかりません")?;
+        Ok(window.capture_image()?)
+    }
+}
+
+/// 手前から順に並ぶ。タイトルやウィンドウの内容は取得しない。
+pub fn targets() -> Result<Vec<Target>> {
+    Ok(Window::all()?
+        .into_iter()
+        .filter_map(Target::from_window)
+        .collect())
 }
 
 pub fn crop(image: &RgbaImage, r: Region) -> Result<RgbaImage> {
@@ -80,28 +187,99 @@ mod tests {
 
     #[test]
     fn 割合で指定した範囲を切り抜く() {
-        let out = crop(&sample(), Region { x: 0.25, y: 0.5, width: 0.5, height: 0.25 }).unwrap();
+        let out = crop(
+            &sample(),
+            Region {
+                x: 0.25,
+                y: 0.5,
+                width: 0.5,
+                height: 0.25,
+            },
+        )
+        .unwrap();
         assert_eq!(out.dimensions(), (100, 25));
         assert_eq!(out.get_pixel(0, 0), &Rgba([50, 50, 7, 255]));
     }
 
     #[test]
     fn 画面の外にはみ出した範囲は画面内に収める() {
-        let out = crop(&sample(), Region { x: -0.5, y: 0.9, width: 2.0, height: 1.0 }).unwrap();
+        let out = crop(
+            &sample(),
+            Region {
+                x: -0.5,
+                y: 0.9,
+                width: 2.0,
+                height: 1.0,
+            },
+        )
+        .unwrap();
         assert_eq!(out.dimensions(), (200, 10));
     }
 
     #[test]
     fn 空の範囲や不正な値はエラーにする() {
         for width in [0.0, -0.5, f64::NAN] {
-            assert!(crop(&sample(), Region { x: 0.5, y: 0.5, width, height: 0.5 }).is_err());
+            assert!(crop(
+                &sample(),
+                Region {
+                    x: 0.5,
+                    y: 0.5,
+                    width,
+                    height: 0.5
+                }
+            )
+            .is_err());
         }
     }
 
     #[test]
     fn 左や上に置いた画面でも位置を判定できる() {
-        let f = Frame { image: RgbaImage::new(1, 1), x: -1920, y: -200, width: 1920, height: 1080 };
+        let f = Display {
+            id: 1,
+            x: -1920,
+            y: -200,
+            width: 1920,
+            height: 1080,
+        };
         assert!(f.contains((-1.0, 0.0)));
         assert!(!f.contains((0.0, 0.0)));
+    }
+
+    #[test]
+    fn ウィンドウを各画面に重なる範囲だけ強調する() {
+        let display = Display {
+            id: 1,
+            x: -1000,
+            y: 0,
+            width: 1000,
+            height: 500,
+        };
+        let w = Target {
+            id: 1,
+            pid: 1,
+            x: -250,
+            y: -100,
+            width: 500,
+            height: 350,
+        };
+        assert_eq!(
+            w.highlight(display),
+            Some(Region {
+                x: 0.75,
+                y: 0.0,
+                width: 0.25,
+                height: 0.5
+            })
+        );
+        assert_eq!(
+            w.highlight(Display { x: 0, ..display }),
+            Some(Region {
+                x: 0.0,
+                y: 0.0,
+                width: 0.25,
+                height: 0.5
+            })
+        );
+        assert_eq!(w.highlight(Display { y: 500, ..display }), None);
     }
 }

@@ -27,6 +27,7 @@ pub struct Status {
     can_capture: bool,
     failed_shortcuts: Vec<String>,
     region_shortcut: &'static str,
+    can_repeat: bool,
     mac: bool,
 }
 
@@ -209,8 +210,8 @@ pub fn copy_text(value: String) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub fn start_capture(app: AppHandle) {
-    crate::perform(&app, Action::Region);
+pub fn start_capture(app: AppHandle, mode: Action) {
+    crate::launch(&app, mode, true);
 }
 
 #[tauri::command]
@@ -224,6 +225,7 @@ pub fn status(state: State<AppState>) -> Status {
         can_capture: platform::can_capture(),
         failed_shortcuts: lock(&state.failed_shortcuts).clone(),
         region_shortcut: SHORTCUTS[0],
+        can_repeat: lock(&state.last_region).is_some(),
         mac: cfg!(target_os = "macos"),
     }
 }
@@ -259,30 +261,55 @@ pub fn restart(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn overlay_session(state: State<AppState>) -> Option<u64> {
-    lock(&state.session).as_ref().filter(|s| !s.frames.is_empty()).map(|s| s.id)
+pub fn overlay_session(state: State<AppState>) -> Option<crate::Overlay> {
+    lock(&state.session).as_ref().filter(|s| !s.frames.is_empty()).map(|s| s.info)
+}
+
+#[tauri::command(async)]
+pub fn window_targets(state: State<AppState>, session: u64, index: usize) -> CommandResult<Vec<(usize, Region)>> {
+    let (display, targets) = {
+        let guard = lock(&state.session);
+        let current = guard.as_ref().filter(|s| s.info.id == session).ok_or("撮影は終了しました")?;
+        (current.frames.get(index).ok_or("画面が見つかりません")?.display, current.targets.clone())
+    };
+    let windows = targets.get_or_init(|| capture::targets().map_err(text)).as_ref().map_err(text)?;
+    Ok(windows.iter().enumerate().filter_map(|(i, w)| w.highlight(display).map(|r| (i, r))).collect())
 }
 
 #[tauri::command(async)]
 pub fn overlay_ready(window: WebviewWindow, state: State<AppState>, session: u64, index: usize) -> CommandResult<()> {
     let cursor = platform::cursor(window.app_handle());
     let focus = match lock(&state.session).as_ref() {
-        Some(s) if s.id == session => s.frames.get(index).is_some_and(|f| f.contains(cursor)),
+        Some(s) if s.info.id == session && index < s.frames.len() => s.frames[index].display.contains(cursor),
         // すでに中止されている
         _ => return Ok(()),
     };
-    windows::show_overlay(&window, focus).map_err(text)
+    windows::show_overlay(&window, focus).map_err(text)?;
+    if lock(&state.session).is_none() {
+        let _ = window.hide();
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
-pub fn finish_region(app: AppHandle, index: usize, region: Region) -> CommandResult<()> {
-    let Some(session) = crate::end_region(&app) else { return Ok(()) };
-    let result = session
-        .frames
-        .get(index)
-        .ok_or_else(|| "撮影した画面が見つかりません".into())
-        .and_then(|f| capture::crop(&f.image, region))
-        .and_then(|image| crate::finish_capture(&app, image));
+pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region, target: Option<usize>, edit: bool) -> CommandResult<()> {
+    let Some(current) = crate::end_region(&app, session) else { return Ok(()) };
+    let result = (|| -> crate::Result<_> {
+        let frame = current.frames.get(index).ok_or("撮影した画面が見つかりません")?;
+        if let Some(n) = target {
+            let target = current.targets.get().and_then(|r| r.as_ref().ok())
+                .and_then(|v| v.get(n)).ok_or("選んだウィンドウが見つかりません")?;
+            return target.capture();
+        }
+        let image = capture::crop(&frame.image, region)?;
+        *lock(&app.state::<AppState>().last_region) = Some(capture::LastRegion {
+            display: frame.display, pixels: frame.image.dimensions(), region, edit,
+        });
+        let _ = app.emit("status-changed", ());
+        Ok(image)
+    })();
+    drop(current);
+    let result = result.and_then(|image| crate::finish_capture(&app, image, edit));
     // 選択画面はもう閉じているので、エラーはダイアログで伝える
     if let Err(e) = result {
         crate::report(&app, &e);
@@ -291,8 +318,8 @@ pub fn finish_region(app: AppHandle, index: usize, region: Region) -> CommandRes
 }
 
 #[tauri::command(async)]
-pub fn cancel_region(app: AppHandle) {
-    crate::end_region(&app);
+pub fn cancel_region(app: AppHandle, session: u64) {
+    crate::cancel_region(&app, session);
 }
 
 #[tauri::command]

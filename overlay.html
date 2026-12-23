@@ -13,7 +13,12 @@
     <div id="selection" hidden></div>
     <div id="size" class="chip" hidden></div>
     <div id="loupe" hidden><canvas width="132" height="132"></canvas><div class="chip"><i></i><span></span></div></div>
-    <div id="bar"><button id="shoot" class="primary" disabled>撮影</button><button id="cancel">中止</button><span></span></div>
+    <div id="bar">
+      <button id="window" title="ウィンドウ選択を切り替え（Space）">ウィンドウ</button>
+      <button id="shoot" class="primary" disabled>撮影</button>
+      <button id="edit" title="コピーせずに編集（E）" disabled>撮影して編集</button>
+      <button id="cancel">中止</button><span></span>
+    </div>
     <script type="module" src="/src/overlay.ts"></script>
   </body>
 </html>

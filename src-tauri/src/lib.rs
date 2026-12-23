@@ -7,7 +7,7 @@ mod update;
 mod windows;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 
 use capture::Frame;
 use image::RgbaImage;
@@ -23,34 +23,48 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(target_os = "macos")]
-const SHORTCUTS: [&str; 3] = ["Alt+1", "Alt+3", "Alt+H"];
+const SHORTCUTS: [&str; 5] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+H"];
 // Windows の Alt+英数字はアプリのメニュー操作と重なるので避ける
 #[cfg(not(target_os = "macos"))]
-const SHORTCUTS: [&str; 3] = ["Ctrl+Alt+1", "Ctrl+Alt+3", "Ctrl+Alt+H"];
+const SHORTCUTS: [&str; 5] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+H"];
 
-#[derive(Debug, Clone, Copy)]
-enum Action {
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
     Region,
+    Window,
     Screen,
+    Repeat,
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 3] = [
+const ACTIONS: [(Action, &str, &str); 5] = [
     (Action::Region, "region", "範囲を撮影"),
+    (Action::Window, "window", "ウィンドウを撮影"),
     (Action::Screen, "screen", "全画面を撮影"),
+    (Action::Repeat, "repeat", "前回の範囲を撮影"),
     (Action::Library, "library", "履歴を開く"),
 ];
 
-/// 範囲選択の 1 回分。
-struct Session {
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Overlay {
     id: u64,
+    mode: Action,
+}
+
+/// 範囲選択の 1 回分。ウィンドウ一覧は最初に必要になったときだけ取得する。
+struct Session {
+    info: Overlay,
     frames: Vec<Arc<Frame>>,
+    targets: Arc<OnceLock<std::result::Result<Vec<capture::Target>, String>>>,
     previous_app: Option<i32>,
+    from_library: bool,
 }
 
 pub struct AppState {
     store: Store,
     session: Mutex<Option<Session>>,
+    last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
     preview: Mutex<Option<commands::Preview>>,
     failed_shortcuts: Mutex<Vec<String>>,
@@ -66,15 +80,33 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn perform(app: &AppHandle, action: Action) {
+    launch(app, action, false);
+}
+
+fn launch(app: &AppHandle, action: Action, from_library: bool) {
     let app = app.clone();
     // ウィンドウの作成を伴うので、メインスレッドの外で実行する（Windows での停止を防ぐ）
     std::thread::spawn(move || {
-        let result = match action {
-            Action::Region => start_region(&app),
-            Action::Screen => capture_screen(&app),
-            Action::Library => windows::show_library(&app),
-        };
+        let result = (|| {
+            if action == Action::Library {
+                return windows::show_library(&app);
+            }
+            if !ensure_access(&app)? {
+                return Ok(());
+            }
+            if from_library {
+                windows::hide_library(&app)?;
+            }
+            match action {
+                Action::Region | Action::Window => start_region(&app, action, from_library),
+                Action::Screen | Action::Repeat => capture_screen(&app, action),
+                Action::Library => unreachable!(),
+            }
+        })();
         if let Err(e) = result {
+            if from_library {
+                let _ = windows::show_library(&app);
+            }
             report(&app, &e);
         }
     });
@@ -100,89 +132,92 @@ fn ensure_access(app: &AppHandle) -> Result<bool> {
     Ok(false)
 }
 
-fn start_region(app: &AppHandle) -> Result<()> {
+fn start_region(app: &AppHandle, mode: Action, from_library: bool) -> Result<()> {
     let state = app.state::<AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
+    let info = Overlay { id, mode };
     {
         let mut session = lock(&state.session);
-        if session.is_some() {
+        if let Some(current) = session.as_ref().map(|s| s.info.id) {
             drop(session);
             // 選択中にもう一度押したら中止する
-            end_region(app);
+            cancel_region(app, current);
             return Ok(());
         }
-        *session = Some(Session { id, frames: vec![], previous_app: platform::frontmost_app() });
+        *session = Some(Session {
+            info, frames: vec![], targets: Arc::default(), previous_app: platform::frontmost_app(), from_library,
+        });
     }
 
     let result = (|| {
-        if !ensure_access(app)? {
-            return Ok(false);
-        }
         windows::hide_preview(app);
         let frames = capture::capture_all()?;
-        let places: Vec<_> = frames.iter().map(|f| (f.x, f.y, f.width, f.height)).collect();
+        let places: Vec<_> = frames.iter().map(|f| f.display).collect();
         match lock(&state.session).as_mut() {
-            Some(s) if s.id == id => s.frames = frames.into_iter().map(Arc::new).collect(),
-            _ => return Ok(true),
+            Some(s) if s.info.id == id => s.frames = frames.into_iter().map(Arc::new).collect(),
+            _ => return Ok(()),
         }
-        for (i, place) in places.into_iter().enumerate() {
-            windows::open_overlay(app, id, i, place)?;
-        }
-        Ok(true)
-    })();
-
-    // 失敗したときや、準備中に中止されたときは選択画面を残さない
-    let current = lock(&state.session).as_ref().map(|s| s.id);
-    match result {
-        Ok(true) if current == Some(id) => Ok(()),
-        Ok(true) => {
-            if current.is_none() {
-                windows::close_overlays(app);
+        for (i, d) in places.into_iter().enumerate() {
+            if !lock(&state.session).as_ref().is_some_and(|s| s.info.id == id) {
+                break;
             }
-            Ok(())
+            windows::open_overlay(app, info, i, (d.x, d.y, d.width, d.height))?;
         }
-        Ok(false) => {
-            lock(&state.session).take();
-            Ok(())
-        }
-        Err(e) => {
-            end_region(app);
-            Err(e)
-        }
+        Ok(())
+    })();
+    if result.is_err() {
+        end_region(app, id);
     }
+    result
 }
 
 /// 範囲選択を終え、撮影前に使っていたアプリへ戻す。
-fn end_region(app: &AppHandle) -> Option<Session> {
-    let session = lock(&app.state::<AppState>().session).take();
-    windows::close_overlays(app);
-    if let Some(pid) = session.as_ref().and_then(|s| s.previous_app) {
+fn end_region(app: &AppHandle, id: u64) -> Option<Session> {
+    let session = lock(&app.state::<AppState>().session).take_if(|s| s.info.id == id)?;
+    windows::close_overlays(app, id);
+    if let Some(pid) = session.previous_app {
         platform::activate_app(pid);
     }
-    session
+    Some(session)
 }
 
-fn capture_screen(app: &AppHandle) -> Result<()> {
-    if lock(&app.state::<AppState>().session).is_some() || !ensure_access(app)? {
+fn cancel_region(app: &AppHandle, id: u64) {
+    if end_region(app, id).is_some_and(|s| s.from_library) {
+        let _ = windows::show_library(app);
+    }
+}
+
+fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
+    let state = app.state::<AppState>();
+    if lock(&state.session).is_some() {
         return Ok(());
     }
     windows::hide_preview(app);
+    if action == Action::Repeat {
+        let last = lock(&state.last_region).ok_or("先に撮影する範囲を選んでください")?;
+        return finish_capture(app, last.repeat()?, last.edit);
+    }
     let frame = capture::capture_at(platform::cursor(app))?;
-    finish_capture(app, frame.image)
+    finish_capture(app, frame.image, false)
 }
 
 /// コピー、履歴への保存、プレビュー表示をまとめて行う。
-fn finish_capture(app: &AppHandle, image: RgbaImage) -> Result<()> {
-    let copied = copy_image(&image);
-    if let Err(e) = &copied {
+fn finish_capture(app: &AppHandle, image: RgbaImage, edit: bool) -> Result<()> {
+    // 直接編集するときは、隠す前の画像をクリップボードに入れない
+    let copied = (!edit).then(|| copy_image(&image));
+    if let Some(Err(e)) = &copied {
         eprintln!("pasharu: クリップボードにコピーできませんでした: {e}");
     }
     let now = chrono::Local::now();
     let name = now.format("%Y-%m-%d %H.%M.%S").to_string();
     let state = app.state::<AppState>();
     let shot = state.store.insert(&image, &name, now.timestamp_millis())?;
-    *lock(&state.preview) = Some(commands::Preview { shot, copied: copied.is_ok() });
     app.emit("shots-changed", ())?;
+    if edit {
+        *lock(&state.editing) = Some(shot.id);
+        return windows::show_editor(app);
+    }
+    *lock(&state.preview) = Some(commands::Preview { shot, copied: matches!(copied, Some(Ok(()))) });
     windows::open_preview(app)
 }
 
@@ -202,9 +237,11 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let state = app.state::<AppState>();
     let found = match (kind, number) {
         (Some("frame"), Some(n)) => {
+            let id = request.uri().query().and_then(|q| q.strip_prefix("session=")).and_then(|s| s.parse().ok());
             // PNG への変換中も、ほかの画面の読み込みや撮影の中止を待たせない
             let frame = lock(&state.session)
                 .as_ref()
+                .filter(|s| Some(s.info.id) == id)
                 .and_then(|s| s.frames.get(usize::try_from(n).ok()?))
                 .cloned();
             frame.and_then(|f| store::encode_png(&f.image).ok()).map(|b| ("image/png", b))
@@ -330,6 +367,7 @@ pub fn run() {
             commands::request_access,
             commands::restart,
             commands::overlay_session,
+            commands::window_targets,
             commands::overlay_ready,
             commands::finish_region,
             commands::cancel_region,
@@ -358,6 +396,7 @@ pub fn run() {
             app.manage(AppState {
                 store,
                 session: Mutex::default(),
+                last_region: Mutex::default(),
                 next_session: AtomicU64::new(1),
                 preview: Mutex::default(),
                 failed_shortcuts: Mutex::default(),

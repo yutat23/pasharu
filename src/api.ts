@@ -26,7 +26,14 @@ export interface Status {
   canCapture: boolean;
   failedShortcuts: string[];
   regionShortcut: string;
+  canRepeat: boolean;
   mac: boolean;
+}
+
+export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat';
+export interface Overlay {
+  id: number;
+  mode: CaptureMode;
 }
 
 export type UpdateStatus = {
@@ -73,14 +80,16 @@ export const api = {
   installUpdate: () => invoke<void>('install_update'),
   setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
-  startCapture: () => invoke<void>('start_capture'),
+  startCapture: (mode: CaptureMode = 'region') => invoke<void>('start_capture', { mode }),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),
   restart: () => invoke<void>('restart'),
-  overlaySession: () => invoke<number | null>('overlay_session'),
+  overlaySession: () => invoke<Overlay | null>('overlay_session'),
+  windowTargets: (session: number, index: number) => invoke<[number, Region][]>('window_targets', { session, index }),
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
-  finishRegion: (index: number, region: Region) => invoke<void>('finish_region', { index, region }),
-  cancelRegion: () => invoke<void>('cancel_region'),
+  finishRegion: (session: number, index: number, region: Region, target: number | null, edit: boolean) =>
+    invoke<void>('finish_region', { session, index, region, target, edit }),
+  cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),
   currentPreview: () => invoke<Preview | null>('current_preview'),
   previewReady: () => invoke<void>('preview_ready'),
   closePreview: () => invoke<void>('close_preview'),

@@ -17,6 +17,9 @@ body { background: #000; cursor: crosshair; }
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
 }
 #selection i::after { content: ''; position: absolute; inset: -6px; }
+body.windows, body.windows #selection { cursor: pointer; }
+body.windows #selection { border: 3px solid #4fb6ff; background: rgb(62 160 255 / 0.14); }
+body.windows #selection i { display: none; }
 #selection i[data-handle*='n'] { top: 0; }
 #selection i[data-handle*='s'] { bottom: 0; }
 #selection i[data-handle*='w'] { left: 0; }
@@ -46,3 +49,7 @@ body { background: #000; cursor: crosshair; }
   cursor: default;
 }
 #bar span { padding: 0 10px 0 4px; color: var(--sub); white-space: nowrap; }
+#bar button { flex: none; white-space: nowrap; }
+#bar button[aria-pressed='true'] { color: white; background: #245889; }
+#bar.above { bottom: auto; top: 40px; }
+@media (max-width: 680px) { #bar span { display: none; } }

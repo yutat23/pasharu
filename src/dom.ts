@@ -25,6 +25,11 @@ export const ICONS = {
   open: 'M3 18V6h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 12h18',
   paste: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6M9 16h4',
   keys: 'M2 6h20v13H2zM5 10h.1M8.5 10h.1M12 10h.1M15.5 10h.1M19 10h.1M6 14h.1M9 14h6M18 14h.1',
+  down: 'M6 9l6 6 6-6',
+  region: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 9h8v6H8z',
+  window: 'M3 4h18v16H3zM3 9h18M7 6.5h.2',
+  screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
+  repeat: 'M4 5v5h5M4 10a8 8 0 118 10',
 };
 
 type Child = Node | string;

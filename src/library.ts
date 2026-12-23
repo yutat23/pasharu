@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type Shot, type Status, type UpdateStatus } from './api';
+import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { filterShots, groupByDay, timeLabel, type View } from './shots';
 
@@ -24,12 +24,54 @@ search.setAttribute('aria-label', '履歴を検索');
 const notices = el('div');
 const grid = el('div', { id: 'grid' });
 const aside = el('aside');
+const modes: [CaptureMode, string, string][] = [
+  ['region', '範囲を撮影', '1'],
+  ['window', 'ウィンドウを撮影', '2'],
+  ['screen', '全画面を撮影', '3'],
+  ['repeat', '前回の範囲を撮影', '4'],
+];
+const menu = el('div', { className: 'capture-menu', hidden: true });
+const toggle = el('button', { className: 'primary', title: '撮影方法を選ぶ', onclick: () => setMenu(!!menu.hidden) }, icon('down'));
+toggle.setAttribute('aria-label', toggle.title);
+toggle.setAttribute('aria-expanded', 'false');
+const capture = el('div', { className: 'capture' },
+  el('button', { className: 'primary', title: '範囲を撮影', textContent: '撮影', onclick: () => shoot('region') }), toggle, menu);
+
+function shoot(mode: CaptureMode) {
+  setMenu(false);
+  void run(() => api.startCapture(mode));
+}
+
+function setMenu(open: boolean) {
+  toggle.setAttribute('aria-expanded', String(open));
+  menu.hidden = !open;
+  if (!open) return;
+  menu.replaceChildren(...modes.map(([mode, label, key]) => el('button', {
+    disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
+  }, icon(mode), label, el('kbd', { textContent: (status?.mac ? '⌥' : 'Ctrl+Alt+') + key }))));
+  menu.querySelector('button')?.focus();
+}
+addEventListener('pointerdown', (e) => { if (!menu.hidden && !capture.contains(e.target as Node)) setMenu(false); });
+capture.addEventListener('keydown', (e) => {
+  if (menu.hidden) return;
+  if (e.key === 'Escape') {
+    setMenu(false);
+    toggle.focus();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+  } else return;
+  e.stopPropagation();
+  e.preventDefault();
+});
+addEventListener('focusin', (e) => { if (!menu.hidden && !capture.contains(e.target as Node)) setMenu(false); });
 const header = el(
   'header',
   {},
   title,
   el('label', { className: 'search' }, icon('search'), search),
-  el('button', { className: 'primary', textContent: '撮影', onclick: () => run(api.startCapture) }),
+  capture,
 );
 header.dataset.tauriDragRegion = '';
 nav.dataset.tauriDragRegion = '';
@@ -358,7 +400,7 @@ search.addEventListener('input', () => {
 });
 
 addEventListener('keydown', (e) => {
-  if (e.isComposing) return;
+  if (e.isComposing || !menu.hidden) return;
   const command = e.metaKey || e.ctrlKey;
   if (command && e.key === 'f') {
     e.preventDefault();

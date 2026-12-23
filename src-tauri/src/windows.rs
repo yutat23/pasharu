@@ -27,6 +27,15 @@ pub fn show_library(app: &AppHandle) -> Result<()> {
     bring_to_front(&window)
 }
 
+pub fn hide_library(app: &AppHandle) -> Result<()> {
+    if let Some(window) = app.get_webview_window(LIBRARY) {
+        window.hide()?;
+        app.emit_to(LIBRARY, "library-visible", false)?;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 /// 編集画面を開く。対象の画像は `AppState::editing` に入れておく。
 pub fn show_editor(app: &AppHandle) -> Result<()> {
     let window = match app.get_webview_window(EDITOR) {
@@ -107,7 +116,7 @@ fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow> {
 /// 画像の準備が終わるまでは表示しない（`show_overlay` を参照）。
 pub fn open_overlay(
     app: &AppHandle,
-    session: u64,
+    session: crate::Overlay,
     index: usize,
     place: (i32, i32, u32, u32),
 ) -> Result<()> {
@@ -127,11 +136,11 @@ pub fn show_overlay(window: &WebviewWindow, focus: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn close_overlays(app: &AppHandle) {
+pub fn close_overlays(app: &AppHandle, session: u64) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(OVERLAY_PREFIX) {
             let _ = window.hide();
-            let _ = app.emit_to(label.as_str(), "overlay-end", ());
+            let _ = app.emit_to(label.as_str(), "overlay-end", session);
         }
     }
 }

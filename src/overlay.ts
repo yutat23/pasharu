@@ -1,5 +1,5 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl } from './api';
+import { api, find, imageUrl, type Overlay, type Region } from './api';
 import { HANDLES, between, isUsable, move, resize, type Handle, type Point, type Rect } from './selection';
 
 const index = Number(new URLSearchParams(location.search).get('index'));
@@ -14,6 +14,8 @@ const swatch = find('i', loupe);
 const colorText = find('span', loupe);
 const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
+const edit = find<HTMLButtonElement>('#edit');
+const mode = find<HTMLButtonElement>('#window');
 const hint = find('span', bar);
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
 
@@ -29,6 +31,10 @@ let rect: Rect | null = null;
 let drag: { from: Point; origin: Rect | null; handle: Handle | null } | null = null;
 let color = '';
 let session = 0;
+let picking = false;
+let targets: [number, Region][] | null = null;
+let target: number | null = null;
+let pointer: Point | null = null;
 /** 撮影か中止を伝えたあと、または待機中 */
 let done = true;
 
@@ -39,14 +45,20 @@ function render() {
   const visible = !!rect && (rect.width > 0 || rect.height > 0);
   dim.hidden = visible;
   box.hidden = size.hidden = !visible;
-  shoot.disabled = !isUsable(rect);
+  shoot.disabled = edit.disabled = !isUsable(rect);
   bar.hidden = !!drag;
-  hint.textContent = isUsable(rect) ? 'Enter で撮影　Esc で中止' : 'ドラッグで選択　Esc で中止';
+  mode.setAttribute('aria-pressed', String(picking));
+  document.body.classList.toggle('windows', picking);
+  bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
+  hint.textContent = picking
+    ? targets === null ? 'ウィンドウを確認中…' : targets.length ? 'クリックで撮影　Space で範囲選択' : '対象がありません　Space で範囲選択'
+    : isUsable(rect) ? 'Enter で撮影　E で編集　Esc で中止' : 'ドラッグで選択　Esc で中止';
   if (!rect) return;
   const { x, y, width, height } = rect;
   Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
-  const pixels = (v: number) => Math.round((v * shot.naturalWidth) / innerWidth);
-  size.textContent = `${pixels(width)} × ${pixels(height)}`;
+  const w = (v: number) => Math.round((v * shot.naturalWidth) / innerWidth);
+  const h = (v: number) => Math.round((v * shot.naturalHeight) / innerHeight);
+  size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
   size.style.left = `${Math.min(Math.max(x + width / 2, 60), innerWidth - 60)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
 }
@@ -77,26 +89,63 @@ function renderLoupe({ x, y }: Point) {
   loupe.style.transform = `translate(${left}px, ${top}px)`;
 }
 
-async function finish() {
+function highlight(p: Point) {
+  const x = p.x / innerWidth;
+  const y = p.y / innerHeight;
+  const hit = targets?.find(([, r]) => x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height);
+  if ((hit?.[0] ?? null) === target) return;
+  target = hit?.[0] ?? null;
+  const r = hit?.[1];
+  rect = r ? { x: r.x * innerWidth, y: r.y * innerHeight, width: r.width * innerWidth, height: r.height * innerHeight } : null;
+  render();
+}
+
+async function setPicking(on: boolean) {
+  if (drag || done) return;
+  picking = on;
+  target = rect = null;
+  loupe.hidden = true;
+  render();
+  if (!picking) return;
+  const id = session;
+  if (!targets) {
+    const list = await api.windowTargets(session, index).catch(() => []);
+    if (done || id !== session) return;
+    targets = list;
+    render();
+  }
+  if (picking && pointer) highlight(pointer);
+}
+
+function toggleMode() {
+  if (drag || done) return;
+  void emit('overlay-mode', { session, picking: !picking });
+}
+
+async function finish(toEditor = false) {
   if (done || !isUsable(rect)) return;
   done = true;
-  await api.finishRegion(index, {
+  await api.finishRegion(session, index, {
     x: rect.x / innerWidth,
     y: rect.y / innerHeight,
     width: rect.width / innerWidth,
     height: rect.height / innerHeight,
-  });
+  }, target, toEditor);
 }
 
 function cancel() {
   if (done) return;
   done = true;
-  void api.cancelRegion();
+  void api.cancelRegion(session);
 }
 
 addEventListener('pointerdown', (e) => {
   const target = e.target as Element;
-  if (e.button !== 0 || bar.contains(target)) return;
+  if (done || e.button !== 0 || bar.contains(target)) return;
+  if (picking) {
+    highlight(at(e));
+    return;
+  }
   const inside = box.contains(target);
   drag = {
     from: at(e),
@@ -106,12 +155,16 @@ addEventListener('pointerdown', (e) => {
   if (!inside) rect = null;
   document.body.setPointerCapture(e.pointerId);
   // 選択は全モニターで 1 つだけにする
-  void emit('selection-started', index);
+  void emit('selection-started', { session, index });
   render();
 });
 
 addEventListener('pointermove', (e) => {
+  if (done) return;
   const p = at(e);
+  if (picking && bar.contains(e.target as Element)) return;
+  pointer = p;
+  if (picking) return highlight(p);
   if (drag) {
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
@@ -134,6 +187,9 @@ addEventListener('pointerup', endDrag);
 addEventListener('pointercancel', endDrag);
 document.documentElement.addEventListener('pointerleave', () => (loupe.hidden = true));
 box.addEventListener('dblclick', () => void finish());
+addEventListener('click', (e) => {
+  if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey);
+});
 addEventListener('contextmenu', (e) => {
   e.preventDefault();
   cancel();
@@ -147,23 +203,38 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
+  if (done) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
-  else if (e.key === 'Enter' && document.activeElement?.id !== 'cancel') void finish();
-  else if (e.key.toLowerCase() === 'c' && color) {
+  else if (e.key === ' ') {
+    if (!e.repeat) toggleMode();
+  }
+  else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
+  else if (e.key.toLowerCase() === 'e') void finish(true);
+  else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
-  } else if (arrow && rect) {
+  } else if (!picking && arrow && rect) {
     const step = e.shiftKey ? 10 : 1;
-    rect = move(rect, arrow[0] * step, arrow[1] * step, bounds());
+    const dx = arrow[0] * step;
+    const dy = arrow[1] * step;
+    if (e.metaKey || e.ctrlKey) {
+      const next = resize(rect, 'se', dx, dy, bounds());
+      if (rect.width + dx >= 3 && rect.height + dy >= 3) rect = next;
+    } else rect = move(rect, dx, dy, bounds());
     render();
   } else return;
   e.preventDefault();
 });
 
 shoot.addEventListener('click', () => void finish());
+edit.addEventListener('click', () => void finish(true));
+mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
 find('#cancel').addEventListener('click', cancel);
-void listen<number>('selection-started', ({ payload }) => {
-  if (payload === index) return;
+void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
+  if (payload.session === session) void setPicking(payload.picking);
+});
+void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
+  if (payload.session !== session || payload.index === index) return;
   rect = null;
   loupe.hidden = true;
   render();
@@ -172,6 +243,8 @@ void listen<number>('selection-started', ({ payload }) => {
 function reset() {
   rect = null;
   drag = null;
+  picking = false;
+  targets = target = pointer = null;
   color = '';
   loupe.hidden = true;
   (document.activeElement as HTMLElement | null)?.blur();
@@ -179,15 +252,16 @@ function reset() {
 }
 
 /** このウィンドウは使い回すので、撮影のたびに状態を戻して新しい静止画を読み込む */
-async function begin(id: number) {
-  if (id === session) return;
+async function begin({ id, mode }: Overlay) {
+  if (id <= session) return;
   session = id;
   done = false;
   reset();
+  if (mode === 'window') void setPicking(true);
   shot.src = `${imageUrl('frame', index)}?session=${id}`;
   try {
     await shot.decode();
-    if (id === session) await api.overlayReady(id, index);
+    if (id === session && !done) await api.overlayReady(id, index);
   } catch (e) {
     // 読み込み中に中止されたか、次の撮影が始まった場合は何もしない
     if (id !== session || done) return;
@@ -197,8 +271,9 @@ async function begin(id: number) {
 }
 
 shot.crossOrigin = 'anonymous';
-await listen<number>('overlay-begin', ({ payload }) => void begin(payload));
-await listen('overlay-end', () => {
+await listen<Overlay>('overlay-begin', ({ payload }) => void begin(payload));
+await listen<number>('overlay-end', ({ payload }) => {
+  if (session !== payload) return;
   done = true;
   reset();
   // 大きな静止画をメモリに残さない
