@@ -11,6 +11,7 @@ export function clipRegions(screen: HTMLElement, size: Point, changed: () => voi
   const remove = el('button', { title: '選択した範囲を削除（Delete）', onclick: erase }, icon('trash'));
   const undo = el('button', { title: '範囲を元に戻す', onclick: restore }, icon('undo'));
   const controls = el('div', { className: 'clip-tools' }, crop, mask, hint, undo, remove);
+  screen.before(controls);
   screen.append(area);
   let regions: Regions = { crop: null, masks: [] };
   const past: Regions[] = [];

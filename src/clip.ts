@@ -70,7 +70,6 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     el('div', { className: 'clip-footer' }, warning, progress, cancel, done, gif, save));
   dialog.append(panel);
   const regions = clipRegions(screen, size, render);
-  screen.before(regions.controls);
 
   function current() {
     return Math.round(Math.max(0, Math.min(total, video.currentTime * 1000)));
