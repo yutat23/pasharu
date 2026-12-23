@@ -79,6 +79,10 @@ export interface Region {
 
 export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region };
 export type OcrLanguage = 'auto' | 'japanese' | 'english';
+export interface OcrLine {
+  text: string;
+  region: Region;
+}
 
 export type ImageInput = Pick<Shot, 'id' | 'editedAt'>;
 export type Transform =
@@ -113,7 +117,7 @@ export const api = {
   installUpdate: () => invoke<void>('install_update'),
   setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
-  recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<string>('recognize_text', { source, language }),
+  recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
   timerReady: () => invoke<void>('timer_ready'),
   status: () => invoke<Status>('status'),

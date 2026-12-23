@@ -18,12 +18,22 @@ int32_t pasharu_ocr(const uint8_t *gray, uint32_t width, uint32_t height, int32_
             VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
             NSError *error = nil;
             if (![handler performRequests:@[request] error:&error]) return error.code ?: -2;
-            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            NSMutableArray<NSDictionary *> *lines = [NSMutableArray array];
             for (VNRecognizedTextObservation *observation in request.results) {
                 NSString *line = [observation topCandidates:1].firstObject.string;
-                if (line.length) [lines addObject:line];
+                if (!line.length) continue;
+                // Vision の左下原点を編集画面の左上原点に変換する。
+                CGRect box = observation.boundingBox;
+                [lines addObject:@{@"text": line, @"region": @{
+                    @"x": @(CGRectGetMinX(box)), @"y": @(1.0 - CGRectGetMaxY(box)),
+                    @"width": @(box.size.width), @"height": @(box.size.height)
+                }}];
             }
-            *out = strdup([lines componentsJoinedByString:@"\n"].UTF8String);
+            NSData *data = [NSJSONSerialization dataWithJSONObject:lines options:0 error:&error];
+            if (!data) return error.code ?: -3;
+            NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (!json) return -3;
+            *out = strdup(json.UTF8String);
             return *out ? 0 : -3;
         } @catch (NSException *exception) {
             return -4;

@@ -7,8 +7,8 @@ use ::windows::Storage::Streams::DataWriter;
 use ::windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 use image::GrayImage;
 
-use super::OcrLanguage;
-use crate::Result;
+use super::{OcrLanguage, OcrLine};
+use crate::{capture::Region, Result};
 
 struct Apartment;
 
@@ -77,7 +77,7 @@ fn recognize(engine: &OcrEngine, bitmap: &SoftwareBitmap) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-pub fn read(gray: &GrayImage, language: OcrLanguage) -> Result<String> {
+pub fn read(gray: &GrayImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
     // UI スレッドを塞がず、このスレッドで作った WinRT オブジェクトを先に破棄する。
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
@@ -108,9 +108,17 @@ pub fn read(gray: &GrayImage, language: OcrLanguage) -> Result<String> {
             }
         }
     }
+    let (width, height) = (f64::from(gray.width()), f64::from(gray.height()));
     Ok(lines
         .into_iter()
-        .map(|line| line.text)
-        .collect::<Vec<_>>()
-        .join("\n"))
+        .map(|line| OcrLine {
+            text: line.text,
+            region: Region {
+                x: f64::from(line.bounds.X) / width,
+                y: f64::from(line.bounds.Y) / height,
+                width: f64::from(line.bounds.Width) / width,
+                height: f64::from(line.bounds.Height) / height,
+            },
+        })
+        .collect())
 }

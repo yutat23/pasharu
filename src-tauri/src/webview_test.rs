@@ -2,7 +2,7 @@
 //! 通常の履歴、クリップボード、画面取得、グローバルショートカットは使わない。
 
 use std::{sync::mpsc, time::Duration};
-use tauri::{Listener, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{
     bridge,
@@ -126,6 +126,72 @@ const CUT: &str = r#"
 })();
 "#;
 
+const MASK: &str = r#"
+(async () => {
+  const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+    event: 'edit-test', payload
+  });
+  const query = selector => document.querySelector(selector);
+  const wait = async test => {
+    const start = performance.now();
+    while (!test()) {
+      if (performance.now() - start > 45000) throw Error(document.body.innerText.slice(-240));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  try {
+    await wait(() => query('header small').textContent.includes('600 × 172'));
+    query('[data-tool="mosaic"]').click();
+    query('#hide-text').click();
+    await wait(() => query('#redact .results label'));
+    const row = [...document.querySelectorAll('#redact label')].find(e => e.textContent.includes('日本語'));
+    if (!row) throw Error('日本語の行が見つかりません');
+    row.querySelector('input').click();
+    await wait(() => query('#redact .primary:not(:disabled)'));
+    query('#redact .primary').click();
+    await report('masked');
+  } catch (e) { await report(String(e)); }
+})();
+"#;
+
+// OS の日本語認識が使える環境でのみ実行する。選ばなかった英語の行も全画素を比較する。
+fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
+    let state = handle.state::<AppState>();
+    let input = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr.png"))?.into_rgba8();
+    let id = state.store.insert(&input, "行の選択", 1)?.id;
+    *lock(&state.editing) = Some(id);
+    println!("WebView: 日本語を含むサンプルを開き、行を選択します");
+    handle.emit_to("editor", "editor-open", ())?;
+    handle
+        .get_webview_window("editor")
+        .ok_or("編集画面がありません")?
+        .eval(MASK)?;
+    let value = wait
+        .recv_timeout(Duration::from_secs(65))
+        .map_err(|_| "文字を塗りつぶせませんでした")?;
+    let message = serde_json::from_str::<String>(&value)?;
+    if message != "masked" {
+        return Err(format!("文字認識: {message}").into());
+    }
+    windows::save_editor(handle, Some(id))?;
+    let saved = state.store.edits(id)?.ok_or("塗りつぶしがありません")?;
+    if saved.contains("日本語") || saved.contains("Sample") {
+        return Err("認識した文字が履歴に残っています".into());
+    }
+    let output = image::open(state.store.output_path(id)?)?.to_rgba8();
+    if output.dimensions() != input.dimensions() {
+        return Err("塗りつぶし後の画像サイズが一致しません".into());
+    }
+    for (x, y, pixel) in input.enumerate_pixels() {
+        let result = output.get_pixel(x, y);
+        if (y < 90 && pixel.0[0] < 240 && result.0 != [29, 29, 31, 255]) || (y >= 90 && result != pixel) {
+            return Err(format!("塗りつぶしの範囲が不正 ({x}, {y}): {result:?}").into());
+        }
+    }
+    println!("WebView: 日本語の認識と塗りつぶし、選択しなかった英語の行の画素比較に成功");
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = store::Store::open(dir.path())?;
@@ -159,7 +225,9 @@ pub fn run() -> Result<()> {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let result = (|| -> Result<()> {
-                    let value = wait.recv_timeout(Duration::from_secs(25))?;
+                    let value = wait
+                        .recv_timeout(Duration::from_secs(25))
+                        .map_err(|_| "編集画面の起動がタイムアウトしました")?;
                     let message = serde_json::from_str::<String>(&value)?;
                     if message != "ready" {
                         return Err(message.into());
@@ -180,7 +248,9 @@ pub fn run() -> Result<()> {
                     if image::open(state.store.original_path(id))?.to_rgba8() != original {
                         return Err("元画像が変わりました".into());
                     }
-                    let value = playback.recv_timeout(Duration::from_secs(30))?;
+                    let value = playback
+                        .recv_timeout(Duration::from_secs(30))
+                        .map_err(|_| "再生がタイムアウトしました")?;
                     let message = serde_json::from_str::<String>(&value)?;
                     if message != "ready" {
                         return Err(format!("録画の再生: {message}").into());
@@ -210,7 +280,9 @@ pub fn run() -> Result<()> {
                         .get_webview_window("editor")
                         .ok_or("編集画面がありません")?
                         .eval(CUT)?;
-                    let value = wait.recv_timeout(Duration::from_secs(25))?;
+                    let value = wait
+                        .recv_timeout(Duration::from_secs(25))
+                        .map_err(|_| "中抜きがタイムアウトしました")?;
                     let message = serde_json::from_str::<String>(&value)?;
                     if message != "cut" {
                         return Err(format!("中抜き: {message}").into());
@@ -224,6 +296,9 @@ pub fn run() -> Result<()> {
                     let output = image::open(state.store.original_path(cut.id))?.to_rgba8();
                     if output.dimensions() != (320, 190) || output.get_pixel(95, 42).0 != [29, 29, 31, 255] {
                         return Err("加工後の塗りつぶしが一致しません".into());
+                    }
+                    if std::env::var_os("PASHARU_TEST_OCR").is_some() {
+                        check_mask(&handle, &wait)?;
                     }
                     // 再表示したときは古いタイマーを無効にする。隠れている編集画面は常に残す。
                     let short = Duration::from_millis(120);

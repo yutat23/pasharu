@@ -718,6 +718,10 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, cropping = false) {
   for (const item of doc.items) {
     if (!item.hidden && item.type !== 'spot' && item.type !== 'mosaic') isolated(ctx, () => drawItem(ctx, source, doc, item));
   }
+  // OCR は注釈やルーペも含めた画像を読む。元画像だけでなく仕上がりにも塗りを重ねる。
+  for (const item of doc.items) {
+    if (item.type === 'mosaic' && item.cover && item.mode === 'fill') isolated(ctx, () => drawMosaic(ctx, source, item));
+  }
   ctx.restore();
 }
 

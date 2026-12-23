@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as m from '../src/edit/model.ts';
 import { restyle } from '../src/edit/appearance.ts';
+import { redact } from '../src/edit/redact.ts';
 import { guideTargets } from '../src/edit/guides.ts';
 import { align, enclosed, moveItems, pasteItems, type Alignment } from '../src/edit/arrange.ts';
 
@@ -18,6 +19,38 @@ const arrow: m.ArrowItem = { id: 1, type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0,
   body: 'line', head: 'triangle', tail: 'none', headSize: 100, bend: 0, ...common };
 const doc = (...items: m.Item[]): m.Doc => ({ ...m.emptyDoc(), items });
 const labels = (d: m.Doc) => d.items.map((i) => m.stepLabel(d, i as m.StepItem));
+
+test('文字の塗りつぶしは余白、切り抜き、縮小を反映し、認識結果を保存しない', () => {
+  const full = { x: 0, y: 0, width: 800, height: 500 };
+  const base: m.Doc = { ...doc(step(8)), crop: { x: 100, y: 50, width: 360, height: 160 },
+    frame: { padding: 20, radius: 12, shadow: 30, color: '#fff', end: '' }, scale: 0.5 };
+  const line = { x: 0.25, y: 0.25, width: 0.5, height: 0.1, text: 'テスト' };
+  const next = redact(base, full, [line, { x: 0, y: 0, width: 0.01, height: 0.01 }]);
+  assert.equal(next.items.length, 2);
+  assert.equal(next.items[1]!.id, 9);
+  assert.deepEqual(m.boundsOf(next.items[1]!, measure), { x: 176, y: 76, width: 208, height: 28 });
+  assert.ok(!JSON.stringify(next).includes('テスト'));
+  assert.equal(redact(base, full, [{ ...line, height: NaN }]), base);
+});
+
+test('文字から追加した塗りは注釈の手前で選択でき、まとめて一度で取り消せる', () => {
+  const full = { x: 0, y: 0, width: 400, height: 200 };
+  const base = doc();
+  const next = redact(base, full, [
+    { x: 0.2, y: 0.2, width: 0.1, height: 0.1 },
+    { x: 0.6, y: 0.5, width: 0.4, height: 0.5 },
+  ]);
+  assert.equal(next.items.length, 2);
+  const overlap = doc(...next.items, { ...step(3), x: 100 });
+  assert.equal(m.itemAt(overlap, { x: 100, y: 50 }, 0, measure), next.items[0]);
+  const h = new m.History(base);
+  h.doc = next;
+  assert.ok(h.commit(base));
+  assert.ok(h.undo());
+  assert.equal(h.doc.items.length, 0);
+  assert.ok(h.redo());
+  assert.equal(h.doc.items.length, 2);
+});
 
 test('番号は途中を消すと詰まり、重ね順を変えても入れ替わらない', () => {
   const d = doc(step(1), step(2), step(3));

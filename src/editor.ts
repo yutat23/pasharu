@@ -10,6 +10,7 @@ import { frameControls } from './edit/frame-controls';
 import { layerList } from './edit/layers';
 import { restyle, type Style } from './edit/appearance';
 import { guideTargets, type Guides } from './edit/guides';
+import { redact } from './edit/redact';
 import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
@@ -74,7 +75,7 @@ const INITIAL: Record<m.ItemType, Style> = {
     zoom: 200, size: 160, aspect: 100, shape: 'ellipse', radius: 12, color: '#e5342b', borderWidth: 4,
     frame: true, link: true, smooth: true, shadow: true, opacity: 100,
   },
-  mosaic: { mode: 'pixel', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', shadow: false, opacity: 100 },
+  mosaic: { mode: 'pixel', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', cover: false, shadow: false, opacity: 100 },
   spot: { dim: 50, shape: 'rect', radius: 8, borderWidth: 0, borderColor: '#ffffff', shadow: false, opacity: 100 },
 };
 const STYLE_KEY = 'pasharu.styles.2';
@@ -166,12 +167,7 @@ const keysButton = el('button', { title: 'キーボードショートカット',
 const pinButton = el('button', { title: '最前面にピン留め', onclick: () => withSavedShot(api.pin, 'ピン留めしました') }, icon('pin'));
 const ocrButton = el('button', {
   title: '文字を抽出（OCR）',
-  onclick: () => run(async () => {
-    const id = shot?.id;
-    if (id === undefined) return;
-    await flush();
-    if (shot?.id === id) showOcr({ kind: 'shot', id });
-  }),
+  onclick: () => run(() => recognize(false)),
 }, icon('ocr'));
 for (const b of [undoButton, redoButton, saveButton, jpegButton, keysButton, pinButton, ocrButton]) b.setAttribute('aria-label', b.title);
 const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
@@ -458,6 +454,29 @@ function withSavedShot(action: (id: number) => Promise<unknown>, message: string
 }
 
 const copy = () => withSavedShot(api.copy, 'コピーしました');
+
+async function recognize(pickFirst: boolean) {
+  const id = shot?.id;
+  if (id === undefined) return;
+  await flush();
+  const before = history.doc;
+  const [{ showLinePicker }, shots] = await Promise.all([import('./edit/line-picker'), api.listShots(id)]);
+  const current = shots.find((s) => s.id === id);
+  if (!current || shot?.id !== id || history.doc !== before) return;
+  showOcr({ kind: 'shot', id }, undefined, (lines, close) => {
+    showLinePicker(imageUrl('image', id, current.editedAt), lines, (regions) => {
+      close();
+      if (shot?.id !== id || history.doc !== before) return say('画像が変更されました。もう一度お試しください');
+      const next = redact(before, fullRect(), regions);
+      if (next === before) return say('隠す範囲を確認してください');
+      setTool('select');
+      history.doc = next;
+      selected = new Set(next.items.slice(before.items.length).map((i) => i.id));
+      commit(before);
+      say('塗りつぶした範囲を確認してください');
+    });
+  }, pickFirst);
+}
 
 async function transform() {
   const id = shot?.id;
@@ -974,6 +993,8 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
       return [
         segments('隠し方', 'mode', [['pixel', 'モザイク'], ['blur', 'ぼかし'], ['fill', '塗り']]),
         current.mode === 'fill' ? swatches('色', 'color') : slider('粗さ', 'strength', 4, 80),
+        ...(current.mode === 'fill' ? [toggle('注釈の上まで隠す', 'cover')] : []),
+        el('button', { id: 'hide-text', textContent: '文字を選んで隠す…', onclick: () => run(() => recognize(true)) }),
         details(...areaShape()),
         note('パスワードなど大事な情報は「塗り」で隠すと確実です。元の画像は、このパソコンの履歴には残ります。'),
       ];
@@ -1627,6 +1648,8 @@ async function open(id: number) {
   const next = shots.find((s) => s.id === id);
   if (!next) throw new Error('画像が見つかりません');
   document.querySelector<HTMLDialogElement>('#transform[open]')?.close();
+  document.querySelector<HTMLDialogElement>('#redact[open]')?.close();
+  document.querySelector<HTMLDialogElement>('dialog.ocr[open]')?.close();
   refreshing++;
   shot = next;
   source = sourceOf(image);

@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 
 use image::{GrayImage, RgbaImage};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 
 use crate::{
@@ -36,12 +36,19 @@ pub enum OcrSource {
     },
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct OcrLine {
+    text: String,
+    /// 認識した画像の左上を基準にした割合。縮小・拡大後の座標をそのまま使える。
+    region: Region,
+}
+
 #[tauri::command]
 pub async fn recognize_text(
     window: WebviewWindow,
     source: OcrSource,
     language: OcrLanguage,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Vec<OcrLine>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         recognize(&window, source, language).map_err(|e| e.to_string())
     })
@@ -49,7 +56,7 @@ pub async fn recognize_text(
     .map_err(|e| e.to_string())?
 }
 
-fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -> Result<String> {
+fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -> Result<Vec<OcrLine>> {
     static BUSY: Mutex<()> = Mutex::new(());
     let _guard = BUSY
         .try_lock()
@@ -77,8 +84,12 @@ fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -
             capture::crop(&frame.image, region)?
         }
     };
-    let text = read(&prepare(image), language)?;
-    Ok(clean(&text))
+    let mut lines = read(&prepare(image), language)?;
+    for line in &mut lines {
+        line.text = clean(&line.text);
+    }
+    lines.retain(|line| !line.text.is_empty());
+    Ok(lines)
 }
 
 /// 透明な画素の裏にある文字を読まない。RGBA の領域をそのままグレースケールに使う。
@@ -131,7 +142,7 @@ fn clean(text: &str) -> String {
 use self::windows::read;
 
 #[cfg(target_os = "macos")]
-fn read(gray: &GrayImage, language: OcrLanguage) -> Result<String> {
+fn read(gray: &GrayImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
     use std::ffi::{c_char, CStr};
     extern "C" {
         fn pasharu_ocr(gray: *const u8, width: u32, height: u32, language: i32, out: *mut *mut c_char)
@@ -152,13 +163,13 @@ fn read(gray: &GrayImage, language: OcrLanguage) -> Result<String> {
     if status != 0 || result.is_null() {
         return Err(format!("文字を読み取れませんでした（Vision {status}）").into());
     }
-    let text = unsafe { CStr::from_ptr(result) }.to_string_lossy().into_owned();
+    let lines = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes());
     unsafe { pasharu_ocr_free(result) };
-    Ok(text)
+    Ok(lines?)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read(_: &GrayImage, _: OcrLanguage) -> Result<String> {
+fn read(_: &GrayImage, _: OcrLanguage) -> Result<Vec<OcrLine>> {
     Err("文字認識には macOS または Windows が必要です".into())
 }
 
@@ -191,7 +202,12 @@ mod tests {
         let input = image::load_from_memory(include_bytes!("../../../tests/fixtures/ocr.png"))?.into_rgba8();
         let gray = prepare(input);
         for language in [OcrLanguage::Auto, OcrLanguage::Japanese, OcrLanguage::English] {
-            let text = clean(&read(&gray, language)?);
+            let lines = read(&gray, language)?;
+            let text = lines
+                .iter()
+                .map(|line| clean(&line.text))
+                .collect::<Vec<_>>()
+                .join("\n");
             println!("{text}");
             let compact = text.split_whitespace().collect::<String>();
             if !matches!(language, OcrLanguage::Japanese) {
@@ -201,6 +217,16 @@ mod tests {
                 assert!(compact.contains("日本語"));
             }
             assert!(compact.contains("12345"));
+            for (needle, center) in [("日本語", 50. / 172.), ("12345", 115. / 172.)] {
+                let found = lines.iter().find(|line| clean(&line.text).contains(needle));
+                if let Some(line) = found {
+                    let rect = line.region;
+                    assert!(rect.y <= center && rect.y + rect.height >= center, "{rect:?}");
+                    assert!(rect.width > 0.05 && rect.height > 0.05 && rect.height < 0.45);
+                } else if matches!(language, OcrLanguage::Auto) {
+                    panic!("自動認識の範囲が見つかりません: {needle}");
+                }
+            }
         }
         Ok(())
     }

@@ -107,6 +107,8 @@ interface Area extends Rect {
 }
 export interface MosaicItem extends Base, Area {
   type: 'mosaic';
+  /** 文字認識で追加した塗りなど、注釈の上まで隠すもの。 */
+  cover?: boolean;
   mode: 'pixel' | 'blur' | 'fill';
   strength: number;
   color: string;
@@ -220,7 +222,7 @@ export const removeItem = (doc: Doc, id: number): Doc => ({ ...doc, items: doc.i
 
 /** 塗りで隠した場所を後から重ねたぼかしで上書きしない。 */
 export function layer(item: Item): number {
-  if (item.type === 'mosaic') return item.mode === 'fill' ? 1 : 0;
+  if (item.type === 'mosaic') return item.mode === 'fill' ? (item.cover ? 4 : 1) : 0;
   return item.type === 'spot' ? 2 : 3;
 }
 
@@ -456,14 +458,14 @@ function insidePolygon(p: Point, corners: Point[]): boolean {
   return result;
 }
 
-/** 手前にあるものを優先して探す。モザイクと強調は必ず奥に描くので、最後に見る */
+/** 手前にあるものを優先して探す。注釈の上を塗りつぶした場合はその塗りが最優先。 */
 export function itemAt(doc: Doc, p: Point, tolerance: number, measure: Measure): Item | null {
   let found: Item | null = null;
   for (let index = doc.items.length - 1; index >= 0; index--) {
     const item = doc.items[index]!;
     if (!editable(item) || (found && layer(found) >= layer(item))) continue;
     if (!hits(item, p, tolerance, measure)) continue;
-    if (layer(item) === 3) return item;
+    if (layer(item) === 4) return item;
     found = item;
   }
   return found;
