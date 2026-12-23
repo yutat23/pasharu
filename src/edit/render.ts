@@ -399,6 +399,38 @@ function drawStep(ctx: Ctx, doc: Doc, item: m.StepItem) {
   };
   if (item.border > 0) plate(r, item.borderColor);
   plate(r * (1 - item.border / 100), item.color);
+  if (item.stamp === 'check' || item.stamp === 'cross' || item.stamp === 'star') {
+    // 記号は OS ごとの絵文字フォントの影響を受けないように線と面で描く。
+    const radius = r * (1 - item.border / 100);
+    ctx.translate(item.x, item.y);
+    ctx.scale(radius, radius);
+    ctx.beginPath();
+    if (item.stamp === 'star') {
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI / 5;
+        const d = i % 2 === 0 ? 0.75 : 0.34;
+        ctx.lineTo(Math.sin(a) * d, 0.04 - Math.cos(a) * d);
+      }
+      ctx.fillStyle = item.textColor;
+      ctx.fill();
+    } else {
+      ctx.lineWidth = 0.22;
+      ctx.strokeStyle = item.textColor;
+      ctx.lineCap = ctx.lineJoin = 'round';
+      if (item.stamp === 'check') {
+        ctx.moveTo(-0.52, 0);
+        ctx.lineTo(-0.13, 0.39);
+        ctx.lineTo(0.53, -0.39);
+      } else {
+        ctx.moveTo(-0.4, -0.4);
+        ctx.lineTo(0.4, 0.4);
+        ctx.moveTo(-0.4, 0.4);
+        ctx.lineTo(0.4, -0.4);
+      }
+      ctx.stroke();
+    }
+    return;
+  }
   const text = m.stepLabel(doc, item);
   ctx.fillStyle = item.textColor;
   ctx.font = `700 ${r * (text.length > 2 ? 0.62 : text.length > 1 ? 0.8 : 1)}px ${SYSTEM_FONT}`;

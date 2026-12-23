@@ -26,7 +26,7 @@ const TOOLS: [Tool, string, string][] = [
   ['shape', '図形', 'R'],
   ['pen', 'ペン', 'P'],
   ['marker', 'マーカー', 'H'],
-  ['step', '番号', 'N'],
+  ['step', '番号・スタンプ', 'N'],
   ['loupe', 'ルーペ', 'L'],
   ['mosaic', 'モザイク', 'M'],
   ['spot', '強調', 'S'],
@@ -67,7 +67,7 @@ const INITIAL: Record<m.ItemType, Style> = {
   pen: { color: '#e5342b', width: 5, ...LINE, shadow: false, opacity: 100 },
   marker: { color: '#ffcc00', width: 20, cap: 'round', opacity: 45, shadow: false },
   step: {
-    color: '#e5342b', textColor: '#ffffff', size: 34, shape: 'circle', label: 'number', start: 1,
+    color: '#e5342b', textColor: '#ffffff', size: 34, shape: 'circle', label: 'number', stamp: 'number', start: 1,
     border: 16, borderColor: '#ffffff', shadow: true, opacity: 100,
   },
   loupe: {
@@ -728,12 +728,13 @@ function cropControls(): HTMLElement[] {
 
 let batchOpen = true;
 function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed = false): HTMLElement[] {
-  const varies = (key: string) => !!batch?.some((i) => Reflect.get(i, key) !== Reflect.get(batch[0]!, key));
+  const valueOf = (i: m.Item, key: string) => key === 'stamp' && i.type === 'step' ? i.stamp ?? 'number' : Reflect.get(i, key);
+  const varies = (key: string) => !!batch?.some((i) => valueOf(i, key) !== valueOf(batch[0]!, key));
   const caption = (label: string, key: string) => varies(key) ? label + '（混在）' : label;
   const current: Style = item
     ? (Object.fromEntries(
         Object.keys(styles[type]).map((k) => {
-          const v = (item as unknown as Style)[k]!;
+          const v = valueOf(item, k);
           return [k, LENGTHS.has(k) && typeof v === 'number' ? Math.round(v / unit()) : v];
         }),
       ) as Style)
@@ -930,14 +931,16 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
         slider('濃さ', 'opacity', 10, 100, '%'),
         details(segments('端の形', 'cap', [['round', '丸'], ['square', '四角']])),
       ];
-    case 'step':
+    case 'step': {
+      const numbered = current.stamp === 'number' && !varies('stamp');
       return [
-        segments('番号の種類', 'label', [['number', '1 2 3'], ['alphabet', 'A B C'], ['kana', 'ア イ ウ']]),
+        segments('スタンプ', 'stamp', [['number', '連番'], ...Object.entries(m.MARKS)]),
+        ...(numbered ? [segments('番号の種類', 'label', [['number', '1 2 3'], ['alphabet', 'A B C'], ['kana', 'ア イ ウ']])] : []),
         swatches('色', 'color', (c): Style =>
           current.textColor === m.readableOn(String(current.color)) ? { textColor: m.readableOn(c) } : {},
         ),
         slider('大きさ', 'size', 16, 160),
-        slider('最初の番号', 'start', 1, 99),
+        ...(numbered ? [slider('最初の番号', 'start', 1, 99)] : []),
         details(
           segments('形', 'shape', [['circle', '丸'], ['square', '四角']]),
           swatches('文字の色', 'textColor'),
@@ -946,8 +949,10 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
           shadow(),
           opacity(),
         ),
-        note('クリックした順に番号が付きます。種類と最初の番号は、画像の中のすべての番号に反映されます。'),
+        note(numbered ? 'クリックした順に番号が付きます。種類と最初の番号は、画像の中のすべての番号に反映されます。'
+          : '記号は連番に数えません。N キーで連番に戻れます。'),
       ];
+    }
     case 'loupe':
       return [
         slider('倍率', 'zoom', 110, 800, '%'),
@@ -1371,6 +1376,8 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
   }
   if (type === 'step') {
     const item = { ...base, x: from.x, y: from.y } as m.StepItem;
+    const series = before.items.find((i) => i.type === 'step');
+    if (series) Object.assign(item, { label: series.label, start: series.start });
     put(item);
     select(id);
     return startMove(from, before);
@@ -1485,7 +1492,7 @@ function showKeys() {
       el('h2', { textContent: 'キーボードショートカット' }),
       el('button', { textContent: '閉じる', onclick: () => dialog.close() })),
     el('div', { className: 'shortcuts' },
-      list('道具', TOOLS.map(([, name, key]) => [name, key])),
+      list('道具', [...TOOLS.map(([, name, key]) => [name, key]), ['チェックスタンプ', 'X']]),
       list('編集と表示', [
         ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
         ['注釈の一覧', 'Q'], ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
@@ -1541,6 +1548,10 @@ addEventListener('keydown', (e) => {
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
   else if (key === 'q') layers.toggle();
+  else if ((key === 'n' || key === 'x') && !e.altKey) {
+    styles.step.stamp = key === 'n' ? 'number' : 'check';
+    setTool('step');
+  }
   else if (key === 'k' && !e.altKey) void run(transform);
   else if (key === 'g') toggleGuides();
   else if ((key === '[' || key === ']') && selected.size) {

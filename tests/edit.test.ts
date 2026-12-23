@@ -106,6 +106,14 @@ test('細かい設定がなかった版の編集を、同じ見た目で引き�
 test('番号は途中から始められる', () => {
   assert.deepEqual(labels(doc({ ...step(1), start: 5 }, { ...step(2), start: 5 })), ['5', '6']);
 });
+test('記号を追加・複製しても連番が飛ばず、以前の番号データも使える', () => {
+  const d = doc(step(1, 'alphabet'), { ...step(2), stamp: 'check' }, step(3, 'alphabet'), { ...step(4), stamp: 'star' });
+  assert.deepEqual(labels(m.parseDoc(JSON.stringify(d))), ['A', '✓', 'B', '★']);
+  const copy = pasteItems(d, [d.items[1]!, d.items[2]!], { x: 0, y: 0, width: 800, height: 600 }, 15, measure);
+  assert.deepEqual(labels(copy.doc), ['A', '✓', 'B', '★', '✓', 'C']);
+  const next = restyle(copy.doc, new Set([1, 4]), 'step', { stamp: 'cross' }, { width: 800, height: 600 });
+  assert.deepEqual(labels(next), ['×', '✓', 'A', '×', '✓', 'B']);
+});
 test('矢印は真ん中のつまみで曲げられ、曲がった線の上で選べる', () => {
   const bent = m.dragGrip(arrow, 'bend', { x: 50, y: 0 }, { x: 50, y: -30 }, false, measure) as m.ArrowItem;
   assert.equal(bent.bend, 30);

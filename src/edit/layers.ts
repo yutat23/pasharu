@@ -1,5 +1,5 @@
 import { el, icon } from '../dom';
-import { editable, isText, layer, rulerLabel, stepLabel, type Doc, type Item, type ItemType } from './model';
+import { editable, isText, layer, numbered, rulerLabel, stepLabel, type Doc, type Item, type ItemType } from './model';
 
 type Action = 'select' | 'extend' | 'lock' | 'hide';
 
@@ -31,7 +31,7 @@ export function layerList(recent: HTMLElement, name: (type: ItemType) => string,
   function row(item: Item) {
     const { id, type } = item;
     const label = isText(item) ? item.text.trim().split('\n')[0] || name(type)
-      : type === 'step' && !item.hidden ? '番号 ' + stepLabel(doc, item)
+      : type === 'step' && !item.hidden ? (numbered(item) ? '番号 ' : 'スタンプ ') + stepLabel(doc, item)
       : type === 'ruler' ? rulerLabel(item)
       : type === 'mosaic' ? { fill: '塗り', pixel: 'モザイク', blur: 'ぼかし' }[item.mode]
       : name(type);

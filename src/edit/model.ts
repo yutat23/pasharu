@@ -96,6 +96,8 @@ export interface StepItem extends Base {
   border: number;
   borderColor: string;
   label: 'number' | 'alphabet' | 'kana';
+  /** 従来の画像と未指定時は連番。記号は連番に数えない。 */
+  stamp?: 'number' | 'check' | 'cross' | 'warning' | 'question' | 'star';
   /** 最初の番号 */
   start: number;
 }
@@ -250,10 +252,16 @@ export function reorder(doc: Doc, selection: number | ReadonlySet<number>, to: '
 }
 
 const KANA = [...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン'];
+export const MARKS = { check: '✓', cross: '×', warning: '!', question: '?', star: '★' };
+export const numbered = (item: StepItem) => !item.stamp || item.stamp === 'number';
 
 /** 番号スタンプの表示。番号は保存せず、置いた順（ID の順）から毎回求める */
 export function stepLabel(doc: Doc, item: StepItem): string {
-  const order = doc.items.filter((i) => i.type === 'step' && !i.hidden && i.id <= item.id).length + item.start - 1;
+  if (item.stamp && item.stamp !== 'number') return MARKS[item.stamp];
+  let order = item.start - 1;
+  for (const i of doc.items) {
+    if (i.type === 'step' && numbered(i) && !i.hidden && i.id <= item.id) order++;
+  }
   if (item.label === 'number') return String(order);
   if (item.label === 'kana') return KANA[(order - 1) % KANA.length] ?? String(order);
   let n = order;
