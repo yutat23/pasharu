@@ -3,6 +3,8 @@
 #[cfg(any(target_os = "macos", windows))]
 pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
+mod resize;
+#[cfg(any(target_os = "macos", windows))]
 mod stream;
 #[cfg(any(target_os = "macos", windows))]
 mod worker;

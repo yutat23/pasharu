@@ -135,7 +135,7 @@ pub fn record(
         if instruction(commands) == Some(Control::Stop) {
             break;
         }
-        let pool = FrameBufferPool::new(2);
+        let pool = spec.output_pool();
         let result = Source::open(spec, pool.clone())
             .and_then(|mut source| segment(&mut movie, || source.next_frame(), &pool, commands, &mut notify));
         drop(pool);

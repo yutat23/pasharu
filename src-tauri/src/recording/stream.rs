@@ -66,6 +66,20 @@ impl Spec {
             limit: limit_seconds.map(Duration::from_secs),
         })
     }
+
+    pub fn output_pool(self) -> FrameBufferPool {
+        let (w, h) = self.size;
+        let size = (self.area.width, self.area.height);
+        let capacity = if size == (w, h) {
+            2
+        } else if size == (w * 2, h * 2) || size == (w * 3, h * 3) {
+            1
+        } else {
+            // 汎用の縮小処理は毎回新しいバッファを返すため、処理済みの画像をプールしない。
+            0
+        };
+        FrameBufferPool::new(capacity)
+    }
 }
 
 struct Stream {
@@ -82,6 +96,7 @@ impl Drop for Stream {
 pub struct Source {
     spec: Spec,
     pool: FrameBufferPool,
+    input_pool: FrameBufferPool,
     stream: Option<Stream>,
     waiting: Option<Instant>,
     #[cfg(windows)]
@@ -91,13 +106,19 @@ pub struct Source {
 impl Source {
     pub fn open(spec: Spec, pool: FrameBufferPool) -> Result<Self> {
         let monitor = spec.display.monitor()?;
+        // 縮小時は元フレームと出力で容量が異なるので、再利用するバッファも分ける。
+        let input_pool = if spec.size == (spec.area.width, spec.area.height) {
+            pool.clone()
+        } else {
+            FrameBufferPool::new(1)
+        };
         let options = VideoRecorderOptions::default()
             .fps(spec.fps)
             .region(spec.area)
             .output_size(OutputSize::Logical)
             .captures_cursor(spec.cursor)
             .excludes_own_windows(true)
-            .buffer_pool(pool.clone())
+            .buffer_pool(input_pool.clone())
             .channel_capacity(1);
         let start = monitor
             .video_recorder_with_options(options)
@@ -113,6 +134,7 @@ impl Source {
         Ok(Self {
             spec,
             pool,
+            input_pool,
             stream,
             waiting: Some(Instant::now()),
             #[cfg(windows)]
@@ -179,9 +201,10 @@ impl Source {
         if image.dimensions() == self.spec.size {
             return Ok(image);
         }
-        let (width, height) = self.spec.size;
-        let scaled = image::imageops::thumbnail(&image, width, height);
-        self.pool.recycle(image.into_raw());
+        let scaled = super::resize::shrink(&image, self.spec.size, &self.pool);
+        if self.stream.is_some() {
+            self.input_pool.recycle(image.into_raw());
+        }
         Ok(scaled)
     }
 }
