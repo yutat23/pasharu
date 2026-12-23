@@ -32,7 +32,14 @@ fn check(handle: &AppHandle) -> Result<()> {
         }
         Ok(())
     };
-    visible()?;
+    // 高負荷時は初回の描画通知の後でも、デスクトップへの合成が完了していないことがある。
+    let ready = Instant::now();
+    while let Err(e) = visible() {
+        if ready.elapsed() >= Duration::from_secs(2) {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
     let state = handle.state::<AppState>();
     let (sent, finished) = mpsc::channel();
     let library = handle.get_webview_window("library").ok_or("履歴がありません")?;
@@ -44,6 +51,8 @@ fn check(handle: &AppHandle) -> Result<()> {
     recording::start(handle, SESSION, display, region, options, false)?;
     let mut paused = None;
     let mut clicked = false;
+    let mut panel_over_image = false;
+    let mut confirmed = false;
     let mut resumed = false;
     let mut recording_again = false;
     while let Some(status) = state.recorder.current() {
@@ -51,7 +60,19 @@ fn check(handle: &AppHandle) -> Result<()> {
             return Err("操作パネルからの録画がタイムアウトしました".into());
         }
         match status.phase {
-            Phase::Countdown if status.seconds == 1 => visible()?,
+            Phase::Countdown if status.seconds == 2 && !panel_over_image => {
+                // 全画面など範囲の外に空きがないときでも、パネル自体が録画に映らないかを調べる。
+                let window = handle
+                    .get_webview_window(&recording::label(SESSION))
+                    .ok_or("操作パネルがありません")?;
+                let pos = tauri::PhysicalPosition::new(display.x + x as i32 + 20, display.y + y as i32 + 4);
+                window.set_position(pos)?;
+                panel_over_image = window.is_visible()? && window.outer_position()? == pos;
+            }
+            Phase::Countdown if status.seconds == 1 && !confirmed => {
+                visible()?;
+                confirmed = true;
+            }
             Phase::Recording if !clicked && status.seconds >= 1 => {
                 let window = handle
                     .get_webview_window(&recording::label(SESSION))
@@ -77,6 +98,8 @@ fn check(handle: &AppHandle) -> Result<()> {
     let shot = state.store.get(id)?;
     if !recording_again
         || !clicked
+        || !panel_over_image
+        || !confirmed
         || start.elapsed() < Duration::from_millis(5450)
         || shot.video.as_ref().map(|v| v.duration_ms) != Some(2000)
         || (shot.width, shot.height) != (400, 220)
@@ -99,13 +122,21 @@ fn check(handle: &AppHandle) -> Result<()> {
         if red[0] < 150 || red[2] > 90 || blue[0] > 90 || blue[2] < 140 {
             return Err("録画の色が一致しません".into());
         }
+        for x in (36..260).step_by(8) {
+            let sample = image.get_pixel(x, 20);
+            if sample[0] < 160 || sample[1] > 85 || sample[2] > 85 {
+                return Err(
+                    format!("操作パネルが録画に映っています {count} 枚目 ({x}, 20) {sample:?}").into(),
+                );
+            }
+        }
         count += 1;
     }
     if count < 5 || max < min + 100 {
         return Err("色見本が動いていません".into());
     }
     println!(
-        "操作パネルから一時停止・再開・自動停止、履歴表示に成功 400×220 / 2秒 / {count} 枚 / 移動 {}px",
+        "操作パネルの除外・一時停止・再開・自動停止、履歴表示に成功 400×220 / 2秒 / {count} 枚 / 移動 {}px",
         max - min
     );
     Ok(())
