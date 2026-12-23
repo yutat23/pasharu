@@ -75,6 +75,7 @@ test('元に戻す、やり直す', () => {
   assert.equal(h.canRedo, false);
 });
 test('新しい版の編集内容は開かない', () => {
+  assert.throws(() => m.parseDoc('{"version":4,"crop":null,"items":[]}'));
   assert.throws(() => m.parseDoc('{"version":3,"items":[]}'));
   assert.deepEqual(m.parseDoc(null), m.emptyDoc());
 });
@@ -92,7 +93,7 @@ test('細かい設定がなかった版の編集を、同じ見た目で引き�
   };
   const { version, items } = m.parseDoc(JSON.stringify(old));
   const [text, shape, marker, step, spot] = items as any[];
-  assert.equal(version, 2);
+  assert.equal(version, 3);
   assert.deepEqual([text.box, text.boxColor, text.outline, text.boxRadius, text.lineHeight, 'decoration' in text], [true, '#e5342b', false, 10, 140, false]);
   assert.deepEqual([shape.radius, shape.fillColor, shape.fillOpacity], [8, '#0066e6', 100]);
   assert.equal(marker.opacity, 45);
@@ -137,4 +138,35 @@ test('縦横比を固定した切り抜きは、画像からはみ出さない',
   const limit = { x: 300, y: 200 };
   assert.deepEqual(m.withRatio({ x: 100, y: 100, width: 200, height: 10 }, 1, { x: 100, y: 100 }, limit), { x: 100, y: 100, width: 100, height: 100 });
   assert.deepEqual(m.withRatio({ x: 50, y: 50, width: 50, height: 50 }, 2, { x: 100, y: 100 }, limit), { x: 0, y: 50, width: 100, height: 50 });
+});
+
+test('従来の版で作成した注釈と切り抜きを引き継ぐ', () => {
+  const d = { ...doc(arrow, shape(2)), crop: { x: 2, y: 3, width: 10, height: 20 } };
+  assert.deepEqual(m.parseDoc(JSON.stringify({ ...d, version: 2 })), d);
+});
+test('寸法線は傾きと向きにかかわらず元の距離を表示し、中央のラベルから選択できる', () => {
+  const ruler: m.RulerItem = { ...common, type: 'ruler', id: 1, x1: 60, y1: 80, x2: 0, y2: 0, size: 16, color: '#0066e6', width: 2 };
+  assert.equal(m.rulerLabel(ruler), '100 px');
+  assert.equal(m.hits(ruler, { x: 54, y: 40 }, 0, measure), true);
+  assert.equal(m.hits(ruler, { x: 0, y: 80 }, 0, measure), false);
+  assert.deepEqual(m.gripsOf(ruler, measure).map((g) => g.grip), ['start', 'end']);
+  const moved = m.dragGrip(ruler, 'end', { x: 0, y: 0 }, { x: 60, y: 20 }, false, measure);
+  assert.equal(m.rulerLabel(moved as m.RulerItem), '60 px');
+  assert.deepEqual(m.parseDoc(JSON.stringify(doc(ruler))), doc(ruler));
+});
+test('吹き出しの先端は四方を指せて、文字と一緒にも単独でも動かせる', () => {
+  const text: m.TextItem = { type: 'bubble', id: 1, x: 100, y: 100, size: 20, text: '録画を開始', box: true, boxPadding: 10,
+    tip: { x: 150, y: 200 } } as m.TextItem;
+  const box = m.textBox(text, measure);
+  assert.deepEqual(box, { x: 90, y: 90, width: 120, height: 40 });
+  for (const tip of [{ x: 60, y: 120 }, { x: 140, y: 20 }, { x: 230, y: 100 }, text.tip]) {
+    const [a, b, c] = m.bubbleTail(box, tip, text.size);
+    assert.ok(a && b && c && b === tip);
+    assert.ok((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0);
+  }
+  assert.deepEqual(m.bubbleTail(box, { x: 110, y: 110 }, 20), []);
+  assert.equal(m.hits(text, { x: 150, y: 170 }, 0, measure), true);
+  const to = { x: 160, y: 220 };
+  assert.deepEqual(m.dragGrip(text, 'tip', text.tip, to, false, measure), { ...text, tip: to });
+  assert.deepEqual(m.translate(text, 10, 20), { ...text, x: 110, y: 120, tip: to });
 });

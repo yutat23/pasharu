@@ -13,7 +13,9 @@ const TOOLS: [Tool, string, string][] = [
   ['select', '選択', 'V'],
   ['crop', '切り抜き', 'C'],
   ['text', '文字', 'T'],
+  ['bubble', '吹き出し', 'B'],
   ['arrow', '矢印', 'A'],
+  ['ruler', '寸法線', 'D'],
   ['shape', '図形', 'R'],
   ['pen', 'ペン', 'P'],
   ['marker', 'マーカー', 'H'],
@@ -39,12 +41,15 @@ const LENGTHS = new Set([
   'size', 'outlineWidth', 'width', 'lineWidth', 'strength', 'radius', 'spacing', 'boxPadding', 'boxRadius', 'borderWidth',
 ]);
 const LINE: Style = { line: 'solid', detail: 100 };
+const TEXT: Style = {
+  color: '#ffffff', font: '', size: 28, weight: 700, italic: false, align: 'left', lineHeight: 140, spacing: 0,
+  outline: true, outlineWidth: 6, outlineColor: '#e5342b',
+  box: false, boxColor: '#1d1d1f', boxOpacity: 100, boxPadding: 4, boxRadius: 8, shadow: false, opacity: 100,
+};
 const INITIAL: Record<m.ItemType, Style> = {
-  text: {
-    color: '#ffffff', font: '', size: 28, weight: 700, italic: false, align: 'left', lineHeight: 140, spacing: 0,
-    outline: true, outlineWidth: 6, outlineColor: '#e5342b',
-    box: false, boxColor: '#1d1d1f', boxOpacity: 100, boxPadding: 4, boxRadius: 8, shadow: false, opacity: 100,
-  },
+  text: TEXT,
+  bubble: { ...TEXT, size: 20, outline: false, box: true, boxColor: '#0066e6', boxPadding: 9, boxRadius: 12, shadow: true },
+  ruler: { width: 2, color: '#0066e6', size: 15, opacity: 100, shadow: false },
   arrow: {
     color: '#e5342b', width: 6, body: 'line', head: 'triangle', tail: 'none', headSize: 100, bend: 0,
     ...LINE, shadow: false, opacity: 100,
@@ -265,7 +270,7 @@ function drawGrips(points: Point[]) {
 function drawSelection() {
   const item = selectedItem();
   if (!item || typing) return;
-  if (item.type !== 'arrow') {
+  if (item.type !== 'arrow' && item.type !== 'ruler') {
     const r = screenRect(m.boundsOf(item, measureText));
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = '#0066e6';
@@ -319,7 +324,11 @@ function commit(before: m.Doc) {
 function markDirty() {
   dirty = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => void run(save), 600);
+  saveTimer = setTimeout(() => {
+    // ドラッグ中や文字の変換中の仮の状態を保存しない
+    if (endDrag || typing || styling) return markDirty();
+    void run(save);
+  }, 600);
 }
 
 function save(): Promise<void> {
@@ -344,6 +353,7 @@ function save(): Promise<void> {
 
 /** 入力中の文字も確定して、すべて保存する */
 async function flush() {
+  finishDrag();
   finishText();
   finishStyling();
   await save();
@@ -684,7 +694,15 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
 
   switch (type) {
     case 'text':
+    case 'bubble': {
+      const background = [
+        swatches('背景の色', 'boxColor'),
+        slider('余白', 'boxPadding', 0, 60),
+        slider('角の丸さ', 'boxRadius', 0, 80),
+        slider('背景の不透明度', 'boxOpacity', 10, 100, '%'),
+      ];
       return [
+        ...(type === 'bubble' ? [note('指したい場所から文字を置く場所までドラッグします。先端は丸いつまみで動かせます。')] : []),
         // 縁の色を自分で選んでいなければ、文字の色に合わせて見やすい色に変える
         swatches('色', 'color', (c): Style =>
           current.outlineColor === m.outlineFor(String(current.color)) ? { outlineColor: m.outlineFor(c) } : {},
@@ -692,14 +710,7 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
         fontPicker(String(current.font), (font) => set({ font })),
         slider('大きさ', 'size', 8, 200),
         toggle('縁取り', 'outline', swatches('縁の色', 'outlineColor'), slider('縁の太さ', 'outlineWidth', 1, 40)),
-        toggle(
-          '背景',
-          'box',
-          swatches('背景の色', 'boxColor'),
-          slider('余白', 'boxPadding', 0, 60),
-          slider('角の丸さ', 'boxRadius', 0, 80),
-          slider('背景の不透明度', 'boxOpacity', 10, 100, '%'),
-        ),
+        ...(type === 'bubble' ? background : [toggle('背景', 'box', ...background)]),
         details(
           segments('太さ', 'weight', [[300, '細'], [400, '標準'], [700, '太'], [900, '極太']]),
           toggle('斜体', 'italic'),
@@ -709,6 +720,15 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
           shadow(),
           opacity(),
         ),
+      ];
+    }
+    case 'ruler':
+      return [
+        swatches('色', 'color'),
+        slider('線の太さ', 'width', 1, 12),
+        slider('文字の大きさ', 'size', 8, 72),
+        details(shadow(), opacity()),
+        note('両端の距離を元画像のピクセルで表示します。Shift を押すと、45 度ずつ向きがそろいます。'),
       ];
     case 'arrow': {
       const heads: [HeadStyle, string][] = [
@@ -904,7 +924,7 @@ textarea.setAttribute('aria-label', '文字');
 textarea.setAttribute('autocapitalize', 'off');
 textarea.setAttribute('autocorrect', 'off');
 
-const typingItem = () => history.doc.items.find((i): i is m.TextItem => i.id === typing?.id && i.type === 'text');
+const typingItem = () => history.doc.items.find((i): i is m.TextItem => i.id === typing?.id && m.isText(i));
 
 function startText(item: m.TextItem, before: m.Doc) {
   typing = { id: item.id, before };
@@ -1059,7 +1079,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (current && current.type === tool && m.hits(current, p, tolerance, measureText)) {
-    if (current.type === 'text') return startText(current, before);
+    if (m.isText(current)) return startText(current, before);
     return startMove(current, p, before);
   }
   create(tool, p, before);
@@ -1068,6 +1088,26 @@ canvas.addEventListener('pointerdown', (e) => {
 function create(type: m.ItemType, from: Point, before: m.Doc) {
   const id = m.nextId(before);
   const base = { id, type, ...styleFor(type) };
+  if (type === 'bubble') {
+    const item = { ...base, text: '文字を入力', tip: from } as m.TextItem;
+    const box = measureText(item);
+    const r = region();
+    const position = (p: Point) => {
+      item.x = Math.max(r.x, Math.min(r.x + r.width - box.width, p.x - item.size * TEXT_PADDING));
+      item.y = Math.max(r.y, Math.min(r.y + r.height - box.height, p.y - box.height / 2));
+      put({ ...item });
+      requestDraw();
+    };
+    const dy = from.y < r.y + r.height / 2 ? 1 : -1;
+    position({ x: from.x + item.size, y: from.y + item.size * 3 * dy });
+    drag = position;
+    endDrag = () => {
+      const blank = { ...item, text: '' };
+      put(blank);
+      startText(blank, before);
+    };
+    return;
+  }
   if (type === 'text') {
     const hit = m.itemAt(before, from, 0, measureText);
     if (hit?.type === 'text') return startText(hit, before);
@@ -1121,9 +1161,9 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
     (p, square) => {
       far ||= Math.hypot(p.x - from.x, p.y - from.y) * view.scale >= 4;
       if (!far) return;
-      if (type === 'arrow') {
+      if (type === 'arrow' || type === 'ruler') {
         const to = square ? m.snapAngle(from, p) : p;
-        put({ ...base, x1: from.x, y1: from.y, x2: to.x, y2: to.y } as m.ArrowItem);
+        put({ ...base, x1: from.x, y1: from.y, x2: to.x, y2: to.y } as m.ArrowItem | m.RulerItem);
       } else put({ ...base, ...m.dragRect(from, p, square) } as m.Item);
     },
     before,
@@ -1145,13 +1185,13 @@ canvas.addEventListener('pointerup', finishDrag);
 canvas.addEventListener('pointercancel', finishDrag);
 canvas.addEventListener('dblclick', (e) => {
   const hit = m.itemAt(history.doc, toImage(e), 0, measureText);
-  if (tool === 'select' && hit?.type === 'text' && !typing) startText(hit, history.doc);
+  if (tool === 'select' && m.isText(hit) && !typing) startText(hit, history.doc);
 });
 
 const GRIP_CURSORS: Record<m.Grip, string> = {
   nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', start: 'pointer', end: 'pointer',
-  bend: 'pointer', source: 'move',
+  bend: 'pointer', source: 'move', tip: 'move',
 };
 function cursorAt(p: Point): string {
   const item = selectedItem();
@@ -1274,7 +1314,7 @@ async function openTarget() {
 new ResizeObserver(() => (fitted ? fit() : requestDraw())).observe(stage);
 void run(async () => {
   fonts = await api.listFonts();
-  if (selectedItem()?.type === 'text' || tool === 'text') renderInspector();
+  if (m.isText(selectedItem()) || tool === 'text' || tool === 'bubble') renderInspector();
 });
 void listen('shots-changed', () => run(refreshRecent));
 void listen('editor-open', () => run(openTarget));

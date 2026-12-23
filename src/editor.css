@@ -27,7 +27,8 @@ header small { font-size: 12px; color: var(--sub); }
 #dock > * { pointer-events: auto; }
 #zoom { height: 24px; padding: 0 10px; font-size: 12px; background: light-dark(rgb(255 255 255 / 0.8), rgb(50 50 54 / 0.8)); color: var(--sub); }
 #tools { display: flex; gap: 2px; padding: 6px; border-radius: 28px; background: light-dark(rgb(250 250 252 / 0.86), rgb(50 50 54 / 0.86)); backdrop-filter: blur(24px); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(20 30 40 / 0.2); }
-#tools button { width: 44px; height: 44px; padding: 0; border-radius: 22px; background: none; display: grid; place-items: center; }
+#tools button { width: clamp(32px, (100vw - 440px) / 13, 44px); height: clamp(32px, (100vw - 440px) / 13, 44px); padding: 0; border-radius: 22px; background: none; display: grid; place-items: center; }
+#tools button:hover, .pill button:not(:disabled):hover { background: var(--fill); }
 #tools button[aria-pressed='true'] { background: var(--accent); color: #fff; }
 #tools svg { width: 20px; height: 20px; }
 

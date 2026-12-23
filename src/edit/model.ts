@@ -15,8 +15,7 @@ interface Line {
   /** 破線と点線の間隔、手描きの揺れの大きさ（%） */
   detail: number;
 }
-export interface TextItem extends Base {
-  type: 'text';
+interface TextStyle extends Base {
   x: number;
   y: number;
   text: string;
@@ -39,14 +38,23 @@ export interface TextItem extends Base {
   boxPadding: number;
   boxRadius: number;
 }
-export interface ArrowItem extends Base, Line {
-  type: 'arrow';
+export type TextItem = TextStyle & ({ type: 'text' } | { type: 'bubble'; tip: Point });
+
+interface Segment extends Base {
   x1: number;
   y1: number;
   x2: number;
   y2: number;
   color: string;
   width: number;
+}
+export interface RulerItem extends Segment {
+  type: 'ruler';
+  /** 寸法の文字の大きさ */
+  size: number;
+}
+export interface ArrowItem extends Segment, Line {
+  type: 'arrow';
   /** line は同じ太さ、taper は先に向かって太くなる形 */
   body: 'line' | 'taper';
   head: HeadStyle;
@@ -128,16 +136,17 @@ export interface LoupeItem extends Base {
   link: boolean;
 }
 
-export type Item = TextItem | ArrowItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem | LoupeItem;
+export type Item = TextItem | ArrowItem | RulerItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem | LoupeItem;
 export type ItemType = Item['type'];
+export const isText = (item: Item | null | undefined): item is TextItem => item?.type === 'text' || item?.type === 'bubble';
 
 export interface Doc {
-  version: 2;
+  version: 3;
   crop: Rect | null;
   items: Item[];
 }
 
-export const emptyDoc = (): Doc => ({ version: 2, crop: null, items: [] });
+export const emptyDoc = (): Doc => ({ version: 3, crop: null, items: [] });
 export const isEmpty = (doc: Doc) => !doc.crop && doc.items.length === 0;
 
 /** 白や黄色の上では黒、それ以外では白 */
@@ -149,9 +158,11 @@ export function readableOn(color: string): string {
 export function parseDoc(json: string | null): Doc {
   if (!json) return emptyDoc();
   const doc = JSON.parse(json) as { version: number; crop: Rect | null; items: Record<string, unknown>[] };
-  if (doc.version === 1) return { version: 2, crop: doc.crop, items: doc.items.map(upgrade) };
+  if (doc.version === 1) return { version: 3, crop: doc.crop, items: doc.items.map(upgrade) };
+  if (doc.version === 2) return { ...doc, version: 3, items: doc.items as unknown as Item[] };
   // 新しい版で作られた内容を、気付かずに壊さない
-  if (doc.version !== 2) throw new Error('新しい版の pasharu で編集された画像です');
+  if (doc.version !== 3) throw new Error('新しい版の pasharu で編集された画像です');
+  if (!('crop' in doc) || !Array.isArray(doc.items)) throw new Error('編集内容の形式が正しくありません');
   return doc as unknown as Doc;
 }
 
@@ -228,10 +239,10 @@ export const outlineFor = (color: string) =>
   color === '#ffffff' ? '#e5342b' : readableOn(color) === '#1d1d1f' ? '#1d1d1f' : '#ffffff';
 
 /** 矢印の線を点の並びにする。まっすぐなら両端だけ */
-export function arrowPath(a: ArrowItem): Point[] {
+export function arrowPath(a: ArrowItem | RulerItem): Point[] {
   const from = { x: a.x1, y: a.y1 };
   const to = { x: a.x2, y: a.y2 };
-  if (!a.bend) return [from, to];
+  if (a.type === 'ruler' || !a.bend) return [from, to];
   const peak = arrowMiddle(a);
   // 真ん中の点を通る 2 次曲線の制御点
   const c = { x: peak.x * 2 - (from.x + to.x) / 2, y: peak.y * 2 - (from.y + to.y) / 2 };
@@ -271,16 +282,55 @@ export function sourceInside<T extends Item>(item: T, size: { width: number; hei
 
 export type Measure = (item: TextItem) => { width: number; height: number };
 
+export function rulerLabel(item: RulerItem): string {
+  return `${Math.round(Math.hypot(item.x2 - item.x1, item.y2 - item.y1))} px`;
+}
+
+/** 数字を水平に置く。線が短くても、ラベルの上から選べるようにする */
+export function rulerBadge(item: RulerItem): Rect {
+  const width = (rulerLabel(item).length * 0.62 + 1) * item.size;
+  const height = item.size * 1.55;
+  return { x: (item.x1 + item.x2 - width) / 2, y: (item.y1 + item.y2 - height) / 2, width, height };
+}
+
+export function textBox(item: TextItem, measure: Measure): Rect {
+  const { width, height } = measure(item);
+  const pad = item.box ? item.boxPadding : 0;
+  return { x: item.x - pad, y: item.y - pad, width: width + pad * 2, height: height + pad * 2 };
+}
+
+/** ボックスの中心から先端に向かう辺に、吹き出しの付け根を置く。頂点は時計回り */
+export function bubbleTail(box: Rect, tip: Point, size: number): Point[] {
+  const { x, y, width, height } = box;
+  if (inside(tip, box, 0)) return [];
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const [dx, dy] = [tip.x - cx, tip.y - cy];
+  const vertical = Math.abs(dy) * width >= Math.abs(dx) * height;
+  const length = vertical ? width : height;
+  const half = Math.min(size * 0.6, length / 5);
+  const offset = vertical ? (dx * height) / (2 * Math.abs(dy)) : (dy * width) / (2 * Math.abs(dx));
+  const reach = length / 2 - half * 1.5;
+  // 斜めを指すときに付け根が角に寄りすぎないようにする
+  const middle = Math.min(reach, Math.max(-reach, offset * 0.65));
+  const base = (d: number) => vertical
+    ? { x: cx + middle - d * Math.sign(dy), y: cy + Math.sign(dy) * (height / 2 - half) }
+    : { x: cx + Math.sign(dx) * (width / 2 - half), y: cy + middle + d * Math.sign(dx) };
+  return [base(-half), tip, base(half)];
+}
+
 export function boundsOf(item: Item, measure: Measure): Rect {
   switch (item.type) {
     case 'text':
+    case 'bubble':
       return { x: item.x, y: item.y, ...measure(item) };
     case 'loupe':
       return lensRect(item);
     case 'arrow':
+    case 'ruler':
     case 'pen':
     case 'marker': {
-      const points = item.type === 'arrow' ? arrowPath(item) : item.points;
+      const points = item.type === 'arrow' || item.type === 'ruler' ? arrowPath(item) : item.points;
+      if (!points.length) return { x: 0, y: 0, width: 0, height: 0 };
       const xs = points.map((p) => p.x);
       const ys = points.map((p) => p.y);
       const min = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity);
@@ -307,6 +357,14 @@ const inside = (p: Point, r: Rect, margin: number) =>
 
 export function hits(item: Item, p: Point, tolerance: number, measure: Measure): boolean {
   switch (item.type) {
+    case 'text':
+    case 'bubble': {
+      const box = textBox(item, measure);
+      return inside(p, box, tolerance) || (item.type === 'bubble' && insidePolygon(p, bubbleTail(box, item.tip, item.size)));
+    }
+    case 'ruler':
+      return inside(p, rulerBadge(item), tolerance) ||
+        distanceToSegment(p, { x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }) <= item.width / 2 + tolerance;
     case 'arrow':
     case 'pen':
     case 'marker': {
@@ -365,24 +423,28 @@ export function itemAt(doc: Doc, p: Point, tolerance: number, measure: Measure):
 }
 
 export function translate(item: Item, dx: number, dy: number): Item {
-  if (item.type === 'arrow') {
+  if (item.type === 'arrow' || item.type === 'ruler') {
     return { ...item, x1: item.x1 + dx, y1: item.y1 + dy, x2: item.x2 + dx, y2: item.y2 + dy };
   }
   if (item.type === 'pen' || item.type === 'marker') {
     return { ...item, points: item.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
   }
+  if (item.type === 'bubble') {
+    return { ...item, x: item.x + dx, y: item.y + dy, tip: { x: item.tip.x + dx, y: item.tip.y + dy } };
+  }
   return { ...item, x: item.x + dx, y: item.y + dy };
 }
 
-export type Grip = Handle | 'start' | 'end' | 'bend' | 'source';
+export type Grip = Handle | 'start' | 'end' | 'bend' | 'source' | 'tip';
 
 export function gripsOf(item: Item, measure: Measure): { grip: Grip; at: Point }[] {
-  if (item.type === 'arrow') {
-    return [
+  if (item.type === 'arrow' || item.type === 'ruler') {
+    const grips: { grip: Grip; at: Point }[] = [
       { grip: 'start', at: { x: item.x1, y: item.y1 } },
       { grip: 'end', at: { x: item.x2, y: item.y2 } },
-      { grip: 'bend', at: arrowMiddle(item) },
     ];
+    if (item.type === 'arrow') grips.push({ grip: 'bend', at: arrowMiddle(item) });
+    return grips;
   }
   if (item.type === 'pen' || item.type === 'marker') return [];
   if (item.type === 'loupe') {
@@ -392,8 +454,9 @@ export function gripsOf(item: Item, measure: Measure): { grip: Grip; at: Point }
       { grip: 'se', at: { x: r.x + r.width, y: r.y + r.height } },
     ];
   }
-  const only: Handle[] | null = item.type === 'text' || item.type === 'step' ? ['se'] : null;
-  return rectGrips(boundsOf(item, measure)).filter((g) => !only || only.includes(g.grip));
+  const only: Handle[] | null = isText(item) || item.type === 'step' ? ['se'] : null;
+  const grips = rectGrips(boundsOf(item, measure)).filter((g) => !only || only.includes(g.grip));
+  return item.type === 'bubble' ? [{ grip: 'tip', at: item.tip }, ...grips] : grips;
 }
 
 export function rectGrips(r: Rect): { grip: Handle; at: Point }[] {
@@ -411,8 +474,8 @@ const FAR = 1e7;
 export function dragGrip(origin: Item, grip: Grip, from: Point, to: Point, square: boolean, measure: Measure): Item {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  if (origin.type === 'arrow') {
-    if (grip === 'bend') {
+  if (origin.type === 'arrow' || origin.type === 'ruler') {
+    if (origin.type === 'arrow' && grip === 'bend') {
       const [lx, ly] = [origin.x2 - origin.x1, origin.y2 - origin.y1];
       const across = (to.x - (origin.x1 + origin.x2) / 2) * ly - (to.y - (origin.y1 + origin.y2) / 2) * lx;
       const bend = Math.round((across / Math.max(lx * lx + ly * ly, 1)) * 100);
@@ -431,7 +494,8 @@ export function dragGrip(origin: Item, grip: Grip, from: Point, to: Point, squar
     return { ...origin, size: Math.max(24, origin.size + dx * 2) };
   }
   if (origin.type === 'step') return { ...origin, size: Math.max(12, origin.size + dx + dy) };
-  if (origin.type === 'text') {
+  if (isText(origin)) {
+    if (origin.type === 'bubble' && grip === 'tip') return { ...origin, tip: { x: origin.tip.x + dx, y: origin.tip.y + dy } };
     const { width } = measure(origin);
     return { ...origin, size: Math.max(8, Math.round(origin.size * Math.max(0.05, (width + dx) / width))) };
   }

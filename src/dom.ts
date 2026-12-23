@@ -11,6 +11,8 @@ export const ICONS = {
   select: 'M5 3l14 8-6 2-3 6z',
   crop: 'M6 2v16h16M2 6h16v16',
   text: 'M5 6V4h14v2M12 4v16M9 20h6',
+  bubble: 'M6 4h12a3 3 0 013 3v7a3 3 0 01-3 3h-7l-5 4v-4a3 3 0 01-3-3V7a3 3 0 013-3zM8 9h8M8 12h5',
+  ruler: 'M3 14L14 3l7 7-11 11zM6 11l3 3m0-6 2 2m1-5 3 3',
   arrow: 'M5 19L19 5M9 5h10v10',
   shape: 'M4 5h16v14H4z',
   pen: 'M4 20l1-5L16 4l4 4L9 19z',

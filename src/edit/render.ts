@@ -75,6 +75,14 @@ const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, width: 
 function extentOf(item: Item): Rect {
   const bounds = m.boundsOf(item, measureText);
   switch (item.type) {
+    case 'bubble': {
+      const box = grow(bounds, item.size + item.outlineWidth + item.boxPadding);
+      const x = Math.min(box.x, item.tip.x);
+      const y = Math.min(box.y, item.tip.y);
+      return { x, y, width: Math.max(box.x + box.width, item.tip.x) - x, height: Math.max(box.y + box.height, item.tip.y) - y };
+    }
+    case 'ruler':
+      return grow(bounds, Math.max(m.rulerBadge(item).width, item.width * 6));
     case 'text':
       // 飾りの多いフォントは、文字の枠から大きくはみ出すことがある
       return grow(bounds, item.size + item.outlineWidth + item.boxPadding);
@@ -101,14 +109,22 @@ function extentOf(item: Item): Rect {
 }
 
 function drawText(ctx: Ctx, item: TextItem) {
-  const { width, height } = measureText(item);
+  const { width } = measureText(item);
   if (item.box) {
-    const pad = item.boxPadding;
+    const box = m.textBox(item, measureText);
     ctx.save();
     ctx.globalAlpha = item.boxOpacity / 100;
     ctx.fillStyle = item.boxColor;
     ctx.beginPath();
-    roundRect(ctx, { x: item.x - pad, y: item.y - pad, width: width + pad * 2, height: height + pad * 2 }, item.boxRadius);
+    roundRect(ctx, box, item.boxRadius);
+    if (item.type === 'bubble') {
+      const tail = m.bubbleTail(box, item.tip, item.size);
+      if (tail.length) {
+        ctx.moveTo(tail[0]!.x, tail[0]!.y);
+        for (const p of tail.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.closePath();
+      }
+    }
     ctx.fill();
     ctx.restore();
   }
@@ -319,6 +335,32 @@ function drawArrow(ctx: Ctx, item: m.ArrowItem) {
   drawHead(ctx, item.tail, path[0]!, aim(path), head, item.width);
 }
 
+function drawRuler(ctx: Ctx, item: m.RulerItem) {
+  const { x1, x2, y1, y2, size, color, width } = item;
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  if (length < 1) return;
+  const cap = Math.max(width * 2, size * 0.44) / length;
+  const dx = -(y2 - y1) * cap;
+  const dy = (x2 - x1) * cap;
+  setLine(ctx, color, width);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  for (const p of m.arrowPath(item)) {
+    ctx.moveTo(p.x - dx, p.y - dy);
+    ctx.lineTo(p.x + dx, p.y + dy);
+  }
+  ctx.stroke();
+  ctx.beginPath();
+  roundRect(ctx, m.rulerBadge(item), size * 0.45);
+  ctx.fill();
+  ctx.font = `600 ${size}px ${SYSTEM_FONT}`;
+  ctx.fillStyle = m.readableOn(color);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillText(m.rulerLabel(item), (x1 + x2) / 2, (y1 + y2) / 2);
+}
+
 function drawShape(ctx: Ctx, item: m.ShapeItem) {
   const path = () => {
     if (item.line === 'hand') trace(ctx, wobble(item, Math.max(item.lineWidth, 2), outline(item, item.shape)));
@@ -432,7 +474,10 @@ function drawLoupe(ctx: Ctx, source: Source, doc: Doc, item: LoupeItem) {
 function drawItem(ctx: Ctx, source: Source, doc: Doc, item: Item) {
   switch (item.type) {
     case 'text':
+    case 'bubble':
       return compose(ctx, item, item.size * 0.25, (c) => drawText(c, item));
+    case 'ruler':
+      return compose(ctx, item, item.size * 0.2, (c) => drawRuler(c, item));
     case 'arrow':
       return compose(ctx, item, item.width * 1.5, (c) => drawArrow(c, item));
     case 'shape':
