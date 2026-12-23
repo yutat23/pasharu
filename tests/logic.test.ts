@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { between, isUsable, move, resize } from '../src/selection.ts';
-import { dayLabel, filterShots, groupByDay } from '../src/shots.ts';
+import { dayLabel, durationLabel, filterShots, groupByDay } from '../src/shots.ts';
 
 const screen = { x: 1000, y: 800 };
 const rect = { x: 100, y: 100, width: 200, height: 100 };
@@ -24,7 +24,17 @@ test('クリックだけでは撮影できない', () => {
 
 const now = new Date(2026, 0, 1, 9);
 const shot = (id: number, date: Date, extra = {}) => ({
-  id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, editedAt: null, ...extra,
+  id, name: `画像 ${id}`, createdAt: date.getTime(), width: 1, height: 1, favorite: false, trashed: false, editedAt: null, video: null, ...extra,
+});
+test('録画の絞り込みと経過時間の表示', () => {
+  const video = { durationMs: 3602000, fps: 30, bytes: 2345 };
+  const list = [shot(1, now), shot(2, now, { video, trashed: true }), shot(3, now, { video })];
+  assert.deepEqual(filterShots(list, 'videos', '').map((s) => s.id), [3]);
+  assert.deepEqual(filterShots(list, 'videos', '別名'), []);
+  assert.equal(durationLabel(0), '00:00');
+  assert.equal(durationLabel(59.999), '00:59');
+  assert.equal(durationLabel(60), '01:00');
+  assert.equal(durationLabel(3602), '1:00:02');
 });
 test('年をまたいでも昨日を判定できる', () => {
   assert.equal(dayLabel(new Date(2026, 0, 1, 0, 0).getTime(), now), '今日');

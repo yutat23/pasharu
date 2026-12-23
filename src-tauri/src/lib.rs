@@ -2,6 +2,7 @@ mod capture;
 mod commands;
 mod image_io;
 mod platform;
+mod recording;
 mod store;
 mod update;
 mod windows;
@@ -359,6 +360,7 @@ pub fn run() {
             commands::save_edits,
             commands::clear_edits,
             commands::open_editor,
+            commands::play_video,
             commands::list_fonts,
             commands::editor_target,
             commands::editor_flushed,

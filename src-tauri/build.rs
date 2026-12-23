@@ -1,3 +1,27 @@
 fn main() {
+    println!("cargo:rerun-if-changed=src/recording/encoder.h");
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => {
+            println!("cargo:rerun-if-changed=src/recording/macos.m");
+            cc::Build::new()
+                .file("src/recording/macos.m")
+                .flags(["-fobjc-arc", "-fblocks", "-Wno-deprecated-declarations"])
+                .compile("pasharu_video");
+            for framework in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo"] {
+                println!("cargo:rustc-link-lib=framework={framework}");
+            }
+        }
+        Ok("windows") => {
+            println!("cargo:rerun-if-changed=src/recording/windows.cpp");
+            cc::Build::new()
+                .cpp(true)
+                .file("src/recording/windows.cpp")
+                .flag_if_supported("/utf-8")
+                .compile("pasharu_video");
+            println!("cargo:rustc-link-lib=mfuuid");
+            println!("cargo:rustc-link-lib=ole32");
+        }
+        _ => {}
+    }
     tauri_build::build()
 }

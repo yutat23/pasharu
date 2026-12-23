@@ -3134,6 +3134,7 @@ name = "pasharu"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "cc",
  "chrono",
  "fontdb",
  "image",

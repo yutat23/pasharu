@@ -10,6 +10,7 @@ export interface Shot {
   trashed: boolean;
   /** 最後に編集した時刻。編集していなければ null */
   editedAt: number | null;
+  video: { durationMs: number; fps: number; bytes: number } | null;
 }
 
 export interface Font {
@@ -72,6 +73,7 @@ export const api = {
   saveEdits: (id: number, json: string, png: Uint8Array) => invoke<void>('save_edits', packEdits(id, json, png)),
   clearEdits: (id: number) => invoke<void>('clear_edits', { id }),
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
+  playVideo: (id: number) => invoke<void>('play_video', { id }),
   listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
   editorFlushed: (saved: boolean) => invoke<void>('editor_flushed', { saved }),

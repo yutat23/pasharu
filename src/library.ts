@@ -1,9 +1,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
-import { filterShots, groupByDay, timeLabel, type View } from './shots';
+import { durationLabel, filterShots, groupByDay, timeLabel, type View } from './shots';
 
-const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', trash: 'ごみ箱' };
+const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画', trash: 'ごみ箱' };
 
 let shots: Shot[] = [];
 let status: Status | null = null;
@@ -211,8 +211,8 @@ function card(shot: Shot) {
   const image = el('img', { alt: '', loading: 'lazy', src: imageUrl('thumb', shot.id, shot.editedAt) });
   const button = el(
     'button',
-    { className: 'card', onclick: () => select(shot.id), ondblclick: () => edit(shot) },
-    el('span', {}, image),
+    { className: 'card', onclick: () => select(shot.id), ondblclick: () => openShot(shot) },
+    el('span', {}, image, ...(shot.video ? [el('em', {}, icon('play'), durationLabel(Math.ceil(shot.video.durationMs / 1000)))] : [])),
     el('b', { textContent: shot.name }),
     el('small', { textContent: timeLabel(shot.createdAt) + (shot.editedAt ? '　編集済み' : '') }),
   );
@@ -247,7 +247,9 @@ function renderGrid() {
   const [head, body] = query
     ? ['見つかりません', '別の名前で検索してください。']
     : view === 'favorite'
-      ? ['お気に入りはまだありません', '画像を選び、星を押すとここに並びます。']
+      ? ['お気に入りはまだありません', '画像や録画を選び、星を押すとここに並びます。']
+      : view === 'videos'
+        ? ['録画はまだありません', '「画面を録画」から範囲や全画面を指定できます。']
       : view === 'edited'
         ? ['編集した画像はまだありません', '画像を選び、「編集」を押すと文字や矢印を入れられます。']
       : view === 'trash'
@@ -289,7 +291,7 @@ function renderDetail() {
   const tools = el(
     'div',
     { className: 'tools' },
-    el('button', { onclick: () => copy(id) }, icon('copy'), 'コピー'),
+    el('button', { onclick: () => copy(id) }, icon('copy'), shot.video ? 'ファイルコピー' : 'コピー'),
     el('button', { onclick: () => run(() => api.save(id), '保存しました') }, icon('save'), '保存'),
     star,
   );
@@ -306,13 +308,18 @@ function renderDetail() {
     name,
     ...(shot.trashed
       ? []
-      : [el('button', { className: 'primary', textContent: shot.editedAt ? '編集を続ける' : '編集', onclick: () => edit(shot) })]),
+      : [el('button', { className: 'primary', textContent: shot.video ? '再生' : shot.editedAt ? '編集を続ける' : '編集', onclick: () => openShot(shot) })]),
     tools,
     el(
       'dl',
       {},
       row('撮影', new Date(shot.createdAt).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' })),
       row('大きさ', `${shot.width} × ${shot.height}`),
+      ...(shot.video ? [
+        row('長さ', durationLabel(Math.ceil(shot.video.durationMs / 1000))),
+        row('形式', `MP4 · 最大 ${shot.video.fps} fps`),
+        row('容量', shot.video.bytes < 1_000_000 ? `${Math.ceil(shot.video.bytes / 1000)} KB` : `${(shot.video.bytes / 1_000_000).toFixed(1)} MB`),
+      ] : []),
     ),
     ...removal,
   );
@@ -334,8 +341,8 @@ function confirmButton(label: string, confirm: string, action: () => void) {
   return button;
 }
 
-const edit = (shot: Shot) => {
-  if (!shot.trashed) void run(() => api.openEditor(shot.id));
+const openShot = (shot: Shot) => {
+  if (!shot.trashed) void run(() => shot.video ? api.playVideo(shot.id) : api.openEditor(shot.id));
 };
 const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
 const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
@@ -419,7 +426,7 @@ addEventListener('keydown', (e) => {
   if (!current) return;
   if (command && e.key === 'c') void copy(current.id);
   else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
-  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) edit(current);
+  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) openShot(current);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
   else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     const next = list[index + (e.key === 'ArrowRight' ? 1 : -1)];

@@ -1,4 +1,4 @@
-//! 外部の静止画の取り込みとファイルへの書き出し。
+//! 外部の静止画の取り込みと画像・動画の書き出し。
 
 use std::path::Path;
 
@@ -45,10 +45,19 @@ pub fn export(source: &Path, dest: &Path, jpeg: bool) -> Result<()> {
     if dest.exists() && dest.canonicalize()? == source.canonicalize()? {
         return Err("別の保存先を選んでください".into());
     }
-    if !jpeg {
-        std::fs::copy(source, dest)?;
-        return Ok(());
+    // 長い録画のコピー中に容量が足りなくなっても、既存のファイルは壊さない。
+    let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("保存先を選んでください")?)?;
+    if jpeg {
+        encode_jpeg(source, temp.as_file_mut())?;
+    } else {
+        std::io::copy(&mut std::fs::File::open(source)?, temp.as_file_mut())?;
     }
+    temp.persist(dest).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn encode_jpeg(source: &Path, output: &mut std::fs::File) -> Result<()> {
+    use std::io::{BufWriter, Write};
     // JPEG に透明度はないので、透明な画素は白地に合成してから保存する
     let mut rgba = image::open(source)?.into_rgba8();
     for p in rgba.pixels_mut().filter(|p| p[3] < 255) {
@@ -57,10 +66,10 @@ pub fn export(source: &Path, dest: &Path, jpeg: bool) -> Result<()> {
             *c = (255 - ((255 - u16::from(*c)) * alpha + 127) / 255) as u8;
         }
     }
-    let mut bytes = Vec::new();
-    JpegEncoder::new_with_quality(&mut bytes, 92)
+    let mut writer = BufWriter::new(output);
+    JpegEncoder::new_with_quality(&mut writer, 92)
         .encode_image(&DynamicImage::ImageRgba8(rgba).into_rgb8())?;
-    std::fs::write(dest, bytes)?;
+    writer.flush()?;
     Ok(())
 }
 
@@ -85,6 +94,19 @@ mod tests {
         assert_eq!(pixel[3], 255);
         assert!(export(&src, &src, false).is_err());
         assert_eq!(read(&src).unwrap(), original);
+    }
+
+    #[test]
+    fn 書き出しに失敗しても既存ファイルは壊さない() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("出力.mp4");
+        let source = dir.path().join("録画.mp4");
+        std::fs::write(&dest, b"old").unwrap();
+        assert!(export(&source, &dest, false).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        std::fs::write(&source, b"new").unwrap();
+        export(&source, &dest, false).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
     }
 
     #[test]

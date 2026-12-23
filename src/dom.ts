@@ -30,6 +30,8 @@ export const ICONS = {
   window: 'M3 4h18v16H3zM3 9h18M7 6.5h.2',
   screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
   repeat: 'M4 5v5h5M4 10a8 8 0 118 10',
+  videos: 'M3 6h12v12H3zM15 10l6-4v12l-6-4',
+  play: 'M7 4l12 8-12 8z',
 };
 
 type Child = Node | string;

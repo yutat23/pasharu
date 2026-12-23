@@ -67,6 +67,13 @@ pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> Comman
 
 #[tauri::command(async)]
 pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
+    if state.store.get(id).map_err(text)?.video.is_some() {
+        let path = state.store.video_path(id);
+        if !path.is_file() {
+            return Err("録画ファイルが見つかりません".into());
+        }
+        return arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[path])).map_err(text);
+    }
     let image = image::open(state.store.output_path(id).map_err(text)?).map_err(text)?.into_rgba8();
     crate::copy_image(&image).map_err(text)
 }
@@ -76,14 +83,23 @@ pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
 pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) -> CommandResult<bool> {
     let shot = state.store.get(id).map_err(text)?;
     platform::activate_self(&app);
-    let extensions: &[&str] = if jpeg { &["jpg", "jpeg"] } else { &["png"] };
+    let (format, extensions): (_, &[&str]) = if shot.video.is_some() {
+        ("MP4", &["mp4"])
+    } else if jpeg {
+        ("JPEG", &["jpg", "jpeg"])
+    } else {
+        ("PNG", &["png"])
+    };
     let name = format!("{}.{}", file_name(&shot.name), extensions[0]);
-    let chosen = app.dialog().file().set_file_name(name)
-        .add_filter(if jpeg { "JPEG" } else { "PNG" }, extensions).blocking_save_file();
+    let chosen = app.dialog().file().set_file_name(name).add_filter(format, extensions).blocking_save_file();
     let Some(path) = chosen else { return Ok(false) };
-    let source = state.store.output_path(id).map_err(text)?;
     let dest = path.into_path().map_err(text)?;
-    image_io::export(&source, &dest, jpeg).map_err(text)?;
+    if shot.video.is_some() {
+        image_io::export(&state.store.video_path(id), &dest, false).map_err(text)?;
+    } else {
+        let source = state.store.output_path(id).map_err(text)?;
+        image_io::export(&source, &dest, jpeg).map_err(text)?;
+    }
     Ok(true)
 }
 
@@ -136,8 +152,19 @@ pub fn clear_edits(app: AppHandle, state: State<AppState>, id: i64) -> CommandRe
 
 #[tauri::command(async)]
 pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
+    if state.store.get(id).map_err(text)?.video.is_some() {
+        return Err("録画は静止画として編集できません".into());
+    }
     *lock(&state.editing) = Some(id);
     windows::show_editor(&app).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn play_video(state: State<AppState>, id: i64) -> CommandResult<()> {
+    if state.store.get(id).map_err(text)?.video.is_none() {
+        return Err("録画を選んでください".into());
+    }
+    platform::play_video(&state.store.video_path(id)).map_err(text)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

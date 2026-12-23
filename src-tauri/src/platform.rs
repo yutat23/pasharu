@@ -167,3 +167,28 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// OS で MP4 に関連付けられた再生アプリに渡す。
+pub fn play_video(path: &std::path::Path) -> Result<()> {
+    if !path.is_file() {
+        return Err("録画ファイルが見つかりません".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::{os::windows::ffi::OsStrExt, ptr::null};
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(hwnd: isize, op: *const u16, file: *const u16, params: *const u16,
+                dir: *const u16, show: i32) -> isize;
+        }
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        if unsafe { ShellExecuteW(0, null(), name.as_ptr(), null(), null(), 1) } > 32 {
+            return Ok(());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if std::process::Command::new("/usr/bin/open").arg(path).status()?.success() {
+        return Ok(());
+    }
+    Err("録画を再生できませんでした。MP4 を保存して再生してください".into())
+}

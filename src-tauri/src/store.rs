@@ -1,4 +1,4 @@
-//! キャプチャ画像と履歴の保存。画像はファイル、情報は SQLite に置く。
+//! 画像・録画はファイル、履歴の情報は SQLite に置く。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -12,7 +12,16 @@ use crate::Result;
 
 const THUMB_MAX: u32 = 520;
 const COLUMNS: &str =
-    "id, name, created_at, width, height, favorite, deleted_at IS NOT NULL, edited_at";
+    "id, name, created_at, width, height, favorite, deleted_at IS NOT NULL, edited_at,
+     duration_ms, fps, video_bytes";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    pub duration_ms: i64,
+    pub fps: u32,
+    pub bytes: i64,
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +36,7 @@ pub struct Shot {
     pub trashed: bool,
     /// 最後に編集した時刻。編集していなければ `None`
     pub edited_at: Option<i64>,
+    pub video: Option<Video>,
 }
 
 pub struct Store {
@@ -36,7 +46,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
-        for sub in ["images", "thumbs", "edited"] {
+        for sub in ["images", "thumbs", "edited", "videos"] {
             std::fs::create_dir_all(dir.join(sub))?;
         }
         let conn = Connection::open(dir.join("history.db"))?;
@@ -84,7 +94,11 @@ impl Store {
 
     /// コピーや書き出しに使う画像。編集していれば、編集を焼き込んだもの。
     pub fn output_path(&self, id: i64) -> Result<PathBuf> {
-        Ok(match self.get(id)?.edited_at {
+        let shot = self.get(id)?;
+        if shot.video.is_some() {
+            return Err("録画は静止画として扱えません".into());
+        }
+        Ok(match shot.edited_at {
             Some(_) => self.edited_path(id),
             None => self.original_path(id),
         })
@@ -92,6 +106,52 @@ impl Store {
 
     pub fn thumb_path(&self, id: i64) -> PathBuf {
         self.dir.join("thumbs").join(format!("{id}.png"))
+    }
+
+    pub fn video_path(&self, id: i64) -> PathBuf {
+        self.dir.join("videos").join(format!("{id}.mp4"))
+    }
+
+    /// 書き込み途中のファイルを、完成した動画と同じボリュームに置く。
+    pub fn recording_dir(&self) -> Result<tempfile::TempDir> {
+        Ok(tempfile::Builder::new().prefix("recording-").tempdir_in(self.dir.join("videos"))?)
+    }
+
+    pub fn insert_video(
+        &self,
+        source: &Path,
+        preview: &RgbaImage,
+        (width, height): (u32, u32),
+        created: chrono::DateTime<chrono::Local>,
+        duration_ms: i64,
+        fps: u32,
+    ) -> Result<i64> {
+        let thumb = encode_png(&thumbnail(preview))?;
+        let name = created.format("録画 %Y-%m-%d %H.%M.%S").to_string();
+        let bytes = i64::try_from(source.metadata()?.len())?;
+        if bytes == 0 || duration_ms <= 0 {
+            return Err("録画に保存できる映像がありません".into());
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO shots (name, created_at, width, height, duration_ms, fps, video_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![name, created.timestamp_millis(), width, height, duration_ms, fps, bytes],
+        )?;
+        let id = tx.last_insert_rowid();
+        let dest = self.video_path(id);
+        // DB の登録に失敗しても録画は残す。同名ファイルがあれば上書きしない。
+        std::fs::hard_link(source, &dest)?;
+        let thumb_path = self.thumb_path(id);
+        if let Err(e) = std::fs::write(&thumb_path, thumb).map_err(crate::Error::from)
+            .and_then(|_| tx.commit().map_err(Into::into))
+        {
+            let _ = remove_if_exists(&dest);
+            let _ = remove_if_exists(&thumb_path);
+            return Err(e);
+        }
+        Ok(id)
     }
 
     pub fn insert(&self, image: &RgbaImage, name: &str, created_at: i64) -> Result<Shot> {
@@ -120,6 +180,7 @@ impl Store {
             favorite: false,
             trashed: false,
             edited_at: None,
+            video: None,
         })
     }
 
@@ -136,9 +197,10 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM shots
-             WHERE id IN (SELECT id FROM shots WHERE deleted_at IS NULL
-                          ORDER BY created_at DESC, id DESC LIMIT 12)
-                OR id = ?1
+             WHERE duration_ms IS NULL AND (
+                id IN (SELECT id FROM shots WHERE deleted_at IS NULL AND duration_ms IS NULL
+                       ORDER BY created_at DESC, id DESC LIMIT 12)
+                OR id = ?1)
              ORDER BY created_at DESC, id DESC"
         ))?;
         let shots = stmt.query_map([current], to_shot)?.collect::<rusqlite::Result<_>>()?;
@@ -175,15 +237,23 @@ impl Store {
 
     /// ごみ箱に入っている画像だけを完全に削除する。
     pub fn delete_forever(&self, id: i64) -> Result<()> {
-        let removed = self
-            .conn()
-            .execute("DELETE FROM shots WHERE id = ?1 AND deleted_at IS NOT NULL", [id])?;
-        if removed == 0 {
-            return Err("ごみ箱にない画像は完全に削除できません".into());
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let video: Option<bool> = tx.query_row(
+            "DELETE FROM shots WHERE id = ?1 AND deleted_at IS NOT NULL RETURNING duration_ms IS NOT NULL",
+            [id], |r| r.get(0),
+        ).optional()?;
+        let Some(video) = video else {
+            return Err("ごみ箱にない項目は完全に削除できません".into());
+        };
+        // Windows で再生中など、ファイルを削除できないときは履歴も残す。
+        remove_if_exists(&if video { self.video_path(id) } else { self.original_path(id) })?;
+        tx.commit()?;
+        remove_if_exists(&self.thumb_path(id))?;
+        if !video {
+            remove_if_exists(&self.edited_path(id))?;
         }
-        std::fs::remove_file(self.original_path(id))?;
-        std::fs::remove_file(self.thumb_path(id))?;
-        remove_if_exists(&self.edited_path(id))
+        Ok(())
     }
 
     /// 編集内容（画面側が決める JSON）。編集していなければ `None`。
@@ -195,7 +265,7 @@ impl Store {
     pub fn save_edits(&self, id: i64, edits: &str, png: &[u8]) -> Result<()> {
         let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
         let thumb = encode_png(&thumbnail(&image))?;
-        self.get(id)?;
+        self.output_path(id)?;
         write_replacing(&self.edited_path(id), png)?;
         write_replacing(&self.thumb_path(id), &thumb)?;
         self.set_edits(id, Some(edits), image.dimensions())
@@ -231,6 +301,16 @@ fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 2 {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE shots ADD COLUMN duration_ms INTEGER;
+             ALTER TABLE shots ADD COLUMN fps INTEGER;
+             ALTER TABLE shots ADD COLUMN video_bytes INTEGER;
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -259,10 +339,14 @@ fn to_shot(row: &Row) -> rusqlite::Result<Shot> {
         favorite: row.get(5)?,
         trashed: row.get(6)?,
         edited_at: row.get(7)?,
+        video: match row.get(8)? {
+            None => None,
+            Some(duration_ms) => Some(Video { duration_ms, fps: row.get(9)?, bytes: row.get(10)? }),
+        },
     })
 }
 
-fn thumbnail(image: &RgbaImage) -> RgbaImage {
+pub(crate) fn thumbnail(image: &RgbaImage) -> RgbaImage {
     let (w, h) = image.dimensions();
     let scale = f64::from(THUMB_MAX) / f64::from(w.max(h));
     if scale >= 1.0 {
@@ -293,6 +377,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn 録画は履歴とごみ箱に残り静止画の編集対象には入らない() {
+        let (dir, s) = store();
+        let preview = RgbaImage::new(320, 180);
+        let image_id = s.insert(&preview, "a", 1).unwrap().id;
+        let temp = s.recording_dir().unwrap();
+        let path = temp.path().join("recording.mp4");
+        std::fs::write(&path, b"mp4").unwrap();
+        let id = s.insert_video(&path, &preview, (1280, 720), chrono::Local::now(), 1234, 30).unwrap();
+        drop(temp);
+        drop(s);
+        let s = Store::open(dir.path()).unwrap();
+        let shot = s.list().unwrap().remove(0);
+        assert_eq!(shot.id, id);
+        assert_eq!(shot.video, Some(Video { duration_ms: 1234, fps: 30, bytes: 3 }));
+        assert_eq!(std::fs::read(s.video_path(id)).unwrap(), b"mp4");
+        assert_eq!(s.recent(id).unwrap(), [s.get(image_id).unwrap()]);
+        assert!(s.output_path(id).is_err());
+        assert!(s.save_edits(id, "{}", &encode_png(&preview).unwrap()).is_err());
+        assert!(s.delete_forever(id).is_err());
+        s.set_trashed(id, true).unwrap();
+        s.delete_forever(id).unwrap();
+        assert!(!s.video_path(id).exists() && !s.thumb_path(id).exists());
     }
 
     #[test]
