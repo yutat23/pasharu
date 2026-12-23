@@ -1,5 +1,6 @@
 mod capture;
 mod commands;
+mod idle;
 mod image_io;
 mod ocr;
 mod pin;
@@ -82,6 +83,8 @@ pub struct AppState {
     scroll: Mutex<Option<Arc<scroll::Session>>>,
     record_menu: Mutex<Option<MenuItem<tauri::Wry>>>,
     preview: Mutex<Option<commands::Preview>>,
+    preview_ui: Mutex<()>,
+    idle: idle::Idle,
     failed_shortcuts: Mutex<Vec<String>>,
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
@@ -101,6 +104,8 @@ impl AppState {
             scroll: Mutex::default(),
             record_menu: Mutex::default(),
             preview: Mutex::default(),
+            preview_ui: Mutex::default(),
+            idle: idle::Idle::default(),
             failed_shortcuts: Mutex::default(),
             editing: Mutex::default(),
             flush_waiter: Mutex::default(),
@@ -457,6 +462,7 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 let _ = window.emit_to("library", "library-visible", false);
+                idle::schedule(window.app_handle(), idle::Group::Library);
             }
             if window.label().starts_with("scroll-") {
                 if let WindowEvent::CloseRequested { api, .. } = event {

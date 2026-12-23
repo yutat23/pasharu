@@ -4,7 +4,11 @@
 use std::{sync::mpsc, time::Duration};
 use tauri::{Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::{bridge, lock, store, windows, AppState, Result};
+use crate::{
+    bridge,
+    idle::{self, Group},
+    lock, store, windows, AppState, Result,
+};
 
 const EDIT: &str = r#"
 addEventListener('DOMContentLoaded', async () => {
@@ -79,11 +83,34 @@ fn webview_fixture() -> Result<()> {
                     if image::open(state.store.original_path(id))?.to_rgba8() != original {
                         return Err("元画像が変わりました".into());
                     }
+                    // 再表示したときは古いタイマーを無効にする。隠れている編集画面は常に残す。
+                    let short = Duration::from_millis(120);
+                    idle::after(&handle, Group::Library, short);
+                    idle::reuse(&handle, Group::Library);
+                    std::thread::sleep(short * 2);
+                    if handle.get_webview_window("library").is_none() {
+                        return Err("再利用する履歴が破棄されました".into());
+                    }
+                    idle::after(&handle, Group::Library, short);
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    while handle.get_webview_window("library").is_some() {
+                        if std::time::Instant::now() >= deadline {
+                            return Err("非表示の履歴が解放されません".into());
+                        }
+                        std::thread::sleep(short);
+                    }
+                    if handle.get_webview_window("editor").is_none() {
+                        return Err("使用中の編集画面が破棄されました".into());
+                    }
                     Ok(())
                 })();
                 let _ = tx.send(result);
                 handle.exit(0);
             });
+            WebviewWindowBuilder::new(app, "library", WebviewUrl::App("index.html".into()))
+                .visible(false)
+                .data_directory(profile.clone())
+                .build()?;
             WebviewWindowBuilder::new(app, "editor", WebviewUrl::App("editor.html".into()))
                 .visible(false)
                 .data_directory(profile)

@@ -7,59 +7,79 @@ const image = find<HTMLImageElement>('img');
 const message = find('#message');
 let id = 0;
 let timer = 0;
+let request = 0;
+let hovering = false;
+let saving = 0;
 
 if (navigator.userAgent.includes('Mac')) document.body.classList.add('mac');
 
 const stopTimer = () => clearTimeout(timer);
 function startTimer() {
   stopTimer();
-  timer = setTimeout(() => void api.closePreview(), CLOSE_AFTER);
+  const current = id;
+  if (current && !hovering && saving !== current) {
+    timer = setTimeout(() => void api.closePreview(current), CLOSE_AFTER);
+  }
 }
 
 async function show() {
+  stopTimer();
+  const turn = ++request;
   const preview = await api.currentPreview();
-  if (!preview) return;
+  if (turn !== request || !preview) return;
+  hovering = false;
   id = preview.shot.id;
   message.textContent = preview.copied
     ? 'コピーして履歴に保存しました'
     : '履歴に保存しました（コピーはできませんでした）';
   image.src = imageUrl('thumb', id);
   await image.decode().catch(() => undefined);
-  await api.previewReady();
-  startTimer();
+  if (turn !== request) return;
+  await api.previewReady(id);
+  if (turn === request) startTimer();
 }
 
-document.documentElement.addEventListener('pointerenter', stopTimer);
-document.documentElement.addEventListener('pointerleave', startTimer);
-find('#close').addEventListener('click', () => void api.closePreview());
+document.documentElement.addEventListener('pointerenter', () => {
+  hovering = true;
+  stopTimer();
+});
+document.documentElement.addEventListener('pointerleave', () => {
+  hovering = false;
+  startTimer();
+});
+find('#close').addEventListener('click', () => void api.closePreview(id));
 find('#edit').addEventListener('click', () => {
   void api.openEditor(id);
-  void api.closePreview();
+  void api.closePreview(id);
 });
 find('#history').addEventListener('click', () => {
   void api.openLibrary();
-  void api.closePreview();
+  void api.closePreview(id);
 });
 find('#pin').addEventListener('click', async () => {
   stopTimer();
   const current = id;
   try {
     await api.pin(current);
-    if (current === id) await api.closePreview();
+    if (current === id) await api.closePreview(current);
   } catch (e) {
+    if (current !== id) return;
     message.textContent = String(e);
     startTimer();
   }
 });
 find('#save').addEventListener('click', async () => {
   stopTimer();
+  const current = saving = id;
   try {
-    if (await api.save(id)) message.textContent = 'ファイルに保存しました';
+    if (await api.save(current) && current === id) message.textContent = 'ファイルに保存しました';
   } catch (e) {
-    message.textContent = `保存できませんでした: ${String(e)}`;
+    if (current === id) message.textContent = `保存できませんでした: ${String(e)}`;
+  } finally {
+    if (saving === current) saving = 0;
+    if (current === id) startTimer();
   }
-  startTimer();
 });
 
-void listen('preview-changed', () => void show());
+await listen('preview-changed', () => void show());
 void show();

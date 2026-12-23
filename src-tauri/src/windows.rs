@@ -5,7 +5,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use crate::{platform, Result};
+use crate::{idle::{self, Group}, lock, platform, AppState, Result};
 
 const LIBRARY: &str = "library";
 const EDITOR: &str = "editor";
@@ -15,6 +15,7 @@ const PREVIEW_SIZE: (f64, f64) = (304.0, 282.0);
 const PREVIEW_MARGIN: f64 = 18.0;
 
 pub fn show_library(app: &AppHandle) -> Result<()> {
+    idle::reuse(app, Group::Library);
     let window = match app.get_webview_window(LIBRARY) {
         Some(w) => {
             app.emit_to(LIBRARY, "library-visible", true)?;
@@ -31,6 +32,7 @@ pub fn hide_library(app: &AppHandle) -> Result<()> {
     if let Some(window) = app.get_webview_window(LIBRARY) {
         window.hide()?;
         app.emit_to(LIBRARY, "library-visible", false)?;
+        idle::schedule(app, Group::Library);
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Ok(())
@@ -148,6 +150,7 @@ fn bring_to_front(window: &WebviewWindow) -> Result<()> {
 
 /// 最初に範囲を選択するときにだけ作り、以降は画面ごとに使い回す。
 fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow> {
+    idle::reuse(app, Group::Overlay);
     let label = format!("{OVERLAY_PREFIX}{index}");
     if let Some(window) = app.get_webview_window(&label) {
         return Ok(window);
@@ -196,9 +199,11 @@ pub fn close_overlays(app: &AppHandle, session: u64) {
             let _ = app.emit_to(label.as_str(), "overlay-end", session);
         }
     }
+    idle::schedule(app, Group::Overlay);
 }
 
 pub fn open_preview(app: &AppHandle) -> Result<()> {
+    idle::reuse(app, Group::Preview);
     if app.get_webview_window(PREVIEW).is_some() {
         app.emit_to(PREVIEW, "preview-changed", ())?;
         return Ok(());
@@ -227,7 +232,12 @@ pub fn open_preview(app: &AppHandle) -> Result<()> {
 }
 
 /// カーソルのある画面の右下に、操作を奪わずに出す。
-pub fn show_preview(window: &WebviewWindow) -> Result<()> {
+pub fn show_preview(window: &WebviewWindow, id: i64) -> Result<()> {
+    let state = window.state::<AppState>();
+    let _guard = lock(&state.preview_ui);
+    if window.label() != PREVIEW || !lock(&state.preview).as_ref().is_some_and(|p| p.shot.id == id) {
+        return Ok(());
+    }
     let monitor = window
         .cursor_position()
         .ok()
@@ -251,11 +261,26 @@ pub fn show_preview(window: &WebviewWindow) -> Result<()> {
 
 /// 次の撮影に写り込まないように隠す。
 pub fn hide_preview(app: &AppHandle) {
+    let _ = close_preview(app, None);
+}
+
+/// 過去のプレビューのタイマーが、新しいプレビューを閉じないようにする。
+pub fn close_preview(app: &AppHandle, id: Option<i64>) -> Result<()> {
+    let state = app.state::<AppState>();
+    let _guard = lock(&state.preview_ui);
+    let closed = lock(&state.preview).take_if(|p| id.is_none_or(|i| i == p.shot.id));
+    if id.is_some() && closed.is_none() {
+        return Ok(());
+    }
     if let Some(w) = app.get_webview_window(PREVIEW) {
         if w.is_visible().unwrap_or(false) {
-            let _ = w.hide();
+            w.hide()?;
             // 画面から実際に消えるまで少し待つ
-            std::thread::sleep(std::time::Duration::from_millis(80));
+            if id.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
         }
+        idle::schedule(app, Group::Preview);
     }
+    Ok(())
 }

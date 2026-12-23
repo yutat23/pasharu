@@ -117,8 +117,8 @@ export const api = {
     invoke<void>('recording_control', { session, control }),
   cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),
   currentPreview: () => invoke<Preview | null>('current_preview'),
-  previewReady: () => invoke<void>('preview_ready'),
-  closePreview: () => invoke<void>('close_preview'),
+  previewReady: (id: number) => invoke<void>('preview_ready', { id }),
+  closePreview: (id: number) => invoke<void>('close_preview', { id }),
   openLibrary: () => invoke<void>('open_library'),
 };
 

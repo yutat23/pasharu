@@ -398,13 +398,13 @@ pub fn current_preview(state: State<AppState>) -> Option<Preview> {
 }
 
 #[tauri::command(async)]
-pub fn preview_ready(window: WebviewWindow) -> CommandResult<()> {
-    windows::show_preview(&window).map_err(text)
+pub fn preview_ready(window: WebviewWindow, id: i64) -> CommandResult<()> {
+    windows::show_preview(&window, id).map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn close_preview(window: WebviewWindow) -> CommandResult<()> {
-    window.hide().map_err(text)
+pub fn close_preview(app: AppHandle, id: i64) -> CommandResult<()> {
+    windows::close_preview(&app, Some(id)).map_err(text)
 }
 
 #[cfg(test)]
