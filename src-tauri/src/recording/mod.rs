@@ -126,6 +126,16 @@ impl Recorder {
         lock(&self.inner).export.is_some()
     }
 
+    pub fn toggle_pause(&self) {
+        let Some(status) = self.current() else { return };
+        let control = match status.phase {
+            Phase::Recording => Control::Pause,
+            Phase::Paused => Control::Resume,
+            _ => return,
+        };
+        self.control(Some(status.id), control);
+    }
+
     pub fn control(&self, session: Option<u64>, control: Control) -> bool {
         let inner = lock(&self.inner);
         let Some(active) = inner
@@ -193,6 +203,17 @@ fn menu(app: &AppHandle, text: &str) {
     }
 }
 
+fn pause_menu(app: &AppHandle, phase: Phase) {
+    if let Some(item) = app.state::<AppState>().settings.menu(crate::Action::Pause) {
+        let _ = item.set_text(match phase {
+            Phase::Recording => "録画を一時停止",
+            Phase::Paused => "録画を再開",
+            _ => "録画の一時停止・再開",
+        });
+        let _ = item.set_enabled(matches!(phase, Phase::Recording | Phase::Paused));
+    }
+}
+
 /// 操作パネルが開けなければ、画面取得は開始しない。
 fn countdown(commands: &mpsc::Receiver<Control>, mut notify: impl FnMut(Phase, u64)) -> Result<bool> {
     match commands.recv_timeout(Duration::from_secs(10)) {
@@ -237,15 +258,20 @@ pub fn start(
                     seconds,
                     limit_seconds: options.limit_seconds,
                 };
-                if let Some(active) = &mut lock(&state.recorder.inner).active {
+                let changed = lock(&state.recorder.inner).active.as_mut().is_some_and(|active| {
+                    let previous = active.state.phase;
                     active.state = status;
+                    previous != phase
+                });
+                if changed {
+                    pause_menu(app, phase);
                 }
                 let _ = app.emit_to(label(id), "recording-changed", status);
             };
             menu(app, "録画を中止");
             let _ = app.emit("status-changed", ());
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
-                windows::open_recorder(app, id, display)?;
+                windows::open_controls(app, id, display, windows::Controls::Recorder(region))?;
                 if !countdown(&commands, notify)? {
                     return Ok(None);
                 }
@@ -258,6 +284,7 @@ pub fn start(
                 let _ = window.destroy();
             }
             menu(app, "画面を録画");
+            pause_menu(app, Phase::Saving);
             let quit = state.recorder.clear(id);
             let _ = app.emit("status-changed", ());
             match result {
@@ -317,6 +344,23 @@ mod tests {
             recorder.control(Some(1), Control::Stop);
         })
         .unwrap());
+    }
+
+    #[test]
+    fn 一時停止キーは録画中と一時停止中だけ操作を送る() {
+        let recorder = Recorder::default();
+        recorder.toggle_pause();
+        let rx = recorder.reserve(5, None).unwrap();
+        for phase in [Phase::Countdown, Phase::Starting, Phase::Recording, Phase::Paused, Phase::Saving] {
+            lock(&recorder.inner).active.as_mut().unwrap().state.phase = phase;
+            recorder.toggle_pause();
+            let expected = match phase {
+                Phase::Recording => Some(Control::Pause),
+                Phase::Paused => Some(Control::Resume),
+                _ => None,
+            };
+            assert_eq!(rx.try_recv().ok(), expected);
+        }
     }
 
     #[test]

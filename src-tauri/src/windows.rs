@@ -5,7 +5,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use crate::{idle::{self, Group}, lock, platform, AppState, Result};
+use crate::{capture::{Display, Region}, idle::{self, Group}, lock, platform, AppState, Result};
 
 const LIBRARY: &str = "library";
 const EDITOR: &str = "editor";
@@ -98,12 +98,48 @@ pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<Option<i64>> 
         .ok_or_else(|| "編集中の内容を保存できなかったため、中止しました".into())
 }
 
-pub fn open_recorder(app: &AppHandle, id: u64, display: crate::capture::Display) -> Result<()> {
-    open_controls(app, id, display, "recorder", "録画", (260.0, 48.0))
+pub enum Controls {
+    Recorder(Region),
+    Scroll(Region),
+    Countdown,
+}
+
+/// 下中央に置くと撮影対象を覆ってしまうときは、その上下左右で最も近い空きに置く。
+/// メニューバーやタスクバーと重なる場合、全画面の場合などは従来の位置を使う。
+fn panel_position(
+    display: Display,
+    region: Option<Region>,
+    size: (u32, u32),
+    scale: f64,
+) -> (i32, i32) {
+    let (w, h) = (f64::from(display.width), f64::from(display.height));
+    let (pw, ph) = (f64::from(size.0), f64::from(size.1));
+    let (cx, cy) = (((w - pw) / 2.).max(0.).floor(), (h - ph - 90. * scale).max(0.).floor());
+    let default = (cx, cy);
+    let (x, y) = region.and_then(|r| {
+        let gap = (12. * scale).ceil();
+        let left = (r.x * w).floor() - gap - pw;
+        let right = ((r.x + r.width) * w).ceil() + gap;
+        let above = (r.y * h).floor() - gap - ph;
+        let below = ((r.y + r.height) * h).ceil() + gap;
+        if cx <= left || cx >= right || cy <= above || cy >= below {
+            return None;
+        }
+        [(cx, above), (cx, below), (left, cy), (right, cy)]
+            .into_iter()
+            .filter(|&(x, y)| x >= gap && y >= 34. * scale && x + pw + gap <= w && y + ph + 60. * scale <= h)
+            .min_by_key(|&(x, y)| ((x - cx).powi(2) + (y - cy).powi(2)) as u64)
+    }).unwrap_or(default);
+    (display.x + x as i32, display.y + y as i32)
 }
 
 /// 撮影中だけ表示する操作パネル。ほかのアプリの操作を妨げない。
-pub fn open_controls(app: &AppHandle, id: u64, display: crate::capture::Display, page: &str, title: &str, size: (f64, f64)) -> Result<()> {
+pub fn open_controls(app: &AppHandle, id: u64, display: Display, controls: Controls) -> Result<()> {
+    let (page, title, size, region) = match controls {
+        Controls::Recorder(r) => ("recorder", "録画", (260., 48.), Some(r)),
+        Controls::Scroll(r) => ("scroll", "スクロール撮影", (408., 140.), Some(r)),
+        Controls::Countdown => ("countdown", "撮影タイマー", (222., 48.), None),
+    };
     let url = WebviewUrl::App(format!("{page}.html?session={id}").into());
     let builder = WebviewWindowBuilder::new(app, format!("{page}-{id}"), url)
         .title(format!("pasharu {title}"))
@@ -123,9 +159,8 @@ pub fn open_controls(app: &AppHandle, id: u64, display: crate::capture::Display,
     #[cfg(not(target_os = "macos"))]
     let scale = window.monitor_from_point(f64::from(display.x) + 1., f64::from(display.y) + 1.)?
         .map_or(1., |m| m.scale_factor());
-    let (width, height) = ((size.0 * scale) as u32, (size.1 * scale) as u32);
-    let x = display.x + (display.width.saturating_sub(width) / 2) as i32;
-    let y = display.y + display.height.saturating_sub(height + (90.0 * scale) as u32) as i32;
+    let (width, height) = ((size.0 * scale).round() as u32, (size.1 * scale).round() as u32);
+    let (x, y) = panel_position(display, region, (width, height), scale);
     platform::place_overlay(&window, (x, y, width, height))?;
     platform::show_passive(&window);
     Ok(())
@@ -299,4 +334,35 @@ pub fn close_preview(app: &AppHandle, id: Option<i64>) -> Result<()> {
         idle::schedule(app, Group::Preview);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DISPLAY: Display = Display { id: 2, x: -1920, y: 100, width: 1920, height: 1080 };
+    const FULL: Region = Region { x: 0., y: 0., width: 1., height: 1. };
+
+    #[test]
+    fn パネルが重なるときだけ上下または横に逃がす() {
+        let size = (260, 48);
+        let at = |region| panel_position(DISPLAY, Some(region), size, 1.);
+        let normal = panel_position(DISPLAY, None, size, 1.);
+        assert_eq!(normal, (-1090, 1042));
+        assert_eq!(at(FULL), normal);
+        assert_eq!(at(Region { height: 0.6, ..FULL }), normal);
+        let above = at(Region { y: 0.5, height: 0.5, ..FULL });
+        assert_eq!(above, (-1090, 580));
+        let right = at(Region { width: 0.6, ..FULL });
+        assert!(right.0 >= -1920 + 1152 + 12);
+        assert_eq!(right.1, normal.1);
+    }
+
+    #[test]
+    fn 拡大表示でも操作パネルが画面外に出ず選択範囲を避ける() {
+        let region = Region { x: 0.35, width: 0.65, ..FULL };
+        let (x, y) = panel_position(DISPLAY, Some(region), (612, 210), 1.5);
+        assert!(x >= DISPLAY.x && x + 612 + 18 <= DISPLAY.x + 672);
+        assert_eq!(y, 835);
+    }
 }

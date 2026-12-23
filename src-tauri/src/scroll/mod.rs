@@ -88,14 +88,7 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
                 ready: Mutex::new(Some(ready)),
             }));
         }
-        if let Err(e) = windows::open_controls(
-            &app,
-            session,
-            target.display,
-            "scroll",
-            "スクロール撮影",
-            (408., 140.),
-        ) {
+        if let Err(e) = windows::open_controls(&app, session, target.display, windows::Controls::Scroll(region)) {
             close(&app, session);
             return Err(e);
         }

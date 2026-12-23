@@ -82,7 +82,7 @@ pub fn wait(app: &AppHandle, seconds: u32) -> Result<bool> {
         windows::hide_library(app)?;
         windows::hide_preview(app);
         let display = capture::display_at(platform::cursor(app))?;
-        windows::open_controls(app, id, display, "countdown", "撮影タイマー", (222., 48.))?;
+        windows::open_controls(app, id, display, windows::Controls::Countdown)?;
         countdown(&rx, seconds, Duration::from_secs(1), |left| {
             Ok(app.emit_to(&label, "countdown", left)?)
         })

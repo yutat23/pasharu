@@ -50,7 +50,7 @@ export interface Status {
 
 export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record' | 'scroll';
 export interface Binding {
-  action: CaptureMode | 'library';
+  action: CaptureMode | 'library' | 'pause';
   label: string;
   key: string;
   initial: string;

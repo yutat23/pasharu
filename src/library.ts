@@ -69,7 +69,7 @@ function setMenu(open: boolean) {
   menu.hidden = !open;
   if (!open) return;
   delay.value = '0';
-  const buttons = (status?.shortcuts ?? []).flatMap(({ action: mode, label }) => mode === 'library' ? [] : [el('button', {
+  const buttons = (status?.shortcuts ?? []).flatMap(({ action: mode, label }) => mode === 'library' || mode === 'pause' ? [] : [el('button', {
     className: 'mode-' + mode,
     disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
   }, icon(mode), label, el('kbd', { textContent: shortcut(mode) }))]);

@@ -17,6 +17,15 @@ fn defaults() -> Keys {
     SHORTCUTS.map(str::to_string)
 }
 
+fn read_keys<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Keys, D::Error> {
+    let mut keys = Vec::<String>::deserialize(input)?;
+    if keys.len() == 7 {
+        // 一時停止の追加前に保存したスクロールと履歴の割り当てを引き継ぐ。
+        keys.insert(5, String::new());
+    }
+    keys.try_into().map_err(|_: Vec<String>| serde::de::Error::custom("キーの件数が不正です"))
+}
+
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Resident {
@@ -28,7 +37,7 @@ pub struct Resident {
 struct Config {
     #[serde(flatten)]
     photo: Preferences,
-    #[serde(default = "defaults")]
+    #[serde(default = "defaults", deserialize_with = "read_keys")]
     keys: Keys,
     #[serde(default)]
     resident: Resident,
@@ -396,6 +405,20 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(actual, before);
+    }
+
+    #[test]
+    fn 一時停止の追加前に割り当てたキーを変更しない() -> Result<()> {
+        let cfg: Config = serde_json::from_str(
+            r#"{"keys":["F9","","Ctrl+Alt+8","F11","F16","Ctrl+Alt+S","Ctrl+Alt+B"]}"#,
+        )?;
+        assert_eq!(cfg.keys[4], "F16");
+        assert_eq!(cfg.keys[5], "");
+        assert_eq!(cfg.keys[6], "Ctrl+Alt+S");
+        assert_eq!(cfg.keys[7], "Ctrl+Alt+B");
+        assert!(parse(&cfg.keys).is_ok());
+        assert!(serde_json::from_str::<Config>(r#"{"keys":["F9"]}"#).is_err());
+        Ok(())
     }
 
     #[test]

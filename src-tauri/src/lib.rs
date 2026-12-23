@@ -37,10 +37,12 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(target_os = "macos")]
-const SHORTCUTS: [&str; 7] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+H"];
+const SHORTCUTS: [&str; 8] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "", "Alt+6", "Alt+H"];
 // Windows の Alt+英数字はアプリのメニュー操作と重なるので避ける
 #[cfg(not(target_os = "macos"))]
-const SHORTCUTS: [&str; 7] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "Ctrl+Alt+6", "Ctrl+Alt+H"];
+const SHORTCUTS: [&str; 8] = [
+    "Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "", "Ctrl+Alt+6", "Ctrl+Alt+H",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,16 +52,18 @@ pub enum Action {
     Screen,
     Repeat,
     Record,
+    Pause,
     Scroll,
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 7] = [
+const ACTIONS: [(Action, &str, &str); 8] = [
     (Action::Region, "region", "範囲を撮影"),
     (Action::Window, "window", "ウィンドウを撮影"),
     (Action::Screen, "screen", "全画面を撮影"),
     (Action::Repeat, "repeat", "前回の範囲を撮影"),
     (Action::Record, "record", "画面を録画"),
+    (Action::Pause, "pause", "録画の一時停止・再開"),
     (Action::Scroll, "scroll", "スクロール撮影"),
     (Action::Library, "library", "履歴を開く"),
 ];
@@ -131,6 +135,10 @@ fn perform(app: &AppHandle, action: Action) {
 }
 
 fn launch(app: &AppHandle, action: Action, from_library: bool, seconds: u32) {
+    if action == Action::Pause {
+        app.state::<AppState>().recorder.toggle_pause();
+        return;
+    }
     let app = app.clone();
     // ウィンドウの作成を伴うので、メインスレッドの外で実行する（Windows での停止を防ぐ）
     std::thread::spawn(move || {
@@ -170,7 +178,7 @@ fn launch(app: &AppHandle, action: Action, from_library: bool, seconds: u32) {
             match action {
                 Action::Region | Action::Window | Action::Record | Action::Scroll => start_region(&app, action, from_library),
                 Action::Screen | Action::Repeat => capture_screen(&app, action),
-                Action::Library => unreachable!(),
+                Action::Library | Action::Pause => unreachable!(),
             }
         })();
         if let Err(e) = result {
@@ -348,7 +356,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         if *id == "library" {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        let item = MenuItem::with_id(app, *id, *label, true, None::<&str>)?;
+        let item = MenuItem::with_id(app, *id, *label, *id != "pause", None::<&str>)?;
         menu.append(&item)?;
         actions.push(item);
     }

@@ -31,7 +31,7 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
     const controls = el('div', { className: 'binding' }, el('span', { textContent: label }), prefix, code);
     controls.dataset.action = action;
     function set(value: string) {
-      const [mod, letter] = parts(value || initial);
+      const [mod, letter] = parts(value || initial || (mac ? 'Alt+Shift+' : 'Ctrl+Alt+Shift+'));
       prefix.value = mod;
       code.value = value ? letter : '';
     }
