@@ -15,6 +15,8 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   const close = el('button', { title: '閉じる', className: 'close' }, icon('close'));
   close.setAttribute('aria-label', close.title);
   const external = el('button', { textContent: '外部で再生' });
+  const trim = el('button', { id: 'trim-video', title: '区間を切り出す・切り抜く・塗りつぶす' }, icon('trim'), '動画を編集');
+  const screen = el('div', { className: 'screen' }, video);
   const speed = el('select', {}, ...[0.5, 1, 1.5, 2].map((n) =>
     el('option', { textContent: n === 1 ? '標準速度' : n + ' 倍速', value: String(n), selected: n === 1 })));
   speed.setAttribute('aria-label', '再生速度');
@@ -27,10 +29,11 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   const back = el('button', { title: '0.1 秒戻す（←）', textContent: '−0.1 秒', onclick: () => seek(-0.1) });
   const next = el('button', { title: '0.1 秒進む（→）', textContent: '＋0.1 秒', onclick: () => seek(0.1) });
   const dialog = el('dialog', { id: 'player' },
-    el('div', { className: 'title' }, el('h2', { textContent: shot.name }), external, close),
-    video, notice, el('div', { className: 'controls' }, time, back, next, speed, frame));
+    el('div', { className: 'title' }, el('h2', { textContent: shot.name }), external, trim, close),
+    screen, notice, el('div', { className: 'controls' }, time, back, next, speed, frame));
   dialog.setAttribute('aria-label', '録画を再生');
   let saving = false;
+  let finishClip: (() => void) | undefined;
   const showError = (error: unknown) => {
     notice.textContent = String(error);
     notice.hidden = false;
@@ -39,7 +42,28 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
     const ms = Math.min(durationMs, Math.round(video.currentTime * 1000));
     time.value = durationLabel(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0');
     frame.disabled = saving || video.seeking || video.readyState < 2 || !!video.error;
+    trim.disabled = saving || video.readyState < 1 || !!video.error;
     next.disabled = back.disabled = speed.disabled = saving || !Number.isFinite(video.duration);
+  };
+  trim.onclick = async () => {
+    if (finishClip || saving) return;
+    video.pause();
+    notice.hidden = true;
+    saving = true;
+    update();
+    try {
+      const { editClip } = await import('./clip');
+      if (dialog.open) finishClip = editClip(dialog, screen, video, shot, () => {
+        finishClip?.();
+        finishClip = undefined;
+        trim.focus();
+      });
+    } catch (e) {
+      showError(e);
+    } finally {
+      saving = false;
+      update();
+    }
   };
   video.onloadeddata = video.ontimeupdate = video.onseeking = video.onseeked = update;
   video.onerror = () => {
@@ -95,7 +119,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
     }
   };
   dialog.onkeydown = (e) => {
-    if (saving || e.target === speed || e.target === video) return;
+    if (saving || finishClip || e.target === speed || e.target === video) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       seek((e.shiftKey ? 5 : 0.1) * (e.key === 'ArrowLeft' ? -1 : 1));
@@ -103,6 +127,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   };
   close.onclick = () => dialog.close();
   dialog.onclose = () => {
+    finishClip?.();
     video.pause();
     video.removeAttribute('src');
     video.load();

@@ -1,4 +1,5 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
+import type { Clip } from './clip-model';
 
 export interface Shot {
   id: number;
@@ -130,6 +131,9 @@ export const api = {
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
   playVideo: (id: number) => invoke<void>('play_video', { id }),
   extractFrame: (data: Uint8Array) => invoke<number>('extract_frame', data),
+  makeClip: (id: number, edit: Clip, ticket: number, report: (n: number) => void) =>
+    invoke<number>('make_clip', { id, edit, ticket, progress: new Channel<number>(report) }),
+  cancelClip: (ticket: number) => invoke<void>('cancel_clip', { ticket }),
   pin: (id: number) => invoke<void>('pin_shot', { id }),
   pinnedShot: () => invoke<Shot>('pinned_shot'),
   sizePin: (scale: number | null) => invoke<number>('size_pin', { scale }),

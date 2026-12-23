@@ -51,6 +51,38 @@ addEventListener('DOMContentLoaded', async () => {
 });
 "#;
 
+const MAKE_CLIP: &str = r#"
+(async () => {
+  const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+    event: 'play-test', payload
+  });
+  const query = selector => document.querySelector(selector);
+  const wait = async test => {
+    const start = performance.now();
+    while (!test()) {
+      if (performance.now() - start > 20000) throw Error(document.body.innerText.slice(-250));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  try {
+    await wait(() => !query('#player') && query('.card em'));
+    query('.card em').closest('button').click();
+    query('aside .primary').click();
+    await wait(() => query('#trim-video:not(:disabled)'));
+    query('#trim-video').click();
+    await wait(() => query('#clip-startMs'));
+    for (const [selector, value] of [['#clip-startMs','1.1'], ['#clip-endMs','1.6']]) {
+      const input = query(selector);
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+    }
+    query('#clip-save').click();
+    await wait(() => !query('#player') && document.querySelectorAll('.card em').length === 2);
+    await report('clip');
+  } catch (e) { await report(String(e)); }
+})();
+"#;
+
 // 先頭の 1 秒が赤で後半が青。余白を加えて、一括で受け取れない大きさにする。
 fn clip(store: &store::Store) -> Result<i64> {
     use std::io::{Read, Write};
@@ -521,6 +553,30 @@ pub fn run() -> Result<()> {
                     {
                         return Err(format!("重ねた画像の画素が一致しません {center:?}").into());
                     }
+                    handle
+                        .get_webview_window("library")
+                        .ok_or("履歴がありません")?
+                        .eval(MAKE_CLIP)?;
+                    let value = playback.recv_timeout(Duration::from_secs(30))?;
+                    let message = serde_json::from_str::<String>(&value)?;
+                    if message != "clip" {
+                        return Err(format!("動画の編集: {message}").into());
+                    }
+                    let clip = state
+                        .store
+                        .list()?
+                        .into_iter()
+                        .find(|s| s.name.ends_with("（切り出し）"))
+                        .ok_or("切り出した動画がありません")?;
+                    if clip.video.as_ref().map(|v| v.duration_ms) != Some(500)
+                        || image::open(state.store.thumb_path(clip.id))?
+                            .to_rgba8()
+                            .get_pixel(80, 80)[2]
+                            < 150
+                    {
+                        return Err("編集後の動画の長さまたは色が一致しません".into());
+                    }
+                    println!("WebView: 挿入画像の再編集と、録画からの 500 ミリ秒の切り出しに成功");
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
                     crate::commands::set_trashed(handle.clone(), handle.state(), cut.id, true)?;
                     let error = crate::commands::delete_forever(handle.clone(), handle.state(), cut.id)

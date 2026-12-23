@@ -75,6 +75,11 @@ fn release(app: &AppHandle, group: Group, id: u64) {
         }
         tasks.remove(&group);
     }
+    // 動画の書き出しを中止するボタンと進捗の通知先を残す。
+    if group == Group::Library && state.recorder.exporting() {
+        schedule(app, group);
+        return;
+    }
     if (group == Group::Overlay && lock(&state.session).is_some())
         || (group == Group::Preview && lock(&state.preview).is_some())
     {

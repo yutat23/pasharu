@@ -116,6 +116,10 @@ impl Recorder {
         lock(&self.inner).active.as_ref().map(|a| a.state)
     }
 
+    pub fn exporting(&self) -> bool {
+        lock(&self.inner).clip.is_some()
+    }
+
     pub fn control(&self, session: Option<u64>, control: Control) -> bool {
         let inner = lock(&self.inner);
         let Some(active) = inner

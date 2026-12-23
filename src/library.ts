@@ -490,7 +490,7 @@ void listen<boolean>('library-visible', ({ payload: visible }) => {
   if (visible === !suspended) return;
   suspended = !visible;
   if (suspended) {
-    document.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+    document.querySelector<HTMLDialogElement>('dialog[open]:not(.writing)')?.close();
     savedScroll = grid.scrollTop;
     cards.clear();
     grid.replaceChildren();
