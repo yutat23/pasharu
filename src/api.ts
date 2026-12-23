@@ -32,7 +32,13 @@ export interface PhotoPreferences {
   preview: boolean;
 }
 
+export interface ResidentPreferences {
+  background: boolean;
+  releaseEarly: boolean;
+}
+
 export interface Status {
+  resident: ResidentPreferences;
   canCapture: boolean;
   photo: PhotoPreferences;
   shortcuts: Binding[];
@@ -148,7 +154,8 @@ export const api = {
   copyText: (value: string) => invoke<void>('copy_text', { value }),
   recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
-  setPreferences: (prefs: PhotoPreferences, keys: string[]) => invoke<void>('set_preferences', { prefs, keys }),
+  setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences) =>
+    invoke<void>('set_preferences', { prefs, keys, resident }),
   timerReady: () => invoke<void>('timer_ready'),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),

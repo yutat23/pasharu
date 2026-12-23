@@ -23,7 +23,8 @@
 #settings small { display: block; margin-top: 5px; font-size: 12px; color: var(--sub); }
 #settings input { margin: 0 0 0 auto; accent-color: var(--accent); }
 #settings .option { display: flex; align-items: center; border-top: 1px solid var(--line); gap: 12px; padding: 11px 2px; }
-#settings .option input { width: 17px; height: 17px; }
+#settings .option input { width: 17px; height: 17px; flex-shrink: 0; }
+#settings .resident-page small { line-height: 1.65; }
 #settings .option.inactive { opacity: .5; }
 #settings .hint { display: flex; align-items: center; gap: 8px; color: var(--sub); }
 #settings [role=alert] { color: var(--danger); margin-bottom: 10px; }

@@ -112,8 +112,8 @@ async function preferences(keysFirst = false) {
   const { showPreferences } = await import('./preferences');
   const current = await api.status();
   if (suspended || document.querySelector('dialog[open]')) return;
-  showPreferences(current, keysFirst, async (prefs, keys) => {
-    await api.setPreferences(prefs, keys);
+  showPreferences(current, keysFirst, async (prefs, keys, resident) => {
+    await api.setPreferences(prefs, keys, resident);
     await refreshStatus();
     if (!shots.length) renderGrid(false, 0);
     say('撮影の設定を保存しました');

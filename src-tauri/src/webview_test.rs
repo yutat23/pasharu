@@ -4,6 +4,8 @@
 use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
+mod resident;
+
 use crate::{
     bridge,
     idle::{self, Group},
@@ -282,7 +284,9 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
             query('#preferences').click();
             await wait(() => query('#settings[open]'));
             query('#settings input[value=historyOnly]').click();
-            for (const checkbox of document.querySelectorAll('#settings [type=checkbox]')) checkbox.click();
+            for (const checkbox of document.querySelectorAll('#settings .photo-page [type=checkbox]')) checkbox.click();
+            query('#settings .segments button:last-child').click();
+            for (const checkbox of document.querySelectorAll('#settings .resident-page [type=checkbox]')) checkbox.click();
             query('#settings .primary').click();
             await wait(() => !query('#settings[open]'));
             await report('prefs');
@@ -297,11 +301,18 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         quick: true,
         preview: false,
     };
+    let resident = crate::settings::Resident {
+        background: true,
+        release_early: true,
+    };
+    let restored = crate::settings::Settings::load(&state.store);
     if message != "prefs"
         || state.settings.photo() != prefs
-        || crate::settings::Settings::load(&state.store).photo() != prefs
+        || restored.photo() != prefs
+        || state.settings.resident() != resident
+        || restored.resident() != resident
     {
-        return Err(format!("静止画の設定に失敗: {message}").into());
+        return Err(format!("静止画・常駐の設定に失敗: {message}").into());
     }
     // 設定値を確かめてから「履歴のみ」を実行。実画面・クリップボードは使わない。
     let image = image::RgbaImage::from_fn(400, 240, |x, y| image::Rgba([x as u8, y as u8, 10, 255]));
@@ -357,20 +368,21 @@ fn check_shortcuts(handle: &tauri::AppHandle) -> Result<()> {
     let window = handle.get_webview_window("library").ok_or("履歴がありません")?;
     let state = handle.state::<AppState>();
     let prefs = state.settings.photo();
+    let resident = state.settings.resident();
     let mut keys: settings::Keys = Default::default();
     keys[0] = "Ctrl+Alt+Shift+F19".into();
     keys[4] = "Ctrl+Alt+Shift+F20".into();
     let key = keys[0].parse::<Shortcut>()?;
-    settings::set_preferences(window.clone(), prefs, keys.clone())?;
+    settings::set_preferences(window.clone(), prefs, keys.clone(), resident)?;
     if !handle.global_shortcut().is_registered(key) || state.settings.action(&key) != Some(Action::Region) {
         return Err("キーの登録に失敗しました".into());
     }
     keys.swap(0, 4);
-    settings::set_preferences(window.clone(), prefs, keys)?;
+    settings::set_preferences(window.clone(), prefs, keys, resident)?;
     if state.settings.action(&key) != Some(Action::Record) {
         return Err("キーの入れ替えに失敗しました".into());
     }
-    settings::set_preferences(window, prefs, Default::default())?;
+    settings::set_preferences(window, prefs, Default::default(), resident)?;
     if handle.global_shortcut().is_registered(key) || state.settings.action(&key).is_some() {
         return Err("キーの解除に失敗しました".into());
     }
@@ -426,6 +438,9 @@ fn benchmark_transfer(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) 
 }
 
 pub fn run() -> Result<()> {
+    if std::env::var_os("PASHARU_TEST_RESIDENT").is_some() {
+        return resident::run();
+    }
     let dir = tempfile::tempdir()?;
     let store = store::Store::open(dir.path())?;
     let original = image::RgbaImage::from_pixel(640, 400, image::Rgba([224, 60, 10, 255]));
@@ -640,8 +655,12 @@ pub fn run() -> Result<()> {
                     .initialization_script(script);
                 #[cfg(windows)]
                 let builder = builder.data_directory(profile.clone());
+                // このテストでは前面に出さずにユーザー操作を再現するため、WebKit の
+                // 非表示中のタイマー停止を避ける。製品側は標準の省電力動作を維持する。
                 #[cfg(target_os = "macos")]
-                let builder = builder.incognito(true);
+                let builder = builder
+                    .incognito(true)
+                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
                 builder.build()?;
             }
             Ok(())

@@ -1,4 +1,4 @@
-//! 静止画とグローバルショートカットの設定。登録中はメインスレッドを待つため、
+//! 撮影・常駐・グローバルショートカットの設定。登録中はメインスレッドを待つため、
 //! ショートカットの実行や状態表示で使うロックを保持したまま OS を呼ばない。
 
 use std::sync::{Mutex, OnceLock};
@@ -17,12 +17,21 @@ fn defaults() -> Keys {
     SHORTCUTS.map(str::to_string)
 }
 
+#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Resident {
+    pub background: bool,
+    pub release_early: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Config {
     #[serde(flatten)]
     photo: Preferences,
     #[serde(default = "defaults")]
     keys: Keys,
+    #[serde(default)]
+    resident: Resident,
 }
 
 impl Config {
@@ -68,6 +77,7 @@ impl Settings {
                     ..Default::default()
                 },
                 keys: defaults(),
+                resident: Resident::default(),
             }
         });
         Self {
@@ -82,6 +92,10 @@ impl Settings {
 
     pub fn photo(&self) -> Preferences {
         lock(&self.state).config.photo
+    }
+
+    pub fn resident(&self) -> Resident {
+        lock(&self.state).config.resident
     }
 
     pub fn bindings(&self) -> Vec<Binding> {
@@ -238,6 +252,7 @@ pub fn set_preferences(
     window: WebviewWindow,
     prefs: Preferences,
     keys: Keys,
+    resident: Resident,
 ) -> std::result::Result<(), String> {
     let app = window.app_handle();
     let state = app.state::<AppState>();
@@ -246,7 +261,11 @@ pub fn set_preferences(
     let before = lock(&settings.state).clone();
     let new = exchange(
         &before,
-        Config { photo: prefs, keys },
+        Config {
+            photo: prefs,
+            keys,
+            resident,
+        },
         |key, on| {
             if on {
                 app.global_shortcut().register(key)?;
@@ -279,6 +298,7 @@ mod tests {
         let config = Config {
             keys: defaults(),
             photo: Preferences::default(),
+            resident: Resident::default(),
         };
         State {
             active: parse(&config.keys).unwrap(),
@@ -386,6 +406,11 @@ mod tests {
         store.set_setting(KEY, r#"{"output":"historyOnly","quick":true,"preview":false}"#)?;
         let mut cfg = Config::read(&store)?;
         assert_eq!(cfg.keys, defaults());
+        assert_eq!(cfg.resident, Resident::default());
+        cfg.resident = Resident {
+            background: true,
+            release_early: true,
+        };
         assert_eq!(cfg.photo.output, crate::photo::Output::HistoryOnly);
         assert!(cfg.photo.quick && !cfg.photo.preview);
         cfg.keys[0] = "Ctrl+Shift+F16".to_owned();

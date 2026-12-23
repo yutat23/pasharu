@@ -45,6 +45,7 @@ pub fn reuse(app: &AppHandle, group: Group) {
 
 pub fn schedule(app: &AppHandle, group: Group) {
     let seconds = match group {
+        _ if app.state::<AppState>().settings.resident().release_early => 3,
         Group::Preview | Group::Overlay => 30,
         Group::Library => 60,
     };

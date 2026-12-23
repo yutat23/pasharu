@@ -1,4 +1,4 @@
-import { keyLabel, type PhotoOutput, type PhotoPreferences, type Status } from './api';
+import { keyLabel, type PhotoOutput, type PhotoPreferences, type ResidentPreferences, type Status } from './api';
 import { el, icon, type ICONS } from './dom';
 import './preferences.css';
 
@@ -64,7 +64,7 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
 }
 
 export function showPreferences(status: Status, keysFirst: boolean,
-  save: (prefs: PhotoPreferences, keys: string[]) => Promise<void>) {
+  save: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences) => Promise<void>) {
   const prefs = { ...status.photo };
   const quick = el('input', { type: 'checkbox', checked: prefs.quick });
   const preview = el('input', { type: 'checkbox', checked: prefs.preview });
@@ -97,30 +97,45 @@ export function showPreferences(status: Status, keysFirst: boolean,
     message.hidden = !issue;
     apply.disabled = !!issue;
   });
-  const photoTab = el('button', { textContent: '静止画', onclick: () => show(false) });
-  const keysTab = el('button', { textContent: 'ショートカット', onclick: () => show(true) });
+  const background = el('input', { type: 'checkbox', checked: status.resident.background });
+  const releaseEarly = el('input', { type: 'checkbox', checked: status.resident.releaseEarly });
+  const resident = el('div', { className: 'resident-page' },
+    el('label', { className: 'option' }, el('div', {},
+      el('b', { textContent: '起動時に履歴を開かない' }),
+      el('small', { textContent: `次回の起動時から${status.mac ? 'メニューバー' : '通知領域'}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。` })), background),
+    el('label', { className: 'option' }, el('div', {},
+      el('b', { textContent: '非表示の画面を早めに解放' }),
+      el('small', { textContent: '履歴・範囲選択・プレビューを閉じた3秒後にメモリを節約します。次に開くときに少し時間がかかります。' })), releaseEarly));
+  const pages = [
+    { title: '静止画', panel: photos },
+    { title: 'ショートカット', panel: shortcuts.panel },
+    { title: '常駐', panel: resident },
+  ].map(({ title, panel }) => ({
+    panel,
+    tab: el('button', { textContent: title, onclick: () => show(panel) }),
+  }));
   const dialog = el('dialog', { id: 'settings' },
     el('div', { className: 'heading' }, el('h2', { textContent: '撮影の設定' }),
-      el('div', { className: 'segments' }, photoTab, keysTab)),
-    photos,
-    shortcuts.panel,
+      el('div', { className: 'segments' }, ...pages.map(page => page.tab))),
+    ...pages.map(page => page.panel),
     message,
     el('div', { className: 'actions' }, cancel, apply),
   );
-  function show(keys: boolean) {
-    photos.hidden = keys;
-    shortcuts.panel.hidden = !keys;
-    photoTab.setAttribute('aria-pressed', String(!keys));
-    keysTab.setAttribute('aria-pressed', String(keys));
+  function show(target: HTMLElement) {
+    pages.forEach(({ tab, panel }) => {
+      panel.hidden = panel !== target;
+      tab.setAttribute('aria-pressed', String(panel === target));
+    });
   }
-  show(keysFirst);
+  show(keysFirst ? shortcuts.panel : photos);
   dialog.setAttribute('aria-label', '撮影の設定');
   dialog.onclose = () => dialog.remove();
   cancel.onclick = () => dialog.close();
   apply.onclick = async () => {
     dialog.inert = true;
     try {
-      await save({ ...prefs, quick: quick.checked }, shortcuts.keys());
+      await save({ ...prefs, quick: quick.checked }, shortcuts.keys(),
+        { background: background.checked, releaseEarly: releaseEarly.checked });
       dialog.close();
     } catch (e) {
       message.textContent = String(e);

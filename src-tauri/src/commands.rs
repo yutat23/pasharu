@@ -26,6 +26,7 @@ pub struct Preview {
 pub struct Status {
     can_capture: bool,
     photo: crate::photo::Preferences,
+    resident: crate::settings::Resident,
     shortcuts: Vec<crate::settings::Binding>,
     can_repeat: bool,
     recording: Option<recording::Status>,
@@ -306,6 +307,7 @@ pub fn status(state: State<AppState>) -> Status {
     Status {
         can_capture: platform::can_capture(),
         photo: state.settings.photo(),
+        resident: state.settings.resident(),
         shortcuts: state.settings.bindings(),
         can_repeat: lock(&state.last_region).is_some(),
         recording: state.recorder.current(),

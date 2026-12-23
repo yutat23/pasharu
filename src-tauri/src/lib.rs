@@ -520,7 +520,9 @@ pub fn run() {
             app.manage(AppState::new(store));
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;
-            perform(handle, Action::Library);
+            if !handle.state::<AppState>().settings.resident().background {
+                perform(handle, Action::Library);
+            }
             update::start(handle);
             Ok(())
         })
