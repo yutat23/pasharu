@@ -1,57 +1,97 @@
 /** 編集内容の描画。画面表示と書き出しで同じ関数を使い、見た目が変わらないようにする */
 import type { Point, Rect } from '../selection';
-import { stepLabel, type Doc, type Item, type LineStyle, type MosaicItem, type TextItem } from './model';
+import * as m from './model';
+import type { Doc, HeadStyle, Item, LoupeItem, MosaicItem, TextItem } from './model';
 
-export const FONT = `-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', 'Segoe UI', sans-serif`;
-export const LINE_HEIGHT = 1.4;
+const SYSTEM_FONT = `-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', 'Segoe UI', sans-serif`;
 export const TEXT_PADDING = 0.3;
 
 type Ctx = CanvasRenderingContext2D;
 const ruler = document.createElement('canvas').getContext('2d')!;
 
+/** CSS の font-family。指定したフォントがない環境では標準のフォントで表示する */
+export const fontFamily = (name: string) =>
+  name ? `"${name.replace(/["\\]/g, '\\$&')}", ${SYSTEM_FONT}` : SYSTEM_FONT;
+const fontOf = (t: TextItem) => `${t.italic ? 'italic ' : ''}${t.weight} ${t.size}px ${fontFamily(t.font)}`;
+
+const lineWidth = (ctx: Ctx, line: string, spacing: number) =>
+  ctx.measureText(line).width + spacing * [...line].length;
+
 export function measureText(item: TextItem): { width: number; height: number } {
-  ruler.font = `700 ${item.size}px ${FONT}`;
+  ruler.font = fontOf(item);
   const lines = item.text.split('\n');
-  const pad = item.size * TEXT_PADDING;
   return {
-    width: Math.max(item.size * 0.5, ...lines.map((l) => ruler.measureText(l).width)) + pad * 2,
-    height: lines.length * item.size * LINE_HEIGHT,
+    width:
+      Math.max(item.size * 0.5, ...lines.map((l) => lineWidth(ruler, l, item.spacing))) + item.size * TEXT_PADDING * 2,
+    height: (lines.length * item.size * item.lineHeight) / 100,
   };
+}
+
+let layer: HTMLCanvasElement | null = null;
+
+/**
+ * 不透明度や影を、描いたもの全体にまとめてかける。
+ * 線と塗りに別々にかけると、重なった部分だけ濃くなるため
+ */
+function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, blend?: GlobalCompositeOperation) {
+  if (item.opacity >= 100 && !item.shadow && !blend) return draw(ctx);
+  layer ??= document.createElement('canvas');
+  const { width, height } = ctx.canvas;
+  if (layer.width !== width || layer.height !== height) Object.assign(layer, { width, height });
+  const sub = layer.getContext('2d')!;
+  sub.setTransform(1, 0, 0, 1, 0, 0);
+  sub.clearRect(0, 0, width, height);
+  sub.setTransform(ctx.getTransform());
+  sub.save();
+  draw(sub);
+  sub.restore();
+  const scale = ctx.getTransform().a;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = item.opacity / 100;
+  if (blend) ctx.globalCompositeOperation = blend;
+  if (item.shadow) {
+    ctx.shadowColor = 'rgb(0 0 0 / 0.45)';
+    ctx.shadowBlur = blur * scale;
+    ctx.shadowOffsetY = blur * 0.25 * scale;
+  }
+  ctx.drawImage(layer, 0, 0);
 }
 
 function drawText(ctx: Ctx, item: TextItem) {
   const { width, height } = measureText(item);
-  ctx.font = `700 ${item.size}px ${FONT}`;
+  if (item.box) {
+    const pad = item.boxPadding;
+    ctx.save();
+    ctx.globalAlpha = item.boxOpacity / 100;
+    ctx.fillStyle = item.boxColor;
+    ctx.beginPath();
+    roundRect(ctx, { x: item.x - pad, y: item.y - pad, width: width + pad * 2, height: height + pad * 2 }, item.boxRadius);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.font = fontOf(item);
   ctx.textBaseline = 'alphabetic';
   ctx.lineJoin = 'round';
-  if (item.decoration === 'box') {
-    ctx.fillStyle = item.outlineColor;
-    ctx.beginPath();
-    ctx.roundRect(item.x, item.y, width, height, item.size * 0.25);
-    ctx.fill();
-  }
-  const m = ctx.measureText('あg');
-  const line = item.size * LINE_HEIGHT;
+  const f = ctx.measureText('あg');
+  const row = (item.size * item.lineHeight) / 100;
   // CSS の行の中央そろえと同じ位置に置く
-  const baseline = (line - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent;
+  const baseline = (row - f.fontBoundingBoxAscent - f.fontBoundingBoxDescent) / 2 + f.fontBoundingBoxAscent;
+  const pad = item.size * TEXT_PADDING;
   const each = (draw: (text: string, x: number, y: number) => void) =>
-    item.text
-      .split('\n')
-      .forEach((t, i) => draw(t, item.x + item.size * TEXT_PADDING, item.y + baseline + line * i));
-  const shadow = () => {
-    if (item.decoration !== 'shadow') return;
-    const scale = ctx.getTransform().a;
-    ctx.shadowColor = 'rgb(0 0 0 / 0.5)';
-    ctx.shadowBlur = item.size * 0.25 * scale;
-    ctx.shadowOffsetY = item.size * 0.06 * scale;
-  };
-  const outlined = item.outline && item.decoration !== 'box';
-  shadow();
-  if (outlined) {
+    item.text.split('\n').forEach((line, i) => {
+      const free = width - pad * 2 - lineWidth(ctx, line, item.spacing);
+      let x = item.x + pad + (item.align === 'left' ? 0 : item.align === 'center' ? free / 2 : free);
+      const y = item.y + baseline + row * i;
+      if (!item.spacing) return draw(line, x, y);
+      for (const c of line) {
+        draw(c, x, y);
+        x += ctx.measureText(c).width + item.spacing;
+      }
+    });
+  if (item.outline) {
     ctx.strokeStyle = item.outlineColor;
     ctx.lineWidth = item.outlineWidth;
     each((t, x, y) => ctx.strokeText(t, x, y));
-    ctx.shadowColor = 'transparent';
   }
   ctx.fillStyle = item.color;
   each((t, x, y) => ctx.fillText(t, x, y));
@@ -61,14 +101,15 @@ function drawText(ctx: Ctx, item: TextItem) {
 function rough(points: Point[], amount: number, seed: number): Point[] {
   const out: Point[] = [];
   let travelled = 0;
+  const pitch = Math.max(amount, 0.5);
   points.forEach((a, i) => {
     const b = points[i + 1];
     if (!b) return void out.push(a);
     const length = Math.hypot(b.x - a.x, b.y - a.y);
-    const steps = Math.max(1, Math.ceil(length / (amount * 3)));
+    const steps = Math.max(1, Math.ceil(length / (pitch * 3)));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
-      const d = (travelled + length * t) / (amount * 14);
+      const d = (travelled + length * t) / (pitch * 14);
       const wave = Math.sin(d * 2.1 + seed * 1.7) + 0.6 * Math.sin(d * 4.7 + seed * 3.1);
       const n = length ? (wave * amount) / length : 0;
       out.push({ x: a.x + (b.x - a.x) * t - (b.y - a.y) * n, y: a.y + (b.y - a.y) * t + (b.x - a.x) * n });
@@ -92,107 +133,290 @@ function trace(ctx: Ctx, points: Point[]) {
   });
 }
 
-function setLine(ctx: Ctx, color: string, width: number, line: LineStyle = 'solid') {
+function setLine(ctx: Ctx, color: string, width: number, style?: { line: m.LineStyle; detail: number }) {
   ctx.strokeStyle = ctx.fillStyle = color;
   ctx.lineWidth = width;
   ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.setLineDash(line === 'dashed' ? [width * 1.5, width * 2.2] : []);
+  const gap = (style?.detail ?? 100) / 100;
+  if (style?.line === 'dashed') ctx.setLineDash([width * 1.5, width * (1 + 1.2 * gap)]);
+  else if (style?.line === 'dotted') ctx.setLineDash([0.01, width * (1 + gap)]);
 }
 
-function outline(item: Extract<Item, { type: 'shape' }>): Point[] {
-  const { x, y, width: w, height: h } = item;
-  if (item.shape === 'rect') {
-    return [
-      [x, y],
-      [x + w, y],
-      [x + w, y + h],
-      [x, y + h],
-      [x, y],
-    ].map(([px = 0, py = 0]) => ({ x: px, y: py }));
+const wobble = (item: { id: number; detail: number }, width: number, points: Point[]) =>
+  rough(points, (width * 0.6 * item.detail) / 100, item.id);
+
+function roundRect(ctx: Ctx, r: Rect, radius: number) {
+  ctx.roundRect(r.x, r.y, r.width, r.height, Math.max(0, Math.min(radius, r.width / 2, r.height / 2)));
+}
+
+/** 角を丸めた多角形 */
+function roundPolygon(ctx: Ctx, corners: Point[], radius: number) {
+  const at = (i: number) => corners[(i + corners.length) % corners.length]!;
+  corners.forEach((p, i) => {
+    const [a, b] = [at(i - 1), at(i + 1)];
+    const [la, lb] = [Math.hypot(a.x - p.x, a.y - p.y), Math.hypot(b.x - p.x, b.y - p.y)];
+    if (la < 0.01 || lb < 0.01) return;
+    // 角の両側で辺の半分までしか使わない
+    const cos = ((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y)) / (la * lb);
+    const tanHalf = Math.sqrt(Math.max(1 - cos, 0) / Math.max(1 + cos, 1e-6));
+    const r = Math.min(radius, (Math.min(la, lb) / 2) * tanHalf);
+    if (i === 0) ctx.moveTo((p.x + a.x) / 2, (p.y + a.y) / 2);
+    ctx.arcTo(p.x, p.y, (p.x + b.x) / 2, (p.y + b.y) / 2, Math.max(r, 0));
+  });
+  ctx.closePath();
+}
+
+function areaPath(ctx: Ctx, r: Rect, shape: string, radius: number) {
+  if (shape === 'ellipse') {
+    ctx.moveTo(r.x + r.width, r.y + r.height / 2);
+    ctx.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2);
+  } else if (shape === 'rect') roundRect(ctx, r, radius);
+  else roundPolygon(ctx, m.polygonOf({ ...r, shape }), radius);
+}
+
+/** 手描き用に、図形の輪郭を点の並びにする */
+function outline(r: Rect, shape: string): Point[] {
+  if (shape !== 'ellipse') {
+    const corners = m.polygonOf({ ...r, shape });
+    return [...corners, corners[0]!];
   }
   return Array.from({ length: 49 }, (_, i) => {
     const a = (i / 48) * Math.PI * 2;
-    return { x: x + w / 2 + (Math.cos(a) * w) / 2, y: y + h / 2 + (Math.sin(a) * h) / 2 };
+    return { x: r.x + r.width / 2 + (Math.cos(a) * r.width) / 2, y: r.y + r.height / 2 + (Math.sin(a) * r.height) / 2 };
   });
 }
 
-function drawItem(ctx: Ctx, doc: Doc, item: Item) {
+/** 先端の形ごとに、線を手前で止める長さ（先端の大きさに対する割合） */
+const HEAD_CUT: Record<HeadStyle, number> = { none: 0, bar: 0, open: 0.05, circle: 0.2, stealth: 0.6, triangle: 0.8 };
+
+/** 並びの先頭から `length` だけ切り落とす */
+function cutStart(points: Point[], length: number): Point[] {
+  let left = length;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b] = [points[i]!, points[i + 1]!];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d > left) {
+      const t = left / d;
+      return [{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, ...points.slice(i + 1)];
+    }
+    left -= d;
+  }
+  return points.slice(-1);
+}
+
+function drawHead(ctx: Ctx, style: HeadStyle, tip: Point, back: Point, size: number, width: number) {
+  if (style === 'none') return;
+  const length = Math.hypot(tip.x - back.x, tip.y - back.y) || 1;
+  const u = { x: (tip.x - back.x) / length, y: (tip.y - back.y) / length };
+  /** 先端から後ろへ `along`、横へ `side` の位置 */
+  const at = (along: number, side: number): [number, number] => [
+    tip.x - u.x * along * size - u.y * side * size,
+    tip.y - u.y * along * size + u.x * side * size,
+  ];
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (style === 'circle') {
+    ctx.arc(tip.x, tip.y, size * 0.32, 0, Math.PI * 2);
+    return ctx.fill();
+  }
+  if (style === 'bar' || style === 'open') {
+    ctx.lineWidth = width;
+    if (style === 'bar') {
+      ctx.moveTo(...at(0, 0.45));
+      ctx.lineTo(...at(0, -0.45));
+    } else {
+      ctx.moveTo(...at(0.75, 0.55));
+      ctx.lineTo(tip.x, tip.y);
+      ctx.lineTo(...at(0.75, -0.55));
+    }
+    return ctx.stroke();
+  }
+  ctx.moveTo(tip.x, tip.y);
+  ctx.lineTo(...at(1, 0.45));
+  if (style === 'stealth') ctx.lineTo(...at(0.68, 0));
+  ctx.lineTo(...at(1, -0.45));
+  ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = width * 0.5;
+  ctx.stroke();
+}
+
+function drawArrow(ctx: Ctx, item: m.ArrowItem) {
+  const path = m.arrowPath(item);
+  const length = path.reduce((sum, p, i) => (i ? sum + Math.hypot(p.x - path[i - 1]!.x, p.y - path[i - 1]!.y) : 0), 0);
+  if (length < 1) return;
+  const ends = (item.head === 'none' ? 0 : 1) + (item.tail === 'none' ? 0 : 1);
+  const head = Math.min((item.width * 4 * item.headSize) / 100, length / Math.max(ends, 1));
+  let shaft = cutStart(path, head * HEAD_CUT[item.tail]);
+  shaft = cutStart(shaft.reverse(), head * HEAD_CUT[item.head]).reverse();
+  if (item.line === 'hand' && shaft.length > 1) shaft = wobble(item, item.width, shaft);
+  setLine(ctx, item.color, item.width, item);
+  if (item.body === 'taper' && shaft.length > 1) {
+    // 元は細く、先に向かって太くなる帯を塗る
+    const sides: [Point[], Point[]] = [[], []];
+    shaft.forEach((p, i) => {
+      const [a, b] = [shaft[Math.max(i - 1, 0)]!, shaft[Math.min(i + 1, shaft.length - 1)]!];
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const half = (item.width / 2) * (0.15 + (1.35 * i) / (shaft.length - 1));
+      const n = { x: (-(b.y - a.y) / d) * half, y: ((b.x - a.x) / d) * half };
+      sides[0].push({ x: p.x + n.x, y: p.y + n.y });
+      sides[1].unshift({ x: p.x - n.x, y: p.y - n.y });
+    });
+    ctx.beginPath();
+    for (const p of sides.flat()) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    trace(ctx, shaft);
+    ctx.stroke();
+  }
+  // 曲がっているときは、先端の少し手前の点から向きを決める
+  const aim = (points: Point[]) => cutStart(points, Math.min(head * 0.7, length * 0.4))[0]!;
+  drawHead(ctx, item.head, path[path.length - 1]!, aim([...path].reverse()), head, item.width);
+  drawHead(ctx, item.tail, path[0]!, aim(path), head, item.width);
+}
+
+function drawShape(ctx: Ctx, item: m.ShapeItem) {
+  const path = () => {
+    if (item.line === 'hand') trace(ctx, wobble(item, Math.max(item.lineWidth, 2), outline(item, item.shape)));
+    else {
+      ctx.beginPath();
+      areaPath(ctx, item, item.shape, item.radius);
+    }
+  };
+  if (item.fill) {
+    path();
+    ctx.save();
+    ctx.globalAlpha = item.fillOpacity / 100;
+    ctx.fillStyle = item.fillColor;
+    ctx.fill();
+    ctx.restore();
+  }
+  if (item.lineWidth <= 0) return;
+  setLine(ctx, item.color, item.lineWidth, item);
+  path();
+  ctx.stroke();
+}
+
+function drawStep(ctx: Ctx, doc: Doc, item: m.StepItem) {
+  const r = item.size / 2;
+  const plate = (radius: number, color: string) => {
+    ctx.beginPath();
+    areaPath(
+      ctx,
+      { x: item.x - radius, y: item.y - radius, width: radius * 2, height: radius * 2 },
+      item.shape === 'circle' ? 'ellipse' : 'rect',
+      radius * 0.4,
+    );
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  if (item.border > 0) plate(r, item.borderColor);
+  plate(r * (1 - item.border / 100), item.color);
+  const text = m.stepLabel(doc, item);
+  ctx.fillStyle = item.textColor;
+  ctx.font = `700 ${r * (text.length > 2 ? 0.62 : text.length > 1 ? 0.8 : 1)}px ${SYSTEM_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  const f = ctx.measureText(text);
+  ctx.fillText(text, item.x, item.y + (f.actualBoundingBoxAscent - f.actualBoundingBoxDescent) / 2);
+}
+
+/**
+ * 拡大する場所とレンズをつなぐ 2 本の線。2 つは相似なので、相似の中心から見て一番外側の点同士を結ぶ。
+ * 重なっているときは線を引かない
+ */
+function lensLinks(item: LoupeItem): [Point, Point][] {
+  const [small, big] = [m.lensSource(item), m.lensRect(item)];
+  const z = item.zoom / 100;
+  const center = { x: (z * item.sx - item.x) / (z - 1), y: (z * item.sy - item.y) / (z - 1) };
+  const axis = { x: item.x - item.sx, y: item.y - item.sy };
+  const [from, to] = [outline(small, item.shape), outline(big, item.shape)];
+  const angles = from.map((p) => {
+    const v = { x: p.x - center.x, y: p.y - center.y };
+    return Math.atan2(axis.x * v.y - axis.y * v.x, axis.x * v.x + axis.y * v.y);
+  });
+  const [low, high] = [Math.min(...angles), Math.max(...angles)];
+  if (high - low > Math.PI * 0.95 || high >= Math.PI / 2 || low <= -Math.PI / 2) return [];
+  return [low, high].map((a) => {
+    const i = angles.indexOf(a);
+    return [from[i]!, to[i]!];
+  });
+}
+
+function drawLoupe(ctx: Ctx, source: Source, doc: Doc, item: LoupeItem) {
+  const lens = m.lensRect(item);
+  const area = m.lensSource(item);
+  const z = item.zoom / 100;
+  const border = item.borderWidth;
+  if (border > 0) {
+    setLine(ctx, item.color, Math.max(border * 0.6, 1));
+    if (item.link) {
+      ctx.beginPath();
+      for (const [a, b] of lensLinks(item)) {
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+    }
+    if (item.frame) {
+      ctx.beginPath();
+      areaPath(ctx, area, item.shape, item.radius / z);
+      ctx.stroke();
+    }
+  }
+  ctx.save();
+  ctx.beginPath();
+  areaPath(ctx, lens, item.shape, item.radius);
+  ctx.clip();
+  // 画像の外側にあたる部分
+  ctx.fillStyle = '#d5d8db';
+  ctx.fillRect(lens.x, lens.y, lens.width, lens.height);
+  ctx.translate(item.x, item.y);
+  ctx.scale(z, z);
+  ctx.translate(-item.sx, -item.sy);
+  // 隠した部分がレンズの中で見えないように、モザイク済みの画像を拡大する
+  drawBase(ctx, source, doc, item.smooth);
+  ctx.restore();
+  if (border > 0) {
+    setLine(ctx, item.color, border);
+    ctx.beginPath();
+    areaPath(ctx, lens, item.shape, item.radius);
+    ctx.stroke();
+  }
+}
+
+function drawItem(ctx: Ctx, source: Source, doc: Doc, item: Item) {
   switch (item.type) {
     case 'text':
-      drawText(ctx, item);
-      break;
-    case 'arrow': {
-      const length = Math.hypot(item.x2 - item.x1, item.y2 - item.y1);
-      if (length < 1) break;
-      setLine(ctx, item.color, item.width, item.line);
-      const head = Math.min(item.width * 4, length);
-      const ux = (item.x2 - item.x1) / length;
-      const uy = (item.y2 - item.y1) / length;
-      const base = { x: item.x2 - ux * head * 0.8, y: item.y2 - uy * head * 0.8 };
-      const shaft = [{ x: item.x1, y: item.y1 }, base];
-      trace(ctx, item.line === 'hand' ? rough(shaft, item.width * 0.6, item.id) : shaft);
-      ctx.stroke();
-      const side = head * 0.45;
-      ctx.setLineDash([]);
-      ctx.lineWidth = item.width * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(item.x2, item.y2);
-      ctx.lineTo(item.x2 - ux * head - uy * side, item.y2 - uy * head + ux * side);
-      ctx.lineTo(item.x2 - ux * head + uy * side, item.y2 - uy * head - ux * side);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      break;
-    }
-    case 'shape': {
-      setLine(ctx, item.color, item.lineWidth, item.line);
-      if (item.line === 'hand') trace(ctx, rough(outline(item), item.lineWidth * 0.6, item.id));
-      else {
-        ctx.beginPath();
-        if (item.shape === 'rect') {
-          const radius = Math.min(item.lineWidth * 2, item.width / 2, item.height / 2);
-          ctx.roundRect(item.x, item.y, item.width, item.height, radius);
-        } else {
-          const [rx, ry] = [item.width / 2, item.height / 2];
-          ctx.ellipse(item.x + rx, item.y + ry, rx, ry, 0, 0, Math.PI * 2);
-        }
-      }
-      if (item.fill) ctx.fill();
-      ctx.stroke();
-      break;
-    }
+      return compose(ctx, item, item.size * 0.25, (c) => drawText(c, item));
+    case 'arrow':
+      return compose(ctx, item, item.width * 1.5, (c) => drawArrow(c, item));
+    case 'shape':
+      return compose(ctx, item, Math.max(item.lineWidth, 4) * 2, (c) => drawShape(c, item));
     case 'pen':
+      return compose(ctx, item, item.width * 1.5, (c) => {
+        setLine(c, item.color, item.width, item);
+        trace(c, item.line === 'hand' ? wobble(item, item.width, item.points) : item.points);
+        c.stroke();
+      });
     case 'marker':
-      setLine(ctx, item.color, item.width);
-      if (item.type === 'marker') {
-        ctx.globalAlpha = 0.45;
-        ctx.globalCompositeOperation = 'multiply';
-      }
-      trace(ctx, item.points);
-      ctx.stroke();
-      break;
-    case 'step': {
-      const r = item.size / 2;
-      const text = stepLabel(doc, item);
-      ctx.beginPath();
-      ctx.arc(item.x, item.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = 'rgb(0 0 0 / 0.35)';
-      ctx.shadowBlur = r * 0.4 * ctx.getTransform().a;
-      ctx.fill();
-      ctx.shadowColor = 'transparent';
-      ctx.beginPath();
-      ctx.arc(item.x, item.y, r * 0.84, 0, Math.PI * 2);
-      ctx.fillStyle = item.color;
-      ctx.fill();
-      ctx.fillStyle = item.color === '#ffffff' || item.color === '#ffcc00' ? '#1d1d1f' : '#ffffff';
-      ctx.font = `700 ${r * (text.length > 1 ? 0.8 : 1)}px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      const m = ctx.measureText(text);
-      ctx.fillText(text, item.x, item.y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
-      break;
-    }
+      return compose(
+        ctx,
+        item,
+        0,
+        (c) => {
+          setLine(c, item.color, item.width);
+          c.lineCap = item.cap === 'square' ? 'butt' : 'round';
+          trace(c, item.points);
+          c.stroke();
+        },
+        'multiply',
+      );
+    case 'step':
+      return compose(ctx, item, item.size * 0.2, (c) => drawStep(c, doc, item));
+    case 'loupe':
+      return compose(ctx, item, item.size * 0.08, (c) => drawLoupe(c, source, doc, item));
   }
 }
 
@@ -256,15 +480,16 @@ function drawMosaic(ctx: Ctx, source: Source, item: MosaicItem) {
   const width = Math.min(source.width, Math.ceil(item.x + item.width)) - left;
   const height = Math.min(source.height, Math.ceil(item.y + item.height)) - top;
   if (width < 1 || height < 1) return;
+  const area = { x: left, y: top, width, height };
   ctx.beginPath();
-  ctx.rect(left, top, width, height);
+  areaPath(ctx, area, item.shape, item.radius);
   if (item.mode === 'fill') {
-    ctx.fillStyle = '#1d1d1f';
+    ctx.fillStyle = item.color;
     ctx.fill();
     return;
   }
   const size = Math.max(2, Math.round(item.strength));
-  const blocks = average(source, { x: left, y: top, width, height }, size);
+  const blocks = average(source, area, size);
   ctx.clip();
   ctx.imageSmoothingEnabled = item.mode === 'blur';
   ctx.imageSmoothingQuality = 'high';
@@ -272,34 +497,51 @@ function drawMosaic(ctx: Ctx, source: Source, item: MosaicItem) {
   ctx.drawImage(blocks, left, top, blocks.width * size, blocks.height * size);
 }
 
-/** 元画像の座標で描く。`skip` は入力中の文字など、描かないもの */
-export function drawDoc(ctx: Ctx, source: Source, doc: Doc, skip: number | null = null) {
-  const draw = (f: () => void) => {
-    ctx.save();
-    f();
-    ctx.restore();
-  };
-  draw(() => {
+function isolated(ctx: Ctx, draw: () => void) {
+  ctx.save();
+  draw();
+  ctx.restore();
+}
+
+/** 元画像と、隠す処理。注釈はこの上に重ねる */
+function drawBase(ctx: Ctx, source: Source, doc: Doc, smooth = true) {
+  isolated(ctx, () => {
+    ctx.imageSmoothingEnabled = smooth;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(source.image, 0, 0);
   });
-  // 隠す処理は必ず元画像に対して行い、その上に注釈を重ねる
-  for (const item of doc.items) if (item.type === 'mosaic') draw(() => drawMosaic(ctx, source, item));
+  for (const item of doc.items) if (item.type === 'mosaic') isolated(ctx, () => drawMosaic(ctx, source, item));
+}
+
+/** 元画像の座標で描く。`skip` は入力中の文字など、描かないもの */
+export function drawDoc(ctx: Ctx, source: Source, doc: Doc, skip: number | null = null) {
+  drawBase(ctx, source, doc);
   const spots = doc.items.filter((i) => i.type === 'spot');
   if (spots.length) {
-    draw(() => {
-      // 範囲が重なっても明るいままにするため、重なりを除いた外側を 1 つずつ切り取る
+    isolated(ctx, () => {
+      // 範囲が重なっても明るいままにするため、1 つずつ外側だけに絞り込む
       for (const s of spots) {
         ctx.beginPath();
         ctx.rect(0, 0, source.width, source.height);
-        ctx.roundRect(s.x, s.y, s.width, s.height, Math.min(12, s.width / 2, s.height / 2));
+        areaPath(ctx, s, s.shape, s.radius);
         ctx.clip('evenodd');
       }
       ctx.fillStyle = `rgb(0 0 0 / ${Math.max(...spots.map((s) => s.dim)) / 100})`;
       ctx.fillRect(0, 0, source.width, source.height);
     });
+    for (const s of spots) {
+      if (s.borderWidth <= 0) continue;
+      isolated(ctx, () => {
+        setLine(ctx, s.borderColor, s.borderWidth);
+        ctx.beginPath();
+        areaPath(ctx, s, s.shape, s.radius);
+        ctx.stroke();
+      });
+    }
   }
-  for (const item of doc.items) if (item.id !== skip) draw(() => drawItem(ctx, doc, item));
+  for (const item of doc.items) {
+    if (item.id !== skip) isolated(ctx, () => drawItem(ctx, source, doc, item));
+  }
 }
 
 /** 編集を焼き込んだ PNG を作る */

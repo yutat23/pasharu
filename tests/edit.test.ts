@@ -3,11 +3,16 @@ import { test } from 'node:test';
 import * as m from '../src/edit/model.ts';
 
 const measure = (t: m.TextItem) => ({ width: t.text.length * t.size, height: t.size });
-const step = (id: number, label: m.StepItem['label'] = 'number'): m.StepItem => ({ id, type: 'step', x: id * 100, y: 50, size: 30, color: '#e5342b', label });
-const shape = (id: number, extra: Partial<m.ShapeItem> = {}): m.ShapeItem => ({
-  id, type: 'shape', shape: 'rect', x: 100, y: 100, width: 200, height: 100, color: '#e5342b', lineWidth: 4, line: 'solid', fill: false, ...extra,
+const common = { opacity: 100, shadow: false };
+const step = (id: number, label: m.StepItem['label'] = 'number'): m.StepItem => ({ id, type: 'step', x: id * 100, y: 50, size: 30, color: '#e5342b', label,
+  shape: 'circle', textColor: '#ffffff', border: 16, borderColor: '#ffffff', start: 1, ...common,
 });
-const arrow: m.ArrowItem = { id: 1, type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, color: '#e5342b', width: 6, line: 'solid' };
+const shape = (id: number, extra: Partial<m.ShapeItem> = {}): m.ShapeItem => ({
+  id, type: 'shape', shape: 'rect', x: 100, y: 100, width: 200, height: 100, color: '#e5342b', lineWidth: 4, line: 'solid', detail: 100, radius: 0,
+  fill: false, fillColor: '#ffcc00', fillOpacity: 100, ...common, ...extra,
+});
+const arrow: m.ArrowItem = { id: 1, type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, color: '#e5342b', width: 6, line: 'solid', detail: 100,
+  body: 'line', head: 'triangle', tail: 'none', headSize: 100, bend: 0, ...common };
 const doc = (...items: m.Item[]): m.Doc => ({ ...m.emptyDoc(), items });
 const labels = (d: m.Doc) => d.items.map((i) => m.stepLabel(d, i as m.StepItem));
 
@@ -32,7 +37,7 @@ test('塗りつぶさない図形は、線の上でだけ選べる', () => {
   assert.equal(at(200, 150, { shape: 'ellipse' }), false);
 });
 test('重なっているときは手前を選び、モザイクは最後にする', () => {
-  const mosaic: m.MosaicItem = { id: 9, type: 'mosaic', x: 0, y: 0, width: 400, height: 400, mode: 'pixel', strength: 12 };
+  const mosaic: m.MosaicItem = { id: 9, type: 'mosaic', x: 0, y: 0, width: 400, height: 400, mode: 'pixel', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', ...common };
   const d = doc(shape(1, { fill: true }), shape(2, { fill: true }), mosaic);
   assert.equal(m.itemAt(d, { x: 150, y: 150 }, 0, measure)?.id, 2);
   assert.equal(m.itemAt(d, { x: 10, y: 10 }, 0, measure)?.id, 9);
@@ -70,6 +75,66 @@ test('元に戻す、やり直す', () => {
   assert.equal(h.canRedo, false);
 });
 test('新しい版の編集内容は開かない', () => {
-  assert.throws(() => m.parseDoc('{"version":2,"items":[]}'));
+  assert.throws(() => m.parseDoc('{"version":3,"items":[]}'));
   assert.deepEqual(m.parseDoc(null), m.emptyDoc());
+});
+test('細かい設定がなかった版の編集を、同じ見た目で引き継ぐ', () => {
+  const old = {
+    version: 1,
+    crop: null,
+    items: [
+      { id: 1, type: 'text', x: 0, y: 0, text: 'a', color: '#ffffff', size: 40, outline: true, outlineWidth: 6, outlineColor: '#e5342b', decoration: 'box' },
+      { id: 2, type: 'shape', shape: 'rect', x: 0, y: 0, width: 9, height: 9, color: '#0066e6', lineWidth: 4, line: 'solid', fill: true },
+      { id: 3, type: 'marker', points: [], color: '#ffcc00', width: 20 },
+      { id: 4, type: 'step', x: 0, y: 0, size: 30, color: '#ffcc00', label: 'number' },
+      { id: 5, type: 'spot', x: 0, y: 0, width: 9, height: 9, dim: 50 },
+    ],
+  };
+  const { version, items } = m.parseDoc(JSON.stringify(old));
+  const [text, shape, marker, step, spot] = items as any[];
+  assert.equal(version, 2);
+  assert.deepEqual([text.box, text.boxColor, text.outline, text.boxRadius, text.lineHeight, 'decoration' in text], [true, '#e5342b', false, 10, 140, false]);
+  assert.deepEqual([shape.radius, shape.fillColor, shape.fillOpacity], [8, '#0066e6', 100]);
+  assert.equal(marker.opacity, 45);
+  assert.deepEqual([step.textColor, step.shadow, step.start], ['#1d1d1f', true, 1]);
+  assert.deepEqual([spot.radius, spot.borderWidth], [12, 0]);
+});
+test('番号は途中から始められる', () => {
+  assert.deepEqual(labels(doc({ ...step(1), start: 5 }, { ...step(2), start: 5 })), ['5', '6']);
+});
+test('矢印は真ん中のつまみで曲げられ、曲がった線の上で選べる', () => {
+  const bent = m.dragGrip(arrow, 'bend', { x: 50, y: 0 }, { x: 50, y: -30 }, false, measure) as m.ArrowItem;
+  assert.equal(bent.bend, 30);
+  assert.deepEqual(m.arrowMiddle(bent), { x: 50, y: -30 });
+  assert.equal(m.hits(bent, { x: 50, y: -30 }, 2, measure), true);
+  assert.equal(m.hits(bent, { x: 50, y: 0 }, 2, measure), false);
+  assert.equal((m.dragGrip(bent, 'bend', { x: 50, y: -30 }, { x: 50, y: 2 }, false, measure) as m.ArrowItem).bend, 0);
+});
+test('ルーペは倍率に応じた範囲を拡大し、レンズと元の場所を別々に動かせる', () => {
+  const loupe: m.LoupeItem = {
+    id: 1, type: 'loupe', sx: 50, sy: 60, x: 300, y: 200, size: 200, aspect: 50, zoom: 400, shape: 'rect', radius: 0,
+    smooth: true, color: '#e5342b', borderWidth: 4, frame: true, link: true, ...common,
+  };
+  assert.deepEqual(m.lensRect(loupe), { x: 200, y: 150, width: 200, height: 100 });
+  assert.deepEqual(m.lensSource(loupe), { x: 25, y: 47.5, width: 50, height: 25 });
+  const lens = m.translate(loupe, 10, 0) as m.LoupeItem;
+  assert.deepEqual([lens.x, lens.sx], [310, 50]);
+  const from = m.dragGrip(loupe, 'source', { x: 0, y: 0 }, { x: 5, y: 6 }, false, measure) as m.LoupeItem;
+  assert.deepEqual([from.sx, from.sy, from.x], [55, 66, 300]);
+  const edge = m.sourceInside({ ...loupe, sx: 3, sy: 199 }, { width: 400, height: 200 });
+  assert.deepEqual([edge.sx, edge.sy, edge.x], [25, 187.5, 300]);
+  const wide = m.sourceInside(loupe, { width: 40, height: 200 });
+  assert.deepEqual([wide.sx, wide.sy], [20, 60]);
+});
+test('三角とひし形は形に沿って選べる', () => {
+  const at = (s: m.ShapeItem['shape'], x: number, y: number, fill: boolean) => m.hits(shape(1, { shape: s, fill }), { x, y }, 1, measure);
+  assert.equal(at('triangle', 105, 105, true), false);
+  assert.equal(at('triangle', 200, 170, true), true);
+  assert.equal(at('triangle', 200, 170, false), false);
+  assert.equal(at('diamond', 150, 125, false), true);
+});
+test('縦横比を固定した切り抜きは、画像からはみ出さない', () => {
+  const limit = { x: 300, y: 200 };
+  assert.deepEqual(m.withRatio({ x: 100, y: 100, width: 200, height: 10 }, 1, { x: 100, y: 100 }, limit), { x: 100, y: 100, width: 100, height: 100 });
+  assert.deepEqual(m.withRatio({ x: 50, y: 50, width: 50, height: 50 }, 2, { x: 100, y: 100 }, limit), { x: 0, y: 50, width: 100, height: 50 });
 });

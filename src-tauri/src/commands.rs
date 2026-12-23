@@ -116,6 +116,46 @@ pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandRe
     windows::show_editor(&app).map_err(text)
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Font {
+    /// CSS で指定する名前
+    family: String,
+    /// 画面に出す名前。日本語名があればそちらを使う
+    label: String,
+}
+
+/// このパソコンで使えるフォント。
+#[tauri::command(async)]
+pub fn list_fonts() -> Vec<Font> {
+    static FONTS: std::sync::OnceLock<Vec<Font>> = std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            font_list(db.faces().map(|f| f.families.as_slice()))
+        })
+        .clone()
+}
+
+fn font_list<'a>(faces: impl Iterator<Item = &'a [(String, fontdb::Language)]>) -> Vec<Font> {
+    let mut fonts: Vec<Font> = faces
+        .filter_map(|names| {
+            let (family, _) = names.first()?;
+            // 「.」で始まるのは OS 内部用のフォント
+            if family.starts_with('.') {
+                return None;
+            }
+            let japanese = names.iter().find(|n| n.1 == fontdb::Language::Japanese_Japan);
+            let label = japanese.map_or(family, |n| &n.0);
+            Some(Font { family: family.clone(), label: label.clone() })
+        })
+        .collect();
+    // 日本語名のあるものを先に並べる
+    fonts.sort_by_cached_key(|f| (f.label.is_ascii(), f.label.to_lowercase(), f.family.clone()));
+    fonts.dedup_by(|a, b| a.family == b.family);
+    fonts
+}
+
 /// 編集画面で開く画像。
 #[tauri::command]
 pub fn editor_target(state: State<AppState>) -> Option<i64> {
@@ -224,6 +264,21 @@ pub fn close_preview(window: WebviewWindow) -> CommandResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn フォントは日本語名を優先し重複と内部用を除く() {
+        use fontdb::Language::{English_UnitedStates as En, Japanese_Japan as Ja};
+        let name = |s: &str, l| (s.to_owned(), l);
+        let faces = [
+            vec![name("Arial", En)],
+            vec![name(".SF NS", En)],
+            vec![name("Hiragino Sans", En), name("ヒラギノ角ゴシック", Ja)],
+            vec![name("Arial", En)],
+        ];
+        let fonts = super::font_list(faces.iter().map(Vec::as_slice));
+        let got: Vec<_> = fonts.iter().map(|f| (f.family.as_str(), f.label.as_str())).collect();
+        assert_eq!(got, [("Hiragino Sans", "ヒラギノ角ゴシック"), ("Arial", "Arial")]);
+    }
+
     #[test]
     fn 編集内容の本文を読み取る() {
         let json = r#"{"a":"文字"}"#;

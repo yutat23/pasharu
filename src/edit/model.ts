@@ -1,24 +1,45 @@
 /** 編集内容のデータと計算。座標はすべて元画像のピクセル。画面には触れない */
 import { HANDLES, between, resize, type Handle, type Point, type Rect } from '../selection.ts';
 
-export type LineStyle = 'solid' | 'dashed' | 'hand';
+export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'hand';
+export type HeadStyle = 'none' | 'triangle' | 'stealth' | 'open' | 'circle' | 'bar';
 
 interface Base {
   id: number;
+  /** 不透明度（%） */
+  opacity: number;
+  shadow: boolean;
+}
+interface Line {
+  line: LineStyle;
+  /** 破線と点線の間隔、手描きの揺れの大きさ（%） */
+  detail: number;
 }
 export interface TextItem extends Base {
   type: 'text';
   x: number;
   y: number;
   text: string;
+  /** フォント名。空なら OS の標準 */
+  font: string;
+  weight: number;
+  italic: boolean;
+  align: 'left' | 'center' | 'right';
   color: string;
   size: number;
+  /** 行の高さ（文字の大きさに対する %） */
+  lineHeight: number;
+  spacing: number;
   outline: boolean;
   outlineWidth: number;
   outlineColor: string;
-  decoration: 'none' | 'shadow' | 'box';
+  box: boolean;
+  boxColor: string;
+  boxOpacity: number;
+  boxPadding: number;
+  boxRadius: number;
 }
-export interface ArrowItem extends Base {
+export interface ArrowItem extends Base, Line {
   type: 'arrow';
   x1: number;
   y1: number;
@@ -26,59 +47,148 @@ export interface ArrowItem extends Base {
   y2: number;
   color: string;
   width: number;
-  line: LineStyle;
+  /** line は同じ太さ、taper は先に向かって太くなる形 */
+  body: 'line' | 'taper';
+  head: HeadStyle;
+  tail: HeadStyle;
+  headSize: number;
+  /** 曲がり具合。長さに対する、真ん中のふくらみの割合（%） */
+  bend: number;
 }
-export interface ShapeItem extends Base, Rect {
+export interface ShapeItem extends Base, Line, Rect {
   type: 'shape';
-  shape: 'rect' | 'ellipse';
+  shape: 'rect' | 'ellipse' | 'triangle' | 'diamond';
   color: string;
+  /** 0 なら線を描かない */
   lineWidth: number;
-  line: LineStyle;
+  radius: number;
   fill: boolean;
+  fillColor: string;
+  fillOpacity: number;
 }
 interface Stroke extends Base {
   points: Point[];
   color: string;
   width: number;
 }
-export type StrokeItem = (Stroke & { type: 'pen' }) | (Stroke & { type: 'marker' });
+export type StrokeItem = (Stroke & Line & { type: 'pen' }) | (Stroke & { type: 'marker'; cap: 'round' | 'square' });
 export interface StepItem extends Base {
   type: 'step';
   /** 中心 */
   x: number;
   y: number;
   size: number;
+  shape: 'circle' | 'square';
   color: string;
+  textColor: string;
+  /** 縁の太さ（半径に対する %） */
+  border: number;
+  borderColor: string;
   label: 'number' | 'alphabet' | 'kana';
+  /** 最初の番号 */
+  start: number;
 }
-export interface MosaicItem extends Base, Rect {
+interface Area extends Rect {
+  shape: 'rect' | 'ellipse';
+  radius: number;
+}
+export interface MosaicItem extends Base, Area {
   type: 'mosaic';
   mode: 'pixel' | 'blur' | 'fill';
   strength: number;
+  color: string;
 }
-export interface SpotItem extends Base, Rect {
+export interface SpotItem extends Base, Area {
   type: 'spot';
   dim: number;
+  borderWidth: number;
+  borderColor: string;
+}
+export interface LoupeItem extends Base {
+  type: 'loupe';
+  /** 拡大する場所の中心 */
+  sx: number;
+  sy: number;
+  /** レンズの中心 */
+  x: number;
+  y: number;
+  /** レンズの幅 */
+  size: number;
+  /** 幅に対する高さ（%） */
+  aspect: number;
+  zoom: number;
+  shape: 'ellipse' | 'rect';
+  radius: number;
+  smooth: boolean;
+  color: string;
+  borderWidth: number;
+  /** 拡大する場所を枠で示す */
+  frame: boolean;
+  /** 枠とレンズを線でつなぐ */
+  link: boolean;
 }
 
-export type Item = TextItem | ArrowItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem;
+export type Item = TextItem | ArrowItem | ShapeItem | StrokeItem | StepItem | MosaicItem | SpotItem | LoupeItem;
 export type ItemType = Item['type'];
 
 export interface Doc {
-  version: 1;
+  version: 2;
   crop: Rect | null;
   items: Item[];
 }
 
-export const emptyDoc = (): Doc => ({ version: 1, crop: null, items: [] });
+export const emptyDoc = (): Doc => ({ version: 2, crop: null, items: [] });
 export const isEmpty = (doc: Doc) => !doc.crop && doc.items.length === 0;
+
+/** 白や黄色の上では黒、それ以外では白 */
+export function readableOn(color: string): string {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 170 ? '#1d1d1f' : '#ffffff';
+}
 
 export function parseDoc(json: string | null): Doc {
   if (!json) return emptyDoc();
-  const doc = JSON.parse(json) as Doc;
+  const doc = JSON.parse(json) as { version: number; crop: Rect | null; items: Record<string, unknown>[] };
+  if (doc.version === 1) return { version: 2, crop: doc.crop, items: doc.items.map(upgrade) };
   // 新しい版で作られた内容を、気付かずに壊さない
-  if (doc.version !== 1) throw new Error('新しい版の pasharu で編集された画像です');
-  return doc;
+  if (doc.version !== 2) throw new Error('新しい版の pasharu で編集された画像です');
+  return doc as unknown as Doc;
+}
+
+/** 細かい設定がなかった版の内容に、当時と同じ見た目になる値を補う */
+function upgrade(old: Record<string, unknown>): Item {
+  const item = { opacity: 100, shadow: false, ...old } as Record<string, unknown>;
+  const color = String(old.color);
+  const add = (values: Record<string, unknown>) => ({ ...values, ...item }) as unknown as Item;
+  switch (old.type as ItemType) {
+    case 'text': {
+      const box = old.decoration === 'box';
+      Object.assign(item, { shadow: old.decoration === 'shadow', outline: !box && old.outline });
+      delete item.decoration;
+      return add({
+        font: '', weight: 700, italic: false, align: 'left', lineHeight: 140, spacing: 0,
+        box, boxColor: old.outlineColor, boxOpacity: 100, boxPadding: 0, boxRadius: Number(old.size) * 0.25,
+      });
+    }
+    case 'arrow':
+      return add({ detail: 100, body: 'line', head: 'triangle', tail: 'none', headSize: 100, bend: 0 });
+    case 'shape':
+      return add({ detail: 100, radius: Number(old.lineWidth) * 2, fillColor: color, fillOpacity: 100 });
+    case 'pen':
+      return add({ line: 'solid', detail: 100 });
+    case 'marker':
+      item.opacity = 45;
+      return add({ cap: 'round' });
+    case 'step':
+      Object.assign(item, { shadow: true });
+      return add({ shape: 'circle', textColor: readableOn(color), border: 16, borderColor: '#ffffff', start: 1 });
+    case 'mosaic':
+      return add({ shape: 'rect', radius: 0, color: '#1d1d1f' });
+    case 'spot':
+      return add({ shape: 'rect', radius: 12, borderWidth: 0, borderColor: '#ffffff' });
+    default:
+      return add({});
+  }
 }
 
 export const nextId = (doc: Doc) => doc.items.reduce((max, i) => Math.max(max, i.id), 0) + 1;
@@ -101,9 +211,9 @@ const KANA = [...'アイウエオカキクケコサシスセソタチツテト�
 
 /** 番号スタンプの表示。番号は保存せず、置いた順（ID の順）から毎回求める */
 export function stepLabel(doc: Doc, item: StepItem): string {
-  const order = doc.items.filter((i) => i.type === 'step' && i.id <= item.id).length;
+  const order = doc.items.filter((i) => i.type === 'step' && i.id <= item.id).length + item.start - 1;
   if (item.label === 'number') return String(order);
-  if (item.label === 'kana') return KANA[(order - 1) % KANA.length] ?? '';
+  if (item.label === 'kana') return KANA[(order - 1) % KANA.length] ?? String(order);
   let n = order;
   let label = '';
   while (n > 0) {
@@ -115,7 +225,49 @@ export function stepLabel(doc: Doc, item: StepItem): string {
 
 /** 文字の色に合う縁の色 */
 export const outlineFor = (color: string) =>
-  color === '#ffffff' ? '#e5342b' : color === '#ffcc00' ? '#1d1d1f' : '#ffffff';
+  color === '#ffffff' ? '#e5342b' : readableOn(color) === '#1d1d1f' ? '#1d1d1f' : '#ffffff';
+
+/** 矢印の線を点の並びにする。まっすぐなら両端だけ */
+export function arrowPath(a: ArrowItem): Point[] {
+  const from = { x: a.x1, y: a.y1 };
+  const to = { x: a.x2, y: a.y2 };
+  if (!a.bend) return [from, to];
+  const peak = arrowMiddle(a);
+  // 真ん中の点を通る 2 次曲線の制御点
+  const c = { x: peak.x * 2 - (from.x + to.x) / 2, y: peak.y * 2 - (from.y + to.y) / 2 };
+  return Array.from({ length: 33 }, (_, i) => {
+    const t = i / 32;
+    const [p, q, r] = [(1 - t) ** 2, 2 * t * (1 - t), t * t];
+    return { x: p * from.x + q * c.x + r * to.x, y: p * from.y + q * c.y + r * to.y };
+  });
+}
+
+export const arrowMiddle = (a: ArrowItem): Point => ({
+  x: (a.x1 + a.x2) / 2 + ((a.y2 - a.y1) * a.bend) / 100,
+  y: (a.y1 + a.y2) / 2 - ((a.x2 - a.x1) * a.bend) / 100,
+});
+
+/** レンズの範囲 */
+export function lensRect(l: LoupeItem): Rect {
+  const height = (l.size * l.aspect) / 100;
+  return { x: l.x - l.size / 2, y: l.y - height / 2, width: l.size, height };
+}
+
+/** 拡大する場所の範囲 */
+export function lensSource(l: LoupeItem): Rect {
+  const width = (l.size * 100) / l.zoom;
+  const height = (width * l.aspect) / 100;
+  return { x: l.sx - width / 2, y: l.sy - height / 2, width, height };
+}
+
+/** 拡大する範囲を画像の内側に収める。範囲のほうが大きい向きは中央にそろえる */
+export function sourceInside<T extends Item>(item: T, size: { width: number; height: number }): T {
+  if (item.type !== 'loupe') return item;
+  const area = lensSource(item);
+  const fit = (v: number, length: number, limit: number) =>
+    length >= limit ? limit / 2 : Math.min(Math.max(v, length / 2), limit - length / 2);
+  return { ...item, sx: fit(item.sx, area.width, size.width), sy: fit(item.sy, area.height, size.height) };
+}
 
 export type Measure = (item: TextItem) => { width: number; height: number };
 
@@ -123,17 +275,14 @@ export function boundsOf(item: Item, measure: Measure): Rect {
   switch (item.type) {
     case 'text':
       return { x: item.x, y: item.y, ...measure(item) };
+    case 'loupe':
+      return lensRect(item);
     case 'arrow':
-      return {
-        x: Math.min(item.x1, item.x2),
-        y: Math.min(item.y1, item.y2),
-        width: Math.abs(item.x1 - item.x2),
-        height: Math.abs(item.y1 - item.y2),
-      };
     case 'pen':
     case 'marker': {
-      const xs = item.points.map((p) => p.x);
-      const ys = item.points.map((p) => p.y);
+      const points = item.type === 'arrow' ? arrowPath(item) : item.points;
+      const xs = points.map((p) => p.x);
+      const ys = points.map((p) => p.y);
       const min = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity);
       const max = (v: number[]) => v.reduce((a, b) => Math.max(a, b), -Infinity);
       return { x: min(xs), y: min(ys), width: max(xs) - min(xs), height: max(ys) - min(ys) };
@@ -159,19 +308,21 @@ const inside = (p: Point, r: Rect, margin: number) =>
 export function hits(item: Item, p: Point, tolerance: number, measure: Measure): boolean {
   switch (item.type) {
     case 'arrow':
-      return (
-        distanceToSegment(p, { x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }) <= item.width / 2 + tolerance
-      );
     case 'pen':
-    case 'marker':
-      return item.points.some(
-        (a, i) => distanceToSegment(p, a, item.points[i + 1] ?? a) <= item.width / 2 + tolerance,
-      );
+    case 'marker': {
+      const points = item.type === 'arrow' ? arrowPath(item) : item.points;
+      return points.some((a, i) => distanceToSegment(p, a, points[i + 1] ?? a) <= item.width / 2 + tolerance);
+    }
     case 'step':
       return Math.hypot(p.x - item.x, p.y - item.y) <= item.size / 2 + tolerance;
     case 'shape': {
       const edge = item.lineWidth / 2 + tolerance;
       if (!inside(p, item, edge)) return false;
+      if (item.shape === 'triangle' || item.shape === 'diamond') {
+        const corners = polygonOf(item);
+        const onEdge = corners.some((a, i) => distanceToSegment(p, a, corners[(i + 1) % corners.length]!) <= edge);
+        return onEdge || (item.fill && insidePolygon(p, corners));
+      }
       if (item.shape === 'rect') return item.fill || !inside(p, item, -edge);
       const rx = item.width / 2;
       const ry = item.height / 2;
@@ -185,6 +336,24 @@ export function hits(item: Item, p: Point, tolerance: number, measure: Measure):
     default:
       return inside(p, boundsOf(item, measure), tolerance);
   }
+}
+
+/** 三角、ひし形、四角の頂点 */
+export function polygonOf(s: Rect & { shape: string }): Point[] {
+  const { x, y, width: w, height: h } = s;
+  const at = (px: number, py: number) => ({ x: x + w * px, y: y + h * py });
+  if (s.shape === 'triangle') return [at(0.5, 0), at(1, 1), at(0, 1)];
+  if (s.shape === 'diamond') return [at(0.5, 0), at(1, 0.5), at(0.5, 1), at(0, 0.5)];
+  return [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];
+}
+
+function insidePolygon(p: Point, corners: Point[]): boolean {
+  let result = false;
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % corners.length]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) result = !result;
+  });
+  return result;
 }
 
 /** 手前にあるものを優先して探す。モザイクと強調は必ず奥に描くので、最後に見る */
@@ -205,16 +374,24 @@ export function translate(item: Item, dx: number, dy: number): Item {
   return { ...item, x: item.x + dx, y: item.y + dy };
 }
 
-export type Grip = Handle | 'start' | 'end';
+export type Grip = Handle | 'start' | 'end' | 'bend' | 'source';
 
 export function gripsOf(item: Item, measure: Measure): { grip: Grip; at: Point }[] {
   if (item.type === 'arrow') {
     return [
       { grip: 'start', at: { x: item.x1, y: item.y1 } },
       { grip: 'end', at: { x: item.x2, y: item.y2 } },
+      { grip: 'bend', at: arrowMiddle(item) },
     ];
   }
   if (item.type === 'pen' || item.type === 'marker') return [];
+  if (item.type === 'loupe') {
+    const r = lensRect(item);
+    return [
+      { grip: 'source', at: { x: item.sx, y: item.sy } },
+      { grip: 'se', at: { x: r.x + r.width, y: r.y + r.height } },
+    ];
+  }
   const only: Handle[] | null = item.type === 'text' || item.type === 'step' ? ['se'] : null;
   return rectGrips(boundsOf(item, measure)).filter((g) => !only || only.includes(g.grip));
 }
@@ -235,12 +412,23 @@ export function dragGrip(origin: Item, grip: Grip, from: Point, to: Point, squar
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   if (origin.type === 'arrow') {
+    if (grip === 'bend') {
+      const [lx, ly] = [origin.x2 - origin.x1, origin.y2 - origin.y1];
+      const across = (to.x - (origin.x1 + origin.x2) / 2) * ly - (to.y - (origin.y1 + origin.y2) / 2) * lx;
+      const bend = Math.round((across / Math.max(lx * lx + ly * ly, 1)) * 100);
+      // 少しのずれなら、まっすぐに戻す
+      return { ...origin, bend: Math.abs(bend) < 4 ? 0 : Math.min(Math.max(bend, -100), 100) };
+    }
     if (grip === 'start') {
       const p = square ? snapAngle({ x: origin.x2, y: origin.y2 }, to) : { x: origin.x1 + dx, y: origin.y1 + dy };
       return { ...origin, x1: p.x, y1: p.y };
     }
     const p = square ? snapAngle({ x: origin.x1, y: origin.y1 }, to) : { x: origin.x2 + dx, y: origin.y2 + dy };
     return { ...origin, x2: p.x, y2: p.y };
+  }
+  if (origin.type === 'loupe') {
+    if (grip === 'source') return { ...origin, sx: origin.sx + dx, sy: origin.sy + dy };
+    return { ...origin, size: Math.max(24, origin.size + dx * 2) };
   }
   if (origin.type === 'step') return { ...origin, size: Math.max(12, origin.size + dx + dy) };
   if (origin.type === 'text') {
@@ -270,6 +458,19 @@ export function dragRect(from: Point, to: Point, square: boolean): Rect {
     y = from.y + side * (y < from.y ? -1 : 1);
   }
   return { x: Math.min(from.x, x), y: Math.min(from.y, y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) };
+}
+
+/** 縦横比（幅 ÷ 高さ）をそろえる。`anchor` は動かさない点で、`limit` からはみ出さない */
+export function withRatio(r: Rect, ratio: number, anchor: Point, limit: Point): Rect {
+  const left = anchor.x > r.x + r.width / 2;
+  const up = anchor.y > r.y + r.height / 2;
+  const width = Math.min(
+    Math.max(r.width, r.height * ratio),
+    left ? anchor.x : limit.x - anchor.x,
+    (up ? anchor.y : limit.y - anchor.y) * ratio,
+  );
+  const height = width / ratio;
+  return { x: left ? anchor.x - width : anchor.x, y: up ? anchor.y - height : anchor.y, width, height };
 }
 
 /** 切り抜きを整数にそろえる。画像全体なら切り抜きなしとして扱う */

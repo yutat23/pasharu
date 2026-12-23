@@ -1,11 +1,12 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { api, find, imageUrl, type Shot } from './api';
+import { api, find, imageUrl, type Font, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import * as m from './edit/model';
-import { FONT, TEXT_PADDING, drawDoc, exportPng, measureText, sourceOf, type Source } from './edit/render';
+import { TEXT_PADDING, drawDoc, exportPng, fontFamily, measureText, sourceOf, type Source } from './edit/render';
 import { move, resize, type Point, type Rect } from './selection';
 
+type HeadStyle = m.HeadStyle;
 type Tool = 'select' | 'crop' | m.ItemType;
 
 const TOOLS: [Tool, string, string][] = [
@@ -17,6 +18,7 @@ const TOOLS: [Tool, string, string][] = [
   ['pen', 'ペン', 'P'],
   ['marker', 'マーカー', 'H'],
   ['step', '番号', 'N'],
+  ['loupe', 'ルーペ', 'L'],
   ['mosaic', 'モザイク', 'M'],
   ['spot', '強調', 'S'],
 ];
@@ -33,18 +35,38 @@ const COLORS: [string, string][] = [
 
 /** 道具ごとの設定。長さは画面上の大きさ（ポイント）で持ち、使うときに画像のピクセルへ直す */
 type Style = Record<string, string | number | boolean>;
-const LENGTHS = new Set(['size', 'outlineWidth', 'width', 'lineWidth', 'strength']);
+const LENGTHS = new Set([
+  'size', 'outlineWidth', 'width', 'lineWidth', 'strength', 'radius', 'spacing', 'boxPadding', 'boxRadius', 'borderWidth',
+]);
+const LINE: Style = { line: 'solid', detail: 100 };
 const INITIAL: Record<m.ItemType, Style> = {
-  text: { color: '#ffffff', size: 28, outline: true, outlineWidth: 6, outlineColor: '#e5342b', decoration: 'none' },
-  arrow: { color: '#e5342b', width: 6, line: 'solid' },
-  shape: { shape: 'rect', color: '#e5342b', lineWidth: 4, line: 'solid', fill: false },
-  pen: { color: '#e5342b', width: 5 },
-  marker: { color: '#ffcc00', width: 20 },
-  step: { color: '#e5342b', size: 34, label: 'number' },
-  mosaic: { mode: 'pixel', strength: 12 },
-  spot: { dim: 50 },
+  text: {
+    color: '#ffffff', font: '', size: 28, weight: 700, italic: false, align: 'left', lineHeight: 140, spacing: 0,
+    outline: true, outlineWidth: 6, outlineColor: '#e5342b',
+    box: false, boxColor: '#1d1d1f', boxOpacity: 100, boxPadding: 4, boxRadius: 8, shadow: false, opacity: 100,
+  },
+  arrow: {
+    color: '#e5342b', width: 6, body: 'line', head: 'triangle', tail: 'none', headSize: 100, bend: 0,
+    ...LINE, shadow: false, opacity: 100,
+  },
+  shape: {
+    shape: 'rect', color: '#e5342b', lineWidth: 4, radius: 8, fill: false, fillColor: '#ffcc00', fillOpacity: 40,
+    ...LINE, shadow: false, opacity: 100,
+  },
+  pen: { color: '#e5342b', width: 5, ...LINE, shadow: false, opacity: 100 },
+  marker: { color: '#ffcc00', width: 20, cap: 'round', opacity: 45, shadow: false },
+  step: {
+    color: '#e5342b', textColor: '#ffffff', size: 34, shape: 'circle', label: 'number', start: 1,
+    border: 16, borderColor: '#ffffff', shadow: true, opacity: 100,
+  },
+  loupe: {
+    zoom: 200, size: 160, aspect: 100, shape: 'ellipse', radius: 12, color: '#e5342b', borderWidth: 4,
+    frame: true, link: true, smooth: true, shadow: true, opacity: 100,
+  },
+  mosaic: { mode: 'pixel', strength: 12, shape: 'rect', radius: 0, color: '#1d1d1f', shadow: false, opacity: 100 },
+  spot: { dim: 50, shape: 'rect', radius: 8, borderWidth: 0, borderColor: '#ffffff', shadow: false, opacity: 100 },
 };
-const STYLE_KEY = 'pasharu.styles';
+const STYLE_KEY = 'pasharu.styles.2';
 const styles = loadStyles();
 
 function loadStyles(): Record<m.ItemType, Style> {
@@ -69,8 +91,7 @@ const styleFor = (type: m.ItemType): Style =>
   );
 
 // ---------- 状態
-const { mac } = await api.status();
-document.body.classList.toggle('mac', mac);
+document.body.classList.toggle('mac', (await api.status()).mac);
 let shot: Shot | null = null;
 let source: Source | null = null;
 let history = new m.History(m.emptyDoc());
@@ -212,7 +233,7 @@ function draw() {
   ctx.beginPath();
   ctx.rect(r.x, r.y, r.width, r.height);
   ctx.clip();
-  drawDoc(ctx, source, doc, mac && typing ? typing.id : null);
+  drawDoc(ctx, source, doc);
   ctx.restore();
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -322,15 +343,18 @@ function save(): Promise<void> {
 /** 入力中の文字も確定して、すべて保存する */
 async function flush() {
   finishText();
+  finishStyling();
   await save();
 }
 
 function undo() {
   finishText();
+  finishStyling();
   if (history.undo()) afterTimeTravel();
 }
 function redo() {
   finishText();
+  finishStyling();
   if (history.redo()) afterTimeTravel();
 }
 function afterTimeTravel() {
@@ -359,6 +383,13 @@ function select(id: number | null) {
 }
 
 let styling: m.Doc | null = null;
+/** つまみや色の調整が途中なら、そこまでを 1 回の変更として記録する */
+function finishStyling() {
+  if (!styling) return;
+  const before = styling;
+  styling = null;
+  commit(before);
+}
 /** 選んでいるものと、次に描くものの両方に設定を反映する */
 function applyStyle(type: m.ItemType, patch: Style, final = true) {
   Object.assign(styles[type], patch);
@@ -367,11 +398,18 @@ function applyStyle(type: m.ItemType, patch: Style, final = true) {
     Object.entries(patch).map(([k, v]) => [k, LENGTHS.has(k) && typeof v === 'number' ? v * unit() : v]),
   );
   const target = selected ?? typing?.id;
+  const restyled = (i: m.Item) => {
+    const next = { ...i, ...scaled } as m.Item;
+    // 調整の途中で拡大元が端に寄っても、倍率を戻せば元の場所に戻るようにする
+    const from = before.items.find((b) => b.id === i.id);
+    if (next.type === 'loupe' && from?.type === 'loupe') Object.assign(next, { sx: from.sx, sy: from.sy });
+    return m.sourceInside(next, fullRect());
+  };
   history.doc = {
     ...history.doc,
     items: history.doc.items.map((i) =>
       // 番号の種類が混ざると順序が分からなくなるので、すべてそろえる
-      i.id === target || ('label' in patch && i.type === 'step') ? ({ ...i, ...scaled } as m.Item) : i,
+      i.id === target || (('label' in patch || 'start' in patch) && i.type === 'step') ? restyled(i) : i,
     ),
   };
   if (!final) return requestDraw();
@@ -389,12 +427,21 @@ function applyStyle(type: m.ItemType, patch: Style, final = true) {
 }
 
 function renderInspector() {
+  // 作り直しても、操作していた場所とスクロール位置を保つ
+  const focused = aside.contains(document.activeElement) ? document.activeElement?.id : '';
+  const { scrollTop } = aside;
+  buildInspector();
+  aside.scrollTop = scrollTop;
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+function buildInspector() {
   const item = selectedItem();
   const type = item?.type ?? (tool === 'select' || tool === 'crop' ? null : tool);
   aside.replaceChildren(el('h2', { textContent: toolName(type ?? tool) }));
   if (type) aside.append(...controls(type, item));
   else if (tool === 'crop') {
-    aside.append(el('p', { textContent: '残す範囲をドラッグして決めます。元の画像は残るので、あとから広げられます。' }));
+    aside.append(el('p', { textContent: '残す範囲をドラッグして決めます。元の画像は残るので、あとから広げられます。' }), ...cropControls());
     const reset = el('button', {
       textContent: '切り抜きを解除',
       disabled: !history.doc.crop,
@@ -427,6 +474,7 @@ function renderInspector() {
       history.doc = f(before);
       commit(before);
     };
+    aside.append(placement(item));
     if (item.type !== 'mosaic' && item.type !== 'spot') {
       aside.append(
         el(
@@ -441,6 +489,86 @@ function renderInspector() {
   }
 }
 
+/** 位置と大きさを数値で決める。単位は画像のピクセル */
+function placement(item: m.Item): HTMLElement {
+  const box = m.boundsOf(item, measureText);
+  const sized = item.type === 'shape' || item.type === 'mosaic' || item.type === 'spot';
+  const field = (label: string, id: string, value: number, apply: (n: number) => m.Item, min = -99999) =>
+    numberField(label, id, value, min, (n) => {
+      const before = history.doc;
+      put(apply(n));
+      commit(before);
+    });
+  return el(
+    'div',
+    { className: 'group' },
+    el('div', { textContent: sized ? '位置と大きさ' : '位置' }),
+    el(
+      'div',
+      { className: 'fields' },
+      field('X', 'p-x', box.x, (n) => m.translate(item, n - box.x, 0)),
+      field('Y', 'p-y', box.y, (n) => m.translate(item, 0, n - box.y)),
+      ...(sized
+        ? [
+            field('幅', 'p-w', box.width, (n) => ({ ...item, width: n }), 1),
+            field('高さ', 'p-h', box.height, (n) => ({ ...item, height: n }), 1),
+          ]
+        : []),
+    ),
+  );
+}
+
+function numberField(label: string, id: string, value: number, min: number, apply: (n: number) => void) {
+  const input = el('input', { type: 'number', id, value: String(Math.round(value)), min: String(min) });
+  input.onchange = () => {
+    const n = input.valueAsNumber;
+    if (Number.isFinite(n)) apply(Math.max(n, min));
+    else input.value = String(Math.round(value));
+  };
+  return el('label', {}, label, input);
+}
+
+const RATIOS: [string, number][] = [['自由', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]];
+let cropRatio = 0;
+
+function cropControls(): HTMLElement[] {
+  const crop = history.doc.crop ?? fullRect();
+  const full = { x: fullRect().width, y: fullRect().height };
+  const change = (next: Rect) => {
+    const before = history.doc;
+    history.doc = { ...before, crop: m.normalizeCrop(next, full) };
+    commit(before);
+  };
+  const buttons = RATIOS.map(([label, ratio]) => {
+    const b = el('button', {
+      textContent: label,
+      onclick: () => {
+        cropRatio = ratio;
+        if (ratio) change(m.withRatio({ ...crop, width: Math.min(crop.width, crop.height * ratio), height: 1 }, ratio, crop, full));
+        else render();
+      },
+    });
+    b.setAttribute('aria-pressed', String(cropRatio === ratio));
+    return b;
+  });
+  const field = (label: string, key: keyof Rect, min: number) =>
+    numberField(label, `crop-${key}`, crop[key], min, (n) => {
+      const next = { ...crop, [key]: n };
+      if (cropRatio && key === 'width') next.height = n / cropRatio;
+      if (cropRatio && key === 'height') next.width = n * cropRatio;
+      change(next);
+    });
+  return [
+    el('div', { className: 'group' }, el('div', { textContent: '縦横比' }), el('div', { className: 'segments' }, ...buttons)),
+    el(
+      'div',
+      { className: 'group' },
+      el('div', { textContent: '範囲（ピクセル）' }),
+      el('div', { className: 'fields' }, field('X', 'x', 0), field('Y', 'y', 0), field('幅', 'width', 1), field('高さ', 'height', 1)),
+    ),
+  ];
+}
+
 function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
   const current: Style = item
     ? (Object.fromEntries(
@@ -451,8 +579,21 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
       ) as Style)
     : styles[type];
 
-  const swatches = (label: string, key: string, also: (color: string) => Style = () => ({})) =>
-    el(
+  const set = (patch: Style, final = true) => applyStyle(type, patch, final);
+  const swatches = (label: string, key: string, also: (color: string) => Style = () => ({})) => {
+    const value = String(current[key]);
+    const known = COLORS.some(([, c]) => c === value);
+    const custom = el('input', { type: 'color', id: `c-${key}`, value, title: 'ほかの色' });
+    custom.setAttribute('aria-label', `${label}: ほかの色`);
+    custom.className = known ? 'any' : 'any chosen';
+    if (!known) custom.style.background = value;
+    custom.oninput = () => {
+      custom.classList.add('chosen');
+      custom.style.background = custom.value;
+      set({ [key]: custom.value, ...also(custom.value) }, false);
+    };
+    custom.onchange = () => set({ [key]: custom.value, ...also(custom.value) });
+    return el(
       'div',
       { className: 'group' },
       el('div', { textContent: label }),
@@ -460,26 +601,39 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
         'div',
         { className: 'swatches' },
         ...COLORS.map(([name, color]) => {
-          const b = el('button', { title: name, onclick: () => applyStyle(type, { [key]: color, ...also(color) }) });
+          const b = el('button', { title: name, id: `c-${key}-${color}`, onclick: () => set({ [key]: color, ...also(color) }) });
           b.style.background = color;
           b.setAttribute('aria-label', `${label}: ${name}`);
-          b.setAttribute('aria-pressed', String(current[key] === color));
+          b.setAttribute('aria-pressed', String(value === color));
           return b;
         }),
+        custom,
       ),
     );
-  const slider = (label: string, key: string, min: number, max: number, suffix = '') => {
-    const output = el('output', { textContent: `${String(current[key])}${suffix}` });
-    const input = el('input', { type: 'range', id: `s-${key}`, min: String(min), max: String(max), value: String(current[key]) });
-    input.oninput = () => {
-      output.textContent = `${input.value}${suffix}`;
-      applyStyle(type, { [key]: input.valueAsNumber }, false);
-    };
-    input.onchange = () => applyStyle(type, { [key]: input.valueAsNumber });
-    const text = el('label', { textContent: label, htmlFor: input.id });
-    return el('div', { className: 'group' }, el('div', { className: 'row' }, text, output), input);
   };
-  const segments = (label: string, key: string, options: [string | boolean, string][]) =>
+  const slider = (label: string, key: string, min: number, max: number, suffix = '') => {
+    const value = String(current[key]);
+    const box = el('input', { type: 'number', id: `n-${key}`, min: String(min), max: String(max), value });
+    const input = el('input', { type: 'range', id: `s-${key}`, min: String(min), max: String(max), value });
+    box.setAttribute('aria-label', label);
+    input.setAttribute('aria-label', label);
+    input.oninput = () => {
+      box.value = input.value;
+      set({ [key]: input.valueAsNumber }, false);
+    };
+    input.onchange = () => set({ [key]: input.valueAsNumber });
+    box.onchange = () => {
+      const n = box.valueAsNumber;
+      set({ [key]: Number.isFinite(n) ? Math.min(Math.max(Math.round(n), min), max) : Number(value) });
+    };
+    return el(
+      'div',
+      { className: 'group' },
+      el('div', { className: 'row' }, el('span', { textContent: label }), el('span', { className: 'number' }, box, suffix)),
+      input,
+    );
+  };
+  const segments = (label: string, key: string, options: [string | number, string][]) =>
     el(
       'div',
       { className: 'group' },
@@ -488,71 +642,250 @@ function controls(type: m.ItemType, item: m.Item | null): HTMLElement[] {
         'div',
         { className: 'segments' },
         ...options.map(([value, text]) => {
-          const b = el('button', { textContent: text, onclick: () => applyStyle(type, { [key]: value }) });
+          const b = el('button', { textContent: text, id: `g-${key}-${value}`, onclick: () => set({ [key]: value }) });
           b.setAttribute('aria-pressed', String(current[key] === value));
           return b;
         }),
       ),
     );
-  const toggle = (label: string, key: string) => {
-    const b = el('button', { className: 'switch', onclick: () => applyStyle(type, { [key]: !current[key] }) });
+  const toggle = (label: string, key: string, ...inner: HTMLElement[]) => {
+    const b = el('button', { className: 'switch', id: `t-${key}`, onclick: () => set({ [key]: !current[key] }) });
     b.setAttribute('role', 'switch');
     b.setAttribute('aria-label', label);
     b.setAttribute('aria-checked', String(current[key]));
-    return el('div', { className: 'row' }, el('span', { textContent: label }), b);
+    const row = el('div', { className: 'row' }, el('span', { textContent: label }), b);
+    return current[key] && inner.length ? el('div', { className: 'nested' }, row, ...inner) : row;
   };
   const note = (text: string) => el('p', { textContent: text });
-  const lines: [string, string][] = [
-    ['solid', '実線'],
-    ['dashed', '破線'],
-    ['hand', '手描き'],
+  const details = (...inner: HTMLElement[]) => {
+    const box = el(
+      'details',
+      { open: detailsOpen, ontoggle: () => (detailsOpen = box.open) },
+      el('summary', { textContent: '詳しい設定' }),
+      ...inner,
+      el('button', { textContent: '最初の設定に戻す', id: 'reset', onclick: () => set({ ...INITIAL[type] }) }),
+    );
+    return box;
+  };
+  const opacity = () => slider('不透明度', 'opacity', 10, 100, '%');
+  const shadow = () => toggle('影', 'shadow');
+  const lines = () => [
+    segments('線の種類', 'line', [['solid', '実線'], ['dashed', '破線'], ['dotted', '点線'], ['hand', '手描き']]),
+    ...(current.line === 'solid'
+      ? []
+      : [slider(current.line === 'hand' ? '揺れの大きさ' : '間隔', 'detail', 20, 300, '%')]),
+  ];
+  const areaShape = () => [
+    segments('形', 'shape', [['rect', '四角'], ['ellipse', '丸']]),
+    ...(current.shape === 'rect' ? [slider('角の丸さ', 'radius', 0, 80)] : []),
   ];
 
   switch (type) {
-    case 'text': {
-      const box = current.decoration === 'box';
+    case 'text':
       return [
         // 縁の色を自分で選んでいなければ、文字の色に合わせて見やすい色に変える
         swatches('色', 'color', (c): Style =>
           current.outlineColor === m.outlineFor(String(current.color)) ? { outlineColor: m.outlineFor(c) } : {},
         ),
-        segments('飾り', 'decoration', [['none', 'なし'], ['shadow', '影'], ['box', '背景']]),
-        ...(box ? [] : [toggle('縁取り', 'outline')]),
-        ...(box || current.outline ? [swatches(box ? '背景の色' : '縁の色', 'outlineColor')] : []),
-        ...(!box && current.outline ? [slider('縁の太さ', 'outlineWidth', 1, 24)] : []),
-        slider('文字の大きさ', 'size', 10, 120),
+        fontPicker(String(current.font), (font) => set({ font })),
+        slider('大きさ', 'size', 8, 200),
+        toggle('縁取り', 'outline', swatches('縁の色', 'outlineColor'), slider('縁の太さ', 'outlineWidth', 1, 40)),
+        toggle(
+          '背景',
+          'box',
+          swatches('背景の色', 'boxColor'),
+          slider('余白', 'boxPadding', 0, 60),
+          slider('角の丸さ', 'boxRadius', 0, 80),
+          slider('背景の不透明度', 'boxOpacity', 10, 100, '%'),
+        ),
+        details(
+          segments('太さ', 'weight', [[300, '細'], [400, '標準'], [700, '太'], [900, '極太']]),
+          toggle('斜体', 'italic'),
+          segments('そろえ方', 'align', [['left', '左'], ['center', '中央'], ['right', '右']]),
+          slider('行の高さ', 'lineHeight', 80, 250, '%'),
+          slider('文字の間隔', 'spacing', -10, 40),
+          shadow(),
+          opacity(),
+        ),
+      ];
+    case 'arrow': {
+      const heads: [HeadStyle, string][] = [
+        ['triangle', '三角'], ['stealth', '鋭い三角'], ['open', '線'], ['circle', '丸'], ['bar', '棒'], ['none', 'なし'],
+      ];
+      return [
+        swatches('色', 'color'),
+        slider('太さ', 'width', 1, 40),
+        headPicker('先の形', String(current.head), heads, (head) => set({ head }), 'head'),
+        headPicker('元の形', String(current.tail), heads, (tail) => set({ tail }), 'tail'),
+        segments('線の形', 'body', [['line', '同じ太さ'], ['taper', '先が太い']]),
+        slider('曲がり具合', 'bend', -100, 100),
+        details(
+          slider('先の大きさ', 'headSize', 40, 250, '%'),
+          ...(current.body === 'line' ? lines() : []),
+          shadow(),
+          opacity(),
+        ),
       ];
     }
-    case 'arrow':
-      return [swatches('色', 'color'), slider('線の太さ', 'width', 1, 24), segments('線の種類', 'line', lines)];
     case 'shape':
       return [
-        segments('形', 'shape', [['rect', '四角'], ['ellipse', '丸']]),
-        swatches('色', 'color'),
-        toggle('塗りつぶし', 'fill'),
-        slider('線の太さ', 'lineWidth', 1, 24),
-        segments('線の種類', 'line', lines),
+        segments('形', 'shape', [['rect', '四角'], ['ellipse', '丸'], ['triangle', '三角'], ['diamond', 'ひし形']]),
+        swatches('線の色', 'color'),
+        slider('線の太さ', 'lineWidth', 0, 40),
+        ...(current.shape === 'ellipse' || current.line === 'hand' ? [] : [slider('角の丸さ', 'radius', 0, 120)]),
+        toggle('塗りつぶし', 'fill', swatches('塗りの色', 'fillColor'), slider('塗りの不透明度', 'fillOpacity', 5, 100, '%')),
+        details(...lines(), shadow(), opacity()),
       ];
     case 'pen':
-      return [swatches('色', 'color'), slider('線の太さ', 'width', 1, 24)];
+      return [swatches('色', 'color'), slider('太さ', 'width', 1, 40), details(...lines(), shadow(), opacity())];
     case 'marker':
-      return [swatches('色', 'color'), slider('線の太さ', 'width', 8, 60)];
+      return [
+        swatches('色', 'color'),
+        slider('太さ', 'width', 4, 100),
+        slider('濃さ', 'opacity', 10, 100, '%'),
+        details(segments('端の形', 'cap', [['round', '丸'], ['square', '四角']])),
+      ];
     case 'step':
       return [
         segments('番号の種類', 'label', [['number', '1 2 3'], ['alphabet', 'A B C'], ['kana', 'ア イ ウ']]),
-        swatches('色', 'color'),
-        slider('大きさ', 'size', 20, 80),
-        note('クリックした順に番号が付きます。途中を消すと、残りの番号は自動で詰まります。'),
+        swatches('色', 'color', (c): Style =>
+          current.textColor === m.readableOn(String(current.color)) ? { textColor: m.readableOn(c) } : {},
+        ),
+        slider('大きさ', 'size', 16, 160),
+        slider('最初の番号', 'start', 1, 99),
+        details(
+          segments('形', 'shape', [['circle', '丸'], ['square', '四角']]),
+          swatches('文字の色', 'textColor'),
+          slider('縁の太さ', 'border', 0, 40, '%'),
+          ...(current.border ? [swatches('縁の色', 'borderColor')] : []),
+          shadow(),
+          opacity(),
+        ),
+        note('クリックした順に番号が付きます。種類と最初の番号は、画像の中のすべての番号に反映されます。'),
+      ];
+    case 'loupe':
+      return [
+        slider('倍率', 'zoom', 110, 800, '%'),
+        slider('大きさ', 'size', 40, 600),
+        segments('形', 'shape', [['ellipse', '丸'], ['rect', '四角']]),
+        ...(current.shape === 'rect' ? [slider('角の丸さ', 'radius', 0, 120)] : []),
+        swatches('枠の色', 'color'),
+        slider('枠の太さ', 'borderWidth', 0, 24),
+        details(
+          slider('縦の長さ', 'aspect', 30, 200, '%'),
+          ...(current.borderWidth ? [toggle('元の場所に枠を付ける', 'frame'), toggle('元の場所と線でつなぐ', 'link')] : []),
+          toggle('拡大をなめらかにする', 'smooth'),
+          shadow(),
+          opacity(),
+        ),
+        note('拡大したい場所から、レンズを置く場所へドラッグします。元の場所は、中央の丸いつまみで動かせます。'),
       ];
     case 'mosaic':
       return [
         segments('隠し方', 'mode', [['pixel', 'モザイク'], ['blur', 'ぼかし'], ['fill', '塗り']]),
-        ...(current.mode === 'fill' ? [] : [slider('粗さ', 'strength', 4, 40)]),
+        current.mode === 'fill' ? swatches('色', 'color') : slider('粗さ', 'strength', 4, 80),
+        details(...areaShape()),
         note('パスワードなど大事な情報は「塗り」で隠すと確実です。元の画像は、このパソコンの履歴には残ります。'),
       ];
     case 'spot':
-      return [slider('まわりの暗さ', 'dim', 10, 90, '%'), note('見てほしい場所を囲むと、まわりが暗くなります。')];
+      return [
+        slider('まわりの暗さ', 'dim', 10, 95, '%'),
+        ...areaShape(),
+        details(slider('枠の太さ', 'borderWidth', 0, 24), ...(current.borderWidth ? [swatches('枠の色', 'borderColor')] : [])),
+        note('見てほしい場所を囲むと、まわりが暗くなります。'),
+      ];
   }
+}
+
+let detailsOpen = false;
+
+/** 矢印の端の形を、実際の見た目で選ぶ */
+function headPicker(
+  label: string,
+  value: string,
+  options: [HeadStyle, string][],
+  onPick: (style: HeadStyle) => void,
+  key: string,
+): HTMLElement {
+  const paths: Record<HeadStyle, string> = {
+    none: 'M3 8h26',
+    triangle: 'M3 8h16M29 8L18 2.500v11z',
+    stealth: 'M3 8h18M29 8L16 2l4 6-4 6z',
+    open: 'M3 8h25M20 2l8 6-8 6',
+    circle: 'M3 8h18M29 8a4.500 4.500 0 11-9 0 4.500 4.500 0 019 0z',
+    bar: 'M3 8h25M28 2v12',
+  };
+  return el(
+    'div',
+    { className: 'group' },
+    el('div', { textContent: label }),
+    el(
+      'div',
+      { className: 'heads' },
+      ...options.map(([style, name]) => {
+        const b = el('button', { title: name, id: `h-${key}-${style}`, onclick: () => onPick(style) });
+        b.innerHTML = `<svg viewBox="0 0 32 16" aria-hidden="true"><path d="${paths[style]}"/></svg>`;
+        if (style === 'open' || style === 'none' || style === 'bar') b.classList.add('line');
+        if (key === 'tail') b.classList.add('flip');
+        b.setAttribute('aria-label', `${label}: ${name}`);
+        b.setAttribute('aria-pressed', String(style === value));
+        return b;
+      }),
+    ),
+  );
+}
+
+let fonts: Font[] = [];
+let fontListOpen = false;
+let fontQuery = '';
+function fontPicker(value: string, onPick: (font: string) => void): HTMLElement {
+  const nameOf = (family: string) => (family ? (fonts.find((f) => f.family === family)?.label ?? family) : '標準');
+  const open = el('button', {
+    id: 'font',
+    className: 'font',
+    textContent: nameOf(value),
+    onclick: () => {
+      fontListOpen = !fontListOpen;
+      fontQuery = '';
+      renderInspector();
+      document.getElementById('font-search')?.focus();
+    },
+  });
+  open.style.fontFamily = fontFamily(value);
+  open.setAttribute('aria-expanded', String(fontListOpen));
+  const group = el('div', { className: 'group' }, el('div', { textContent: 'フォント' }), open);
+  if (!fontListOpen) return group;
+
+  const list = el('div', { className: 'fonts' });
+  const fill = () => {
+    const words = fontQuery.normalize('NFKC').toLowerCase();
+    const matches = [{ family: '', label: '標準' }, ...fonts].filter((f) =>
+      `${f.label} ${f.family}`.normalize('NFKC').toLowerCase().includes(words),
+    );
+    list.replaceChildren(
+      ...matches.map((f) => {
+        const b = el('button', { textContent: f.label, title: f.family || f.label, onclick: () => onPick(f.family) });
+        b.style.fontFamily = fontFamily(f.family);
+        b.setAttribute('aria-pressed', String(f.family === value));
+        return b;
+      }),
+    );
+    if (!matches.length) list.append(el('p', { textContent: '見つかりません' }));
+  };
+  const input = el('input', { id: 'font-search', type: 'search', placeholder: 'フォントを検索', value: fontQuery });
+  input.setAttribute('aria-label', 'フォントを検索');
+  input.oninput = () => {
+    fontQuery = input.value;
+    fill();
+  };
+  fill();
+  // 選ぶたびに作り直されるので、選択中のフォントが見える位置に合わせる
+  requestAnimationFrame(() => {
+    const chosen = list.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (chosen) list.scrollTop = chosen.offsetTop - list.clientHeight / 2;
+  });
+  group.append(input, list);
+  return group;
 }
 
 function removeSelected() {
@@ -591,26 +924,23 @@ function layoutText() {
   const at = toScreen(item);
   const k = view.scale;
   const box = measureText(item);
-  // WebView2 の入力欄は縁を文字の上に重ねてしまうので、文字は canvas に描き、入力欄にはカーソルだけを出す
-  textarea.style.setProperty('-webkit-text-fill-color', mac ? 'currentcolor' : 'transparent');
-  const boxed = mac && item.decoration === 'box';
   Object.assign(textarea.style, {
     left: `${at.x}px`,
     top: `${at.y}px`,
     // 変換中の文字は少し広いことがあるので余裕を持たせる
-    width: `${(box.width + item.size) * k}px`,
+    width: `${(box.width + (item.align === 'left' ? item.size : 0)) * k}px`,
     height: `${box.height * k}px`,
     padding: `0 ${item.size * TEXT_PADDING * k}px`,
-    fontFamily: FONT,
+    fontFamily: fontFamily(item.font),
     fontSize: `${item.size * k}px`,
+    fontWeight: String(item.weight),
+    fontStyle: item.italic ? 'italic' : 'normal',
+    lineHeight: `${(item.size * item.lineHeight * k) / 100}px`,
+    letterSpacing: `${item.spacing * k}px`,
+    textAlign: item.align,
     color: item.color,
     caretColor: '#0066e6',
-    background: boxed ? item.outlineColor : 'none',
   });
-  textarea.style.setProperty(
-    '-webkit-text-stroke',
-    mac && item.outline && !boxed ? `${item.outlineWidth * k}px ${item.outlineColor}` : '0',
-  );
 }
 
 textarea.addEventListener('input', () => {
@@ -658,8 +988,9 @@ function track(onMove: (p: Point, square: boolean) => void, before: m.Doc, onEnd
   };
 }
 
-function put(item: m.Item) {
+function put(changed: m.Item) {
   const { doc } = history;
+  const item = m.sourceInside(changed, fullRect());
   const exists = doc.items.some((i) => i.id === item.id);
   history.doc = exists ? m.replaceItem(doc, item) : { ...doc, items: [...doc.items, item] };
 }
@@ -675,12 +1006,24 @@ function startCrop(p: Point) {
   const grip = m.rectGrips(origin).find((g) => near(g.at, p))?.grip;
   const within = p.x > origin.x && p.y > origin.y && p.x < origin.x + origin.width && p.y < origin.y + origin.height;
   const set = (crop: Rect) => (history.doc = { ...history.doc, crop });
+  /** 縦横比を固定しているときは、動かしていない側を基準にそろえる */
+  const shaped = (r: Rect, anchor: Point) => (cropRatio ? m.withRatio(r, cropRatio, anchor, full) : r);
+  const opposite = (g: string): Point => ({
+    x: g.includes('w') ? origin.x + origin.width : origin.x,
+    y: g.includes('n') ? origin.y + origin.height : origin.y,
+  });
   track(
     (to) => {
       const [dx, dy] = [to.x - p.x, to.y - p.y];
-      if (grip) set(resize(origin, grip, dx, dy, full));
+      if (grip) {
+        const next = resize(origin, grip, dx, dy, full);
+        // 辺のつまみでは、動かした向きの長さだけを基準にする
+        if (cropRatio && (grip === 'n' || grip === 's')) next.width = 0;
+        if (cropRatio && (grip === 'e' || grip === 'w')) next.height = 0;
+        set(shaped(next, opposite(grip)));
+      }
       else if (before.crop && within) set(move(origin, dx, dy, full));
-      else set(m.dragRect(p, to, false));
+      else set(shaped(m.dragRect(p, to, false), p));
     },
     before,
     () => {
@@ -753,6 +1096,24 @@ function create(type: m.ItemType, from: Point, before: m.Doc) {
     }, before);
   }
   selected = null;
+  if (type === 'loupe') {
+    const item = { ...base, sx: from.x, sy: from.y, x: from.x, y: from.y } as m.LoupeItem;
+    const r = region();
+    // クリックだけなら、元の場所の右上に、画像からはみ出さないように置く
+    const half = m.lensRect(item);
+    const inside = (v: number, start: number, length: number, size: number) =>
+      size > length ? start + length / 2 : Math.min(Math.max(v, start + size / 2), start + length - size / 2);
+    const right = from.x + item.size < r.x + r.width;
+    const up = from.y - half.height > r.y;
+    const x = inside(from.x + item.size * (right ? 0.9 : -0.9), r.x, r.width, item.size);
+    const y = inside(from.y + half.height * (up ? -0.9 : 0.9), r.y, r.height, half.height);
+    put({ ...item, x, y });
+    selected = id;
+    requestDraw();
+    return track((p) => {
+      if (Math.hypot(p.x - from.x, p.y - from.y) * view.scale >= 6) put({ ...item, x: p.x, y: p.y });
+    }, before);
+  }
   let far = false;
   track(
     (p, square) => {
@@ -788,6 +1149,7 @@ canvas.addEventListener('dblclick', (e) => {
 const GRIP_CURSORS: Record<m.Grip, string> = {
   nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', start: 'pointer', end: 'pointer',
+  bend: 'pointer', source: 'move',
 };
 function cursorAt(p: Point): string {
   const item = selectedItem();
@@ -821,6 +1183,8 @@ const ARROWS: Record<string, [number, number]> = {
 };
 addEventListener('keydown', (e) => {
   if (e.isComposing) return;
+  // 数値や検索の入力中は、1 文字のショートカットや削除を効かせない
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'color') return;
   const command = e.metaKey || e.ctrlKey;
   const key = e.key.toLowerCase();
   const middle = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
@@ -906,6 +1270,10 @@ async function openTarget() {
 }
 
 new ResizeObserver(() => (fitted ? fit() : requestDraw())).observe(stage);
+void run(async () => {
+  fonts = await api.listFonts();
+  if (selectedItem()?.type === 'text' || tool === 'text') renderInspector();
+});
 void listen('shots-changed', () => run(refreshRecent));
 void listen('editor-open', () => run(openTarget));
 void listen('editor-flush', async () => {

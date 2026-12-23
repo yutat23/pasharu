@@ -304,6 +304,7 @@ pub fn run() {
             commands::save_edits,
             commands::clear_edits,
             commands::open_editor,
+            commands::list_fonts,
             commands::editor_target,
             commands::editor_flushed,
             commands::start_capture,

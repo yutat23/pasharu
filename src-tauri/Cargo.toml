@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
 arboard = "3.7.0"
 chrono = "0.4.46"
+fontdb = "0.24.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

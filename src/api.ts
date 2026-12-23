@@ -12,6 +12,11 @@ export interface Shot {
   editedAt: number | null;
 }
 
+export interface Font {
+  family: string;
+  label: string;
+}
+
 export interface Preview {
   shot: Shot;
   copied: boolean;
@@ -44,6 +49,7 @@ export const api = {
   saveEdits: (id: number, json: string, png: Uint8Array) => invoke<void>('save_edits', packEdits(id, json, png)),
   clearEdits: (id: number) => invoke<void>('clear_edits', { id }),
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
+  listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
   editorFlushed: () => invoke<void>('editor_flushed'),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
