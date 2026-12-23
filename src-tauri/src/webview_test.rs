@@ -98,6 +98,34 @@ addEventListener('DOMContentLoaded', async () => {
 });
 "#;
 
+const CUT: &str = r#"
+(async () => {
+  const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+    event: 'edit-test', payload
+  });
+  const query = selector => document.querySelector(selector);
+  const wait = async test => {
+    const start = performance.now();
+    while (!test()) {
+      if (performance.now() - start > 10000) throw Error(document.body.innerText.slice(-200));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  try {
+    query('#transform-image').click();
+    await wait(() => query('#transform .primary:not(:disabled)'));
+    for (const [selector, value] of [['#cut-start','20'], ['#cut-length','10']]) {
+      const input = query(selector);
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+    }
+    query('#transform .primary').click();
+    await wait(() => query('header small').textContent.includes('320 × 190'));
+    await report('cut');
+  } catch (e) { await report(String(e)); }
+})();
+"#;
+
 pub fn run() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = store::Store::open(dir.path())?;
@@ -178,6 +206,25 @@ pub fn run() -> Result<()> {
                         }
                         std::thread::sleep(Duration::from_millis(50));
                     }
+                    handle
+                        .get_webview_window("editor")
+                        .ok_or("編集画面がありません")?
+                        .eval(CUT)?;
+                    let value = wait.recv_timeout(Duration::from_secs(25))?;
+                    let message = serde_json::from_str::<String>(&value)?;
+                    if message != "cut" {
+                        return Err(format!("中抜き: {message}").into());
+                    }
+                    let cut = state
+                        .store
+                        .list()?
+                        .into_iter()
+                        .find(|s| s.name.ends_with("（中抜き）"))
+                        .ok_or("加工した画像が見つかりません")?;
+                    let output = image::open(state.store.original_path(cut.id))?.to_rgba8();
+                    if output.dimensions() != (320, 190) || output.get_pixel(95, 42).0 != [29, 29, 31, 255] {
+                        return Err("加工後の塗りつぶしが一致しません".into());
+                    }
                     // 再表示したときは古いタイマーを無効にする。隠れている編集画面は常に残す。
                     let short = Duration::from_millis(120);
                     idle::after(&handle, Group::Library, short);
@@ -201,7 +248,7 @@ pub fn run() -> Result<()> {
                 })();
                 let code = match &result {
                     Ok(()) => {
-                        println!("WebView: 編集と保存、録画の再生と切り出し、非表示画面の解放に成功");
+                        println!("WebView: 編集と保存、中抜き、録画の再生と切り出し、非表示画面の解放に成功");
                         0
                     }
                     Err(e) => {

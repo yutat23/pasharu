@@ -72,6 +72,12 @@ export interface Region {
 export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region };
 export type OcrLanguage = 'auto' | 'japanese' | 'english';
 
+export type ImageInput = Pick<Shot, 'id' | 'editedAt'>;
+export type Transform =
+  | { kind: 'cut'; rows: boolean; start: number; end: number }
+  | { kind: 'left' | 'right' | 'flipX' | 'flipY' }
+  | { kind: 'join'; other: ImageInput; vertical: boolean; reverse: boolean; gap: number };
+
 export const api = {
   listShots: (current?: number) => invoke<Shot[]>('list_shots', { current }),
   rename: (id: number, name: string) => invoke<void>('rename_shot', { id, name }),
@@ -81,6 +87,7 @@ export const api = {
   copy: (id: number) => invoke<void>('copy_shot', { id }),
   save: (id: number, jpeg = false) => invoke<boolean>('save_shot', { id, jpeg }),
   importImage: (clipboard: boolean) => invoke<number | null>('import_image', { clipboard }),
+  transform: (input: ImageInput, op: Transform) => invoke<number>('transform_image', { input, op }),
   loadEdits: (id: number) => invoke<string | null>('load_edits', { id }),
   saveEdits: (id: number, json: string, png: Uint8Array) => invoke<void>('save_edits', packEdits(id, json, png)),
   clearEdits: (id: number) => invoke<void>('clear_edits', { id }),

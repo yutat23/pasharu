@@ -6,13 +6,13 @@ use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageDecoder, ImageFormat, 
 
 use crate::Result;
 
-fn check_size(width: u32, height: u32) -> Result<()> {
+pub(crate) fn check_size(width: u32, height: u32) -> Result<()> {
     if width == 0
         || height == 0
         || width.max(height) > 16384
         || u64::from(width) * u64::from(height) > 40_000_000
     {
-        return Err("画像のサイズが範囲外です。長辺 16,384 px、4,000 万画素まで取り込めます".into());
+        return Err("画像のサイズは長辺 16,384 px、4,000 万画素までです".into());
     }
     Ok(())
 }

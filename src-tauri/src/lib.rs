@@ -9,6 +9,7 @@ mod playback;
 mod recording;
 mod scroll;
 mod store;
+mod transform;
 mod update;
 mod windows;
 #[cfg(feature = "webview-test")]
@@ -418,6 +419,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::copy_shot,
             commands::save_shot,
             commands::import_image,
+            transform::transform_image,
             commands::copy_text,
             ocr::recognize_text,
             commands::load_edits,

@@ -459,6 +459,19 @@ function withSavedShot(action: (id: number) => Promise<unknown>, message: string
 
 const copy = () => withSavedShot(api.copy, 'コピーしました');
 
+async function transform() {
+  const id = shot?.id;
+  if (id === undefined) return;
+  await flush();
+  const [module, shots] = await Promise.all([import('./edit/transform'), api.listShots(id)]);
+  if (shot?.id !== id) return;
+  const current = shots.find((s) => s.id === id);
+  if (!current || current.trashed) throw new Error('ごみ箱の画像は元に戻してから加工してください');
+  module.showTransform(current, shots, (created) => {
+    if (shot?.id === id) void run(() => open(created), '新しい画像を作成しました');
+  });
+}
+
 // ---------- 設定
 function setTool(next: Tool) {
   finishText();
@@ -565,6 +578,7 @@ function buildInspector() {
     guideToggle.setAttribute('aria-label', '位置合わせガイド');
     guideToggle.setAttribute('aria-checked', String(snap));
     aside.append(
+      el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) }),
       ...frameControls(history.doc, fullRect(), (doc, final) => {
         styling ??= history.doc;
         history.doc = doc;
@@ -1482,6 +1496,7 @@ function showKeys() {
         ['拡大・縮小', command + ' ＋ / −'], ['画像をコピー', command + ' C'],
         ['PNG で保存', command + ' S'], ['JPEG で保存', command + ' Shift S'],
         ['最前面にピン留め', command + ' P'],
+        ['中抜き・回転・連結', 'K'],
         ['文字を抽出', command + ' Shift T'],
       ])),
   );
@@ -1526,6 +1541,7 @@ addEventListener('keydown', (e) => {
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
   else if (key === 'q') layers.toggle();
+  else if (key === 'k' && !e.altKey) void run(transform);
   else if (key === 'g') toggleGuides();
   else if ((key === '[' || key === ']') && selected.size) {
     changeSelection((d) => m.reorder(d, selected, key === ']' ? 'up' : 'down'));
@@ -1599,6 +1615,7 @@ async function open(id: number) {
   if (turn !== opening) return;
   const next = shots.find((s) => s.id === id);
   if (!next) throw new Error('画像が見つかりません');
+  document.querySelector<HTMLDialogElement>('#transform[open]')?.close();
   refreshing++;
   shot = next;
   source = sourceOf(image);
