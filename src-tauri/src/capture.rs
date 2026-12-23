@@ -67,7 +67,10 @@ fn monitor_at(point: (f64, f64)) -> Result<Monitor> {
         .iter()
         .position(|m| bounds(m).is_ok_and(|b| b.contains(point)))
         .unwrap_or(0);
-    monitors.into_iter().nth(index).ok_or_else(|| "画面が見つかりません".into())
+    monitors
+        .into_iter()
+        .nth(index)
+        .ok_or_else(|| "画面が見つかりません".into())
 }
 
 fn bounds(m: &Monitor) -> Result<Display> {
@@ -98,11 +101,73 @@ pub struct LastRegion {
 
 impl LastRegion {
     pub fn repeat(self) -> Result<RgbaImage> {
-        let image = self.display.monitor()?.capture_image()?;
-        if image.dimensions() != self.pixels {
+        let monitor = self.display.monitor()?;
+        let area = self.region.bounds(self.pixels)?;
+        let screen = (self.display.width, self.display.height);
+        let Some((x, y, width, height, scale)) = area.request(screen, self.pixels) else {
+            // 表示座標と画像の倍率が整数でない場合は、最初と同じ手順で丸める。
+            let image = monitor.capture_image()?;
+            if image.dimensions() != self.pixels {
+                return Err("画面の解像度が変わりました。範囲を選び直してください".into());
+            }
+            return crop(&image, self.region);
+        };
+        let image = monitor.capture_region(x, y, width, height)?;
+        if image.dimensions() != (width * scale, height * scale) {
             return Err("画面の解像度が変わりました。範囲を選び直してください".into());
         }
-        crop(&image, self.region)
+        if image.dimensions() == (area.width, area.height) {
+            return Ok(image);
+        }
+        Ok(
+            image::imageops::crop_imm(&image, area.x % scale, area.y % scale, area.width, area.height)
+                .to_image(),
+        )
+    }
+}
+
+struct PixelArea {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+impl PixelArea {
+    /// 画面取得 API は macOS ではポイント、Windows では画素で指定する。
+    /// Retina の境界が画素の途中なら外側の 1 ポイントまで取得し、最後に余分な画素を落とす。
+    fn request(&self, screen: (u32, u32), pixels: (u32, u32)) -> Option<(u32, u32, u32, u32, u32)> {
+        let scale = pixels.0.checked_div(screen.0)?;
+        if scale == 0 || screen.0 * scale != pixels.0 || screen.1.checked_mul(scale)? != pixels.1 {
+            return None;
+        }
+        let (x, y) = (self.x / scale, self.y / scale);
+        let width = (self.x + self.width).div_ceil(scale) - x;
+        let height = (self.y + self.height).div_ceil(scale) - y;
+        Some((x, y, width, height, scale))
+    }
+}
+
+impl Region {
+    fn bounds(self, (w, h): (u32, u32)) -> Result<PixelArea> {
+        if ![self.x, self.y, self.width, self.height]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return Err("選択範囲が不正です".into());
+        }
+        let edge = |v: f64, max: u32| (v.clamp(0.0, 1.0) * f64::from(max)).round() as u32;
+        let (x, right) = (edge(self.x, w), edge(self.x + self.width, w));
+        let (y, bottom) = (edge(self.y, h), edge(self.y + self.height, h));
+        if right <= x || bottom <= y {
+            return Err("選択範囲が小さすぎます".into());
+        }
+        Ok(PixelArea {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
     }
 }
 
@@ -175,14 +240,29 @@ pub fn targets() -> Result<Vec<Target>> {
 }
 
 pub fn crop(image: &RgbaImage, r: Region) -> Result<RgbaImage> {
-    let edge = |v: f64, max: u32| (v.clamp(0.0, 1.0) * f64::from(max)).round() as u32;
-    let (w, h) = image.dimensions();
-    let (left, right) = (edge(r.x, w), edge(r.x + r.width, w));
-    let (top, bottom) = (edge(r.y, h), edge(r.y + r.height, h));
-    if right <= left || bottom <= top {
-        return Err("選択範囲が小さすぎます".into());
-    }
-    Ok(image::imageops::crop_imm(image, left, top, right - left, bottom - top).to_image())
+    let area = r.bounds(image.dimensions())?;
+    Ok(image::imageops::crop_imm(image, area.x, area.y, area.width, area.height).to_image())
+}
+
+/// 検証用プロセスの専用ウィンドウの内側 400×220 に限ってテストする。
+#[cfg(test)]
+pub(crate) fn fixture(title: &str) -> Result<(Target, Display, Region)> {
+    let pid: u32 = std::env::var("PASHARU_TEST_PATTERN_PID")?.parse()?;
+    let pattern = Window::all()?
+        .into_iter()
+        .find(|w| w.pid().ok() == Some(pid) && w.title().as_deref().ok() == Some(title))
+        .ok_or("テスト用のウィンドウが見つかりません")?;
+    let display = bounds(&pattern.current_monitor()?)?;
+    let (w, h) = (pattern.width()?, pattern.height()?);
+    assert!(w >= 440 && h >= 260 && !pattern.is_minimized()?);
+    let region = Region {
+        x: (pattern.x()? - display.x + (w as i32 - 400) / 2) as f64 / display.width as f64,
+        y: (pattern.y()? - display.y + (h as i32 - 220) / 2) as f64 / display.height as f64,
+        width: 400.0 / f64::from(display.width),
+        height: 220.0 / f64::from(display.height),
+    };
+    let target = Target::from_window(pattern).ok_or("テスト対象が非表示です")?;
+    Ok((target, display, region))
 }
 
 #[cfg(test)]
@@ -192,6 +272,29 @@ mod tests {
 
     fn sample() -> RgbaImage {
         RgbaImage::from_fn(200, 100, |x, y| Rgba([x as u8, y as u8, 7, 255]))
+    }
+
+    #[test]
+    fn 再撮影で等倍と二倍表示の端数や画面端に対応する() {
+        let image = sample();
+        for x in [0, 1, 18, 149] {
+            for y in [0, 13, 44, 81] {
+                let r = Region {
+                    x: x as f64 / 200.,
+                    y: y as f64 / 100.,
+                    width: 51. / 200.,
+                    height: 19. / 100.,
+                };
+                let area = r.bounds(image.dimensions()).unwrap();
+                assert_eq!(area.request((200, 100), (200, 100)), Some((x, y, 51, 19, 1)));
+                let (left, top, w, h, scale) = area.request((100, 50), (200, 100)).unwrap();
+                let part = image::imageops::crop_imm(&image, left * scale, top * scale, w * scale, h * scale)
+                    .to_image();
+                let actual = image::imageops::crop_imm(&part, x % scale, y % scale, 51, 19).to_image();
+                assert_eq!(actual, crop(&image, r).unwrap());
+                assert!(area.request((160, 80), (200, 100)).is_none());
+            }
+        }
     }
 
     #[test]

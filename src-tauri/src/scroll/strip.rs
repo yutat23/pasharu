@@ -165,11 +165,64 @@ mod tests {
     use super::*;
     use image::{imageops::crop_imm, Rgba};
 
+    fn pixel(x: u32, y: u32) -> Rgba<u8> {
+        let value = (17 * x + 13 * y * (x % 17 + 1) + y / 13) as u8;
+        Rgba([value, (x ^ y) as u8, (y >> 2) as u8, 255])
+    }
+
     fn page() -> RgbaImage {
-        RgbaImage::from_fn(300, 740, |x, y| {
-            let value = (17 * x + 13 * y * (x % 17 + 1) + y / 13) as u8;
-            Rgba([value, (x ^ y) as u8, (y >> 2) as u8, 255])
-        })
+        RgbaImage::from_fn(300, 740, pixel)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Windows のテスト専用ウィンドウを使う。scripts/recording/check.ps1 -Scroll で実行"]
+    fn screen_fixture() -> Result<()> {
+        use std::time::{Duration, Instant};
+        let (window, display, region) = crate::capture::fixture("Pasharu Scroll Fixture")?;
+        let selected = crate::capture::LastRegion {
+            display,
+            pixels: (display.width, display.height),
+            region,
+            edit: true,
+        };
+        // ウィンドウ単位の取得も同じテスト用の画像で確認する。
+        let whole = window.capture()?;
+        assert_eq!(whole.dimensions(), (560, 360));
+        let origin = |img: &RgbaImage, x: u32| {
+            let corner = img.get_pixel(0, 0);
+            (0..=40)
+                .map(|n| 48 * n + if x == 0 { 0 } else { 70 })
+                .find(|&y| pixel(x, y) == *corner)
+                .expect("先頭行がテスト用の画像と違います")
+        };
+        let base = origin(&whole, 0);
+        assert!(whole == RgbaImage::from_fn(560, 360, |x, y| pixel(x, y + base)));
+        let first = selected.repeat()?;
+        let top = origin(&first, 80);
+        let mut strip = Strip::new(first)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while strip.count() < 4 {
+            if Instant::now() >= deadline {
+                return Err("画面がスクロールされませんでした".into());
+            }
+            std::thread::sleep(Duration::from_millis(75));
+            let next = selected.repeat()?;
+            let delta = origin(&next, 80) - top - (strip.image().height() - 220);
+            if delta == 0 {
+                continue;
+            }
+            assert_eq!(strip.append(next)?, delta);
+        }
+        let result = strip.image();
+        assert!(*result == RgbaImage::from_fn(400, result.height(), |x, y| pixel(x + 80, y + top)));
+        println!(
+            "ウィンドウ全体と、{} 枚を連結した {}×{} の全画素が一致",
+            strip.count(),
+            result.width(),
+            result.height()
+        );
+        Ok(())
     }
 
     #[test]

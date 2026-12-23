@@ -247,30 +247,8 @@ mod tests {
     #[test]
     #[ignore = "テスト用の色見本ウィンドウが必要。通常のテストでは画面を取得しない"]
     fn screen_fixture() -> Result<()> {
-        use crate::capture::{Display, Region};
-        let pid: u32 = std::env::var("PASHARU_TEST_PATTERN_PID")?.parse()?;
-        let pattern = xcap::Window::all()?
-            .into_iter()
-            .find(|w| {
-                w.pid().ok() == Some(pid) && w.title().as_deref().ok() == Some("Pasharu Recording Fixture")
-            })
-            .ok_or("テスト用のウィンドウが見つかりません")?;
-        let monitor = pattern.current_monitor()?;
-        let display = Display {
-            id: monitor.id()?,
-            x: monitor.x()?,
-            y: monitor.y()?,
-            width: monitor.width()?,
-            height: monitor.height()?,
-        };
-        let (w, h) = (pattern.width()?, pattern.height()?);
-        assert!(w >= 440 && h >= 260 && !pattern.is_minimized()?);
-        let region = Region {
-            x: (pattern.x()? - display.x + (w as i32 - 400) / 2) as f64 / display.width as f64,
-            y: (pattern.y()? - display.y + (h as i32 - 220) / 2) as f64 / display.height as f64,
-            width: 400.0 / f64::from(display.width),
-            height: 220.0 / f64::from(display.height),
-        };
+        let (_, display, region) = crate::capture::fixture("Pasharu Recording Fixture")?;
+        let monitor = display.monitor()?;
         let spec = Spec::new(
             display,
             region,

@@ -1,4 +1,5 @@
 # Windows PowerShell 5.1 / PowerShell 7
+param([switch]$Scroll)
 $ErrorActionPreference = 'Stop'
 $manifest = Join-Path $PSScriptRoot '..\..\src-tauri\Cargo.toml'
 & cargo test --lib --locked --manifest-path $manifest --no-run
@@ -13,6 +14,8 @@ using System.Windows.Forms;
 using System.Drawing;
 using System.Runtime.InteropServices;
 public sealed class PasharuPattern : Form {
+    public static bool ScrollTest;
+    Bitmap rows;
     static PasharuPattern pattern;
     static ManualResetEvent ready = new ManualResetEvent(false);
     static Thread thread;
@@ -21,18 +24,30 @@ public sealed class PasharuPattern : Form {
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     protected override bool ShowWithoutActivation { get { return true; } }
     public PasharuPattern() {
-        Text = "Pasharu Recording Fixture";
+        Text = ScrollTest ? "Pasharu Scroll Fixture" : "Pasharu Recording Fixture";
         TopMost = true;
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(80, 100, 560, 360);
-        timer.Interval = 30;
-        timer.Tick += delegate { count++; if (count > 900) Close(); else Invalidate(); };
+        if (ScrollTest) {
+            rows = new Bitmap(560, 360 + 48 * 40);
+            for (int y = 0; y < rows.Height; y++)
+                for (int x = 0; x < rows.Width; x++)
+                    rows.SetPixel(x,y,Color.FromArgb((17*x + 13*y*(x%17+1) + y/13) & 255,
+                                                    (x^y) & 255, (y>>2) & 255));
+        }
+        timer.Interval = ScrollTest ? 450 : 30;
+        timer.Tick += delegate { count++; if (count > (ScrollTest ? 40 : 900)) Close(); else Invalidate(); };
         timer.Start();
     }
     protected override void OnPaint(PaintEventArgs e) {
+        if (ScrollTest) {
+            e.Graphics.DrawImageUnscaled(rows, 0, -48 * count);
+            if (count >= 1) ready.Set();
+            return;
+        }
         e.Graphics.Clear(Color.FromArgb(225, 35, 25));
         using (var blue = new SolidBrush(Color.FromArgb(20, 40, 205))) {
             e.Graphics.FillRectangle(blue, 0, ClientSize.Height / 2, ClientSize.Width, ClientSize.Height);
@@ -60,9 +75,11 @@ public sealed class PasharuPattern : Form {
 
 $previous = $env:PASHARU_TEST_PATTERN_PID
 try {
+    [PasharuPattern]::ScrollTest = $Scroll.IsPresent
     [PasharuPattern]::StartPattern()
     $env:PASHARU_TEST_PATTERN_PID = [string]$PID
-    & cargo test --manifest-path $manifest --lib --locked recording::worker::tests::screen_fixture -- --ignored --nocapture
+    $test = if ($Scroll) { 'scroll::strip::tests::screen_fixture' } else { 'recording::worker::tests::screen_fixture' }
+    & cargo test --manifest-path $manifest --lib --locked $test -- --exact --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     [PasharuPattern]::EndPattern()
