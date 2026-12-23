@@ -31,9 +31,16 @@ pub fn show_editor(app: &AppHandle) -> Result<()> {
             app.emit_to(EDITOR, "editor-open", ())?;
             w
         }
-        None => main_window(app, EDITOR, "editor.html", (1240.0, 820.0), (900.0, 600.0))?,
+        None => main_window(app, EDITOR, "editor.html", editor_size(app), (900.0, 600.0))?,
     };
     bring_to_front(&window)
+}
+
+/// 画像を大きく見せるため、画面に合わせて広く開く。
+fn editor_size(app: &AppHandle) -> (f64, f64) {
+    let Ok(Some(monitor)) = app.primary_monitor() else { return (1240.0, 820.0) };
+    let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+    ((area.width * 0.92).clamp(900.0, 1920.0), (area.height * 0.92).clamp(600.0, 1240.0))
 }
 
 /// 編集画面があれば保存を頼む。なければ `false`。

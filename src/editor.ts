@@ -125,17 +125,18 @@ const saveButton = el(
   icon('save'),
 );
 for (const b of [undoButton, redoButton, saveButton]) b.setAttribute('aria-label', b.title);
+const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
 const header = el(
   'header',
   {},
   el('div', {}, title, size),
+  zoomButton,
   el('div', { className: 'pill' }, undoButton, redoButton),
   el('div', { className: 'pill' }, saveButton),
   el('button', { className: 'primary', textContent: 'コピー', onclick: () => copy() }),
 );
 const canvas = el('canvas');
 const ctx = canvas.getContext('2d')!;
-const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
 const toolbar = el(
   'div',
   { id: 'tools' },
@@ -147,7 +148,7 @@ const toolbar = el(
   }),
 );
 const aside = el('aside');
-const stage = el('div', { id: 'stage' }, canvas, el('div', { id: 'dock' }, zoomButton, toolbar), aside);
+const stage = el('div', { id: 'stage' }, canvas, el('div', { id: 'dock' }, toolbar), aside);
 header.dataset.tauriDragRegion = '';
 nav.dataset.tauriDragRegion = '';
 find('#app').append(nav, el('main', {}, header, stage));
@@ -167,7 +168,7 @@ const toImage = (e: MouseEvent): Point => {
 /** 道具と設定に隠れない範囲の中央に置く */
 function place(scale: number) {
   const r = region();
-  const area = { x: 28, y: 16, width: stage.clientWidth - 28 - 288, height: stage.clientHeight - 16 - 124 };
+  const area = { x: 16, y: 8, width: stage.clientWidth - 16 - 280, height: stage.clientHeight - 8 - 84 };
   view = {
     scale,
     x: area.x + (area.width - r.width * scale) / 2 - r.x * scale,
@@ -176,10 +177,11 @@ function place(scale: number) {
   return area;
 }
 
+/** 全体が入る、できるだけ大きな倍率にする。小さな画像はぼやけすぎないように 200% までにとどめる */
 function fit() {
   const r = region();
   const area = place(1);
-  place(Math.max(0.02, Math.min(area.width / r.width, area.height / r.height, 1 / unit())));
+  place(Math.max(0.02, Math.min(area.width / r.width, area.height / r.height, 2 / unit())));
   fitted = true;
   requestDraw();
 }
