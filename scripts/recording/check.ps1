@@ -1,10 +1,11 @@
 # Windows PowerShell 5.1 / PowerShell 7
-param([switch]$Scroll, [switch]$Panel)
+param([switch]$Scroll, [switch]$Panel, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $manifest = Join-Path $PSScriptRoot '..\..\src-tauri\Cargo.toml'
 if ($Panel -and $Scroll) { throw 'Select one test at a time.' }
 $target = @('--lib')
 if ($Panel) { $target = @('--features', 'webview-test', '--test', 'webview') }
+if ($Release) { $target += '--release' }
 & cargo test @target --locked --manifest-path $manifest --no-run
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
