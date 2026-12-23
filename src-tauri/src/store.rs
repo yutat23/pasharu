@@ -1,5 +1,8 @@
 //! 画像・録画はファイル、履歴の情報は SQLite に置く。
 
+mod files;
+
+use self::files::Change;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -140,17 +143,10 @@ impl Store {
             params![name, created.timestamp_millis(), width, height, duration_ms, fps, bytes],
         )?;
         let id = tx.last_insert_rowid();
-        let dest = self.video_path(id);
-        // DB の登録に失敗しても録画は残す。同名ファイルがあれば上書きしない。
-        std::fs::hard_link(source, &dest)?;
-        let thumb_path = self.thumb_path(id);
-        if let Err(e) = std::fs::write(&thumb_path, thumb).map_err(crate::Error::from)
-            .and_then(|_| tx.commit().map_err(Into::into))
-        {
-            let _ = remove_if_exists(&dest);
-            let _ = remove_if_exists(&thumb_path);
-            return Err(e);
-        }
+        files::commit(tx, &self.dir, [
+            (self.video_path(id), Change::Link(source)),
+            (self.thumb_path(id), Change::New(&thumb)),
+        ])?;
         Ok(id)
     }
 
@@ -168,9 +164,10 @@ impl Store {
             params![name, created_at, width, height],
         )?;
         let id = tx.last_insert_rowid();
-        std::fs::write(self.original_path(id), png)?;
-        std::fs::write(self.thumb_path(id), thumb)?;
-        tx.commit()?;
+        files::commit(tx, &self.dir, [
+            (self.original_path(id), Change::New(&png)),
+            (self.thumb_path(id), Change::New(&thumb)),
+        ])?;
         Ok(Shot {
             id,
             name: name.to_owned(),
@@ -247,13 +244,18 @@ impl Store {
             return Err("ごみ箱にない項目は完全に削除できません".into());
         };
         // Windows で再生中など、ファイルを削除できないときは履歴も残す。
-        remove_if_exists(&if video { self.video_path(id) } else { self.original_path(id) })?;
-        tx.commit()?;
-        remove_if_exists(&self.thumb_path(id))?;
-        if !video {
-            remove_if_exists(&self.edited_path(id))?;
+        if video {
+            files::commit(tx, &self.dir, [
+                (self.video_path(id), Change::Remove),
+                (self.thumb_path(id), Change::Remove),
+            ])
+        } else {
+            files::commit(tx, &self.dir, [
+                (self.original_path(id), Change::Remove),
+                (self.edited_path(id), Change::Remove),
+                (self.thumb_path(id), Change::Remove),
+            ])
         }
-        Ok(())
     }
 
     /// 編集内容（画面側が決める JSON）。編集していなければ `None`。
@@ -264,28 +266,37 @@ impl Store {
     /// 編集内容と、それを焼き込んだ画像を保存する。元の画像は変えない。
     pub fn save_edits(&self, id: i64, edits: &str, png: &[u8]) -> Result<()> {
         let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
-        let thumb = encode_png(&thumbnail(&image))?;
-        self.output_path(id)?;
-        write_replacing(&self.edited_path(id), png)?;
-        write_replacing(&self.thumb_path(id), &thumb)?;
-        self.set_edits(id, Some(edits), image.dimensions())
+        self.set_edits(id, &image, Some((edits, png)))
     }
 
     /// 編集をすべて取り消し、撮影したままの状態に戻す。
     pub fn clear_edits(&self, id: i64) -> Result<()> {
         let image = image::open(self.original_path(id))?.into_rgba8();
-        write_replacing(&self.thumb_path(id), &encode_png(&thumbnail(&image))?)?;
-        self.set_edits(id, None, image.dimensions())?;
-        remove_if_exists(&self.edited_path(id))
+        self.set_edits(id, &image, None)
     }
 
-    fn set_edits(&self, id: i64, edits: Option<&str>, (width, height): (u32, u32)) -> Result<()> {
-        let at = edits.map(|_| chrono::Utc::now().timestamp_millis());
-        self.conn().execute(
-            "UPDATE shots SET edits = ?2, edited_at = ?3, width = ?4, height = ?5 WHERE id = ?1",
-            params![id, edits, at, width, height],
+    fn set_edits(&self, id: i64, image: &RgbaImage, data: Option<(&str, &[u8])>) -> Result<()> {
+        let thumb = encode_png(&thumbnail(image))?;
+        let (edits, output) = match data {
+            Some((edits, png)) => (Some(edits), Change::Replace(png)),
+            None => (None, Change::Remove),
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        // 同じミリ秒に保存されてもプレビュー、加工画面の識別子が必ず変わるようにする。
+        let changed = tx.execute(
+            "UPDATE shots SET edits = ?2, width = ?3, height = ?4,
+             edited_at = CASE WHEN ?2 IS NULL THEN NULL ELSE MAX(?5, IFNULL(edited_at, 0) + 1) END
+             WHERE id = ?1 AND duration_ms IS NULL",
+            params![id, edits, image.width(), image.height(), chrono::Utc::now().timestamp_millis()],
         )?;
-        Ok(())
+        if changed != 1 {
+            return Err("編集する画像が見つかりません".into());
+        }
+        files::commit(tx, &self.dir, [
+            (self.edited_path(id), output),
+            (self.thumb_path(id), Change::Replace(&thumb)),
+        ])
     }
 }
 
@@ -312,21 +323,6 @@ fn migrate(conn: &Connection) -> Result<()> {
         )?;
     }
     Ok(())
-}
-
-/// 書き込みの途中で止まっても、前の内容が壊れないようにする。
-fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(temp, path)?;
-    Ok(())
-}
-
-fn remove_if_exists(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
 }
 
 fn to_shot(row: &Row) -> rusqlite::Result<Shot> {
@@ -471,6 +467,63 @@ mod tests {
         let id = s.insert(&RgbaImage::new(4, 4), "x", 1).unwrap().id;
         assert!(s.save_edits(id, "{}", b"not a png").is_err());
         assert_eq!(s.get(id).unwrap().edited_at, None);
+    }
+
+    #[test]
+    fn 画像の登録に失敗したら元画像も残さず既存ファイルは上書きしない() -> Result<()> {
+        let (_dir, s) = store();
+        let path = s.thumb_path(1);
+        std::fs::write(&path, b"original")?;
+        assert!(s.insert(&RgbaImage::new(5, 4), "x", 1).is_err());
+        assert!(!s.original_path(1).exists());
+        assert_eq!(std::fs::read(&path)?, b"original");
+        assert!(s.list()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn サムネイルの入れ替えと削除に失敗しても前の編集と元画像は残る() -> Result<()> {
+        let (_dir, s) = store();
+        let id = s.insert(&RgbaImage::new(20, 10), "x", 1)?.id;
+        let old = encode_png(&RgbaImage::new(10, 5))?;
+        s.save_edits(id, "old", &old)?;
+        let before = s.get(id)?;
+        std::fs::remove_file(s.thumb_path(id))?;
+        std::fs::create_dir(s.thumb_path(id))?;
+        assert!(s.save_edits(id, "new", &encode_png(&RgbaImage::new(8, 3))?).is_err());
+        assert!(s.clear_edits(id).is_err());
+        assert_eq!(s.get(id)?, before);
+        assert_eq!(s.edits(id)?.as_deref(), Some("old"));
+        assert_eq!(std::fs::read(s.output_path(id)?)?, old);
+        s.set_trashed(id, true)?;
+        assert!(s.delete_forever(id).is_err());
+        assert!(s.get(id)?.trashed);
+        assert!(s.original_path(id).exists());
+        assert_eq!(std::fs::read(s.output_path(id)?)?, old);
+        Ok(())
+    }
+
+    #[test]
+    fn データベースの確定失敗時に出力とサムネイルを両方元に戻す() -> Result<()> {
+        let (_dir, s) = store();
+        let id = s.insert(&RgbaImage::new(4, 3), "x", 1)?.id;
+        let red = encode_png(&RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])))?;
+        s.save_edits(id, "old", &red)?;
+        let old_thumb = std::fs::read(s.thumb_path(id))?;
+        let before = s.get(id)?;
+        // 書き込み後、COMMIT の時点で初めて失敗するようにする。
+        s.conn().execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE bad (n INTEGER REFERENCES shots(id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER fail AFTER UPDATE ON shots BEGIN INSERT INTO bad VALUES (-1); END;",
+        )?;
+        assert!(s.save_edits(id, "new", &encode_png(&RgbaImage::new(1, 1))?).is_err());
+        assert!(s.clear_edits(id).is_err());
+        assert_eq!(s.get(id)?, before);
+        assert_eq!(s.edits(id)?.as_deref(), Some("old"));
+        assert_eq!(std::fs::read(s.output_path(id)?)?, red);
+        assert_eq!(std::fs::read(s.thumb_path(id))?, old_thumb);
+        Ok(())
     }
 
     #[test]
