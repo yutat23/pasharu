@@ -134,18 +134,23 @@ const undoButton = el('button', { title: '元に戻す', onclick: undo }, icon('
 const redoButton = el('button', { title: 'やり直す', onclick: redo }, icon('redo'));
 const saveButton = el(
   'button',
-  { title: 'ファイルに保存', onclick: () => withSavedShot(api.save, '保存しました') },
+  { title: 'PNG で保存', onclick: () => withSavedShot(api.save, '保存しました') },
   icon('save'),
 );
-for (const b of [undoButton, redoButton, saveButton]) b.setAttribute('aria-label', b.title);
+const jpegButton = el('button', {
+  className: 'jpeg', title: 'JPEG で保存', textContent: 'JPEG', onclick: () => withSavedShot((id) => api.save(id, true), 'JPEG で保存しました'),
+});
+const keysButton = el('button', { title: 'キーボードショートカット', onclick: showKeys }, icon('keys'));
+for (const b of [undoButton, redoButton, saveButton, jpegButton, keysButton]) b.setAttribute('aria-label', b.title);
 const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
 const header = el(
   'header',
   {},
   el('div', {}, title, size),
+  el('div', { className: 'pill' }, keysButton),
   zoomButton,
   el('div', { className: 'pill' }, undoButton, redoButton),
-  el('div', { className: 'pill' }, saveButton),
+  el('div', { className: 'pill' }, saveButton, jpegButton),
   el('button', { className: 'primary', textContent: 'コピー', onclick: () => copy() }),
 );
 const canvas = el('canvas');
@@ -1353,11 +1358,37 @@ stage.addEventListener(
 );
 
 // ---------- キー操作
+function showKeys() {
+  const command = document.body.classList.contains('mac') ? '⌘' : 'Ctrl';
+  const list = (heading: string, entries: string[][]) => el('section', {},
+    el('h3', { textContent: heading }),
+    ...entries.map(([name, keys]) => el('div', { className: 'row' }, name!, el('kbd', { textContent: keys })) ));
+  const dialog = el('dialog', { id: 'keys' },
+    el('div', { className: 'row' },
+      el('h2', { textContent: 'キーボードショートカット' }),
+      el('button', { textContent: '閉じる', onclick: () => dialog.close() })),
+    el('div', { className: 'shortcuts' },
+      list('道具', TOOLS.map(([, name, key]) => [name, key])),
+      list('編集と表示', [
+        ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
+        ['注釈をコピー', command + ' Shift C'], ['注釈を貼り付け', command + ' V'],
+        ['元に戻す', command + ' Z'], ['やり直す', command + ' Shift Z'],
+        ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
+        ['拡大・縮小', command + ' ＋ / −'], ['画像をコピー', command + ' C'],
+        ['PNG で保存', command + ' S'], ['JPEG で保存', command + ' Shift S'],
+      ])),
+  );
+  dialog.setAttribute('aria-label', 'キーボードショートカット');
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 addEventListener('keydown', (e) => {
-  if (e.isComposing || drag) return;
+  if (e.isComposing || drag || document.querySelector('dialog[open]')) return;
   // 数値や検索の入力中は、1 文字のショートカットや削除を効かせない
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'color') return;
   const command = e.metaKey || e.ctrlKey;
@@ -1374,7 +1405,7 @@ addEventListener('keydown', (e) => {
     } else if (key === 'c' && e.shiftKey && selected.size) copySelection();
     else if (key === 'c') void copy();
     else if (key === 'v' && copiedItems.length) paste(copiedItems);
-    else if (key === 's') saveButton.click();
+    else if (key === 's') (e.shiftKey ? jpegButton : saveButton).click();
     else if (key === '0') fit();
     else if (key === '=' || key === '+' || key === ';') zoomAt(middle, 1.25);
     else if (key === '-') zoomAt(middle, 0.8);
@@ -1383,7 +1414,8 @@ addEventListener('keydown', (e) => {
   } else if (key === ' ' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible'))) {
     panning = true;
     canvas.style.cursor = 'grab';
-  } else if (key === 'escape') {
+  } else if (key === '?') showKeys();
+  else if (key === 'escape') {
     if (selected.size) select(null);
     else setTool('select');
   } else if (key === 'enter' && tool === 'crop') setTool('select');

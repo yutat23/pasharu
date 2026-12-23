@@ -22,6 +22,9 @@ export const ICONS = {
   loupe: 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L21 21M10.5 8v5M8 10.500h5',
   spot: 'M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2',
   save: 'M12 4v11M8 11l4 4 4-4M5 20h14',
+  open: 'M3 18V6h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 12h18',
+  paste: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6M9 16h4',
+  keys: 'M2 6h20v13H2zM5 10h.1M8.5 10h.1M12 10h.1M15.5 10h.1M19 10h.1M6 14h.1M9 14h6M18 14h.1',
 };
 
 type Child = Node | string;

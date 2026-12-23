@@ -56,6 +56,9 @@ function renderNav() {
       button.setAttribute('aria-current', String(v === view));
       return button;
     }),
+    el('div', { className: 'imports' },
+      el('button', { title: 'PNG または JPEG を開く', onclick: () => importImage(false) }, icon('open'), '画像を開く'),
+      el('button', { title: 'クリップボードの画像を開く', onclick: () => importImage(true) }, icon('paste'), 'クリップボードから')),
     updateFooter(),
   );
 }
@@ -295,6 +298,16 @@ const edit = (shot: Shot) => {
 const copy = (id: number) => run(() => api.copy(id), 'コピーしました');
 const trash = (id: number) => run(() => api.setTrashed(id, true), 'ごみ箱に入れました');
 
+const importImage = (clipboard: boolean) => run(async () => {
+  const id = await api.importImage(clipboard);
+  if (id === null) return;
+  view = 'all';
+  search.value = query = '';
+  selected = id;
+  await refresh();
+  await api.openEditor(id);
+});
+
 function select(id: number) {
   selected = id;
   for (const c of grid.querySelectorAll<HTMLElement>('.card')) {
@@ -345,6 +358,7 @@ search.addEventListener('input', () => {
 });
 
 addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
   const command = e.metaKey || e.ctrlKey;
   if (command && e.key === 'f') {
     e.preventDefault();
@@ -352,11 +366,17 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.target instanceof HTMLInputElement) return;
+  if (command && (e.key === 'o' || e.key === 'v')) {
+    e.preventDefault();
+    if (!e.repeat) void importImage(e.key === 'v');
+    return;
+  }
   const list = visible();
   const index = list.findIndex((s) => s.id === selected);
   const current = list[index];
   if (!current) return;
   if (command && e.key === 'c') void copy(current.id);
+  else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
   else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) edit(current);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
   else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {

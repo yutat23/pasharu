@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::capture::{self, Region};
 use crate::store::Shot;
 use crate::update::{self, UpdateStatus};
-use crate::{lock, platform, windows, Action, AppState, SHORTCUTS};
+use crate::{image_io, lock, platform, windows, Action, AppState, SHORTCUTS};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -72,19 +72,37 @@ pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
 
 /// 保存先を選んで書き出す。取り消したときは `false`。
 #[tauri::command(async)]
-pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<bool> {
+pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) -> CommandResult<bool> {
     let shot = state.store.get(id).map_err(text)?;
     platform::activate_self(&app);
-    let chosen = app
-        .dialog()
-        .file()
-        .set_file_name(format!("{}.png", file_name(&shot.name)))
-        .add_filter("PNG", &["png"])
-        .blocking_save_file();
+    let extensions: &[&str] = if jpeg { &["jpg", "jpeg"] } else { &["png"] };
+    let name = format!("{}.{}", file_name(&shot.name), extensions[0]);
+    let chosen = app.dialog().file().set_file_name(name)
+        .add_filter(if jpeg { "JPEG" } else { "PNG" }, extensions).blocking_save_file();
     let Some(path) = chosen else { return Ok(false) };
     let source = state.store.output_path(id).map_err(text)?;
-    std::fs::copy(source, path.into_path().map_err(text)?).map_err(text)?;
+    let dest = path.into_path().map_err(text)?;
+    image_io::export(&source, &dest, jpeg).map_err(text)?;
     Ok(true)
+}
+
+/// 読み込んだ画像は元ファイルやクリップボードを変更せずに履歴へ追加する。
+#[tauri::command(async)]
+pub fn import_image(app: AppHandle, state: State<AppState>, clipboard: bool) -> CommandResult<Option<i64>> {
+    let (image, name) = if clipboard {
+        (image_io::clipboard().map_err(text)?, None)
+    } else {
+        let picked = app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg"]).blocking_pick_file();
+        let Some(path) = picked else { return Ok(None) };
+        let path = path.into_path().map_err(text)?;
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        (image_io::read(&path).map_err(text)?, name)
+    };
+    let now = chrono::Local::now();
+    let name = name.unwrap_or_else(|| now.format("クリップボード %Y-%m-%d %H.%M.%S").to_string());
+    let shot = state.store.insert(&image, &name, now.timestamp_millis()).map_err(text)?;
+    app.emit("shots-changed", ()).map_err(text)?;
+    Ok(Some(shot.id))
 }
 
 #[tauri::command(async)]

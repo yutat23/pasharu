@@ -1,5 +1,6 @@
 mod capture;
 mod commands;
+mod image_io;
 mod platform;
 mod store;
 mod update;
@@ -315,6 +316,7 @@ pub fn run() {
             commands::delete_forever,
             commands::copy_shot,
             commands::save_shot,
+            commands::import_image,
             commands::copy_text,
             commands::load_edits,
             commands::save_edits,
