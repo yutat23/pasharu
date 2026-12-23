@@ -2,6 +2,7 @@
 import type { Point, Rect } from '../selection';
 import * as m from './model';
 import { layout } from './layout';
+import { averageColors, bandHeight } from './mosaic';
 import type { Doc, HeadStyle, Item, LoupeItem, MosaicItem, TextItem } from './model';
 
 const SYSTEM_FONT = `-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', 'Segoe UI', sans-serif`;
@@ -570,6 +571,8 @@ export const sourceOf = (image: HTMLImageElement): Source => ({
   blocks: new Map(),
 });
 
+const MAX_BLOCK_PIXELS = 2 * 1024 * 1024;
+
 /** 範囲をマスごとの平均色にする。ブラウザの縮小処理は一部の画素しか見ないことがあるので、自分で計算する */
 function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
   const key = [r.x, r.y, r.width, r.height, size].join();
@@ -579,45 +582,37 @@ function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
     source.blocks.set(key, cached);
     return cached;
   }
-  const full = document.createElement('canvas');
-  full.width = r.width;
-  full.height = r.height;
-  const fullCtx = full.getContext('2d', { willReadFrequently: true })!;
-  fullCtx.drawImage(source.image, -r.x, -r.y);
-  fullCtx.translate(-r.x, -r.y);
-  drawPictures(fullCtx, source);
-  const input = fullCtx.getImageData(0, 0, r.width, r.height).data;
-  full.width = 0;
   const out = document.createElement('canvas');
   out.width = Math.ceil(r.width / size);
   out.height = Math.ceil(r.height / size);
   const outCtx = out.getContext('2d')!;
-  const output = outCtx.createImageData(out.width, out.height);
-  for (let by = 0; by < out.height; by++) {
-    for (let bx = 0; bx < out.width; bx++) {
-      const sum = [0, 0, 0];
-      const right = Math.min((bx + 1) * size, r.width);
-      const bottom = Math.min((by + 1) * size, r.height);
-      for (let y = by * size; y < bottom; y++) {
-        for (let x = bx * size; x < right; x++) {
-          const i = (y * r.width + x) * 4;
-          for (let c = 0; c < 3; c++) sum[c]! += input[i + c]!;
-        }
-      }
-      const count = (right - bx * size) * (bottom - by * size);
-      const o = (by * out.width + bx) * 4;
-      for (let c = 0; c < 3; c++) output.data[o + c] = sum[c]! / count;
-      output.data[o + 3] = 255;
+  // 長いページ全体をキャンバスと ImageData に二重に持たず、横帯で処理する。
+  const band = document.createElement('canvas');
+  band.width = r.width;
+  band.height = bandHeight(r.width, r.height, size);
+  if (!band.width || !band.height) throw new Error('モザイクの範囲や粗さを確認してください');
+  const ctx = band.getContext('2d', { willReadFrequently: true })!;
+  try {
+    for (let y = 0; y < r.height; y += band.height) {
+      const rows = Math.min(band.height, r.height - y);
+      ctx.setTransform(1, 0, 0, 1, -r.x, -r.y - y);
+      if (y) ctx.clearRect(r.x, r.y + y, r.width, rows);
+      ctx.drawImage(source.image, 0, 0);
+      drawPictures(ctx, source);
+      const input = ctx.getImageData(0, 0, r.width, rows);
+      const output = outCtx.createImageData(out.width, Math.ceil(rows / size));
+      averageColors(input.data, r.width, rows, size, output.data);
+      outCtx.putImageData(output, 0, y / size);
     }
+  } finally {
+    band.width = 0;
   }
-  outCtx.putImageData(output, 0, 0);
   // 同じ領域の拡大や再描画用。細かいモザイクを動かしたときも合計 8 MiB まで
-  const limit = 2 * 1024 * 1024;
   let pixels = out.width * out.height;
-  if (pixels <= limit) {
+  if (pixels <= MAX_BLOCK_PIXELS) {
     for (const c of source.blocks.values()) pixels += c.width * c.height;
     for (const [old, c] of source.blocks) {
-      if (pixels <= limit && source.blocks.size < 60) break;
+      if (pixels <= MAX_BLOCK_PIXELS && source.blocks.size < 60) break;
       pixels -= c.width * c.height;
       source.blocks.delete(old);
       c.width = 0;
@@ -648,6 +643,7 @@ function drawMosaic(ctx: Ctx, source: Source, item: MosaicItem) {
   ctx.imageSmoothingQuality = 'high';
   // 端のマスが欠けていても、はみ出した分は clip で切れる
   ctx.drawImage(blocks, left, top, blocks.width * size, blocks.height * size);
+  if (blocks.width * blocks.height > MAX_BLOCK_PIXELS) blocks.width = 0;
 }
 
 function isolated(ctx: Ctx, draw: () => void) {
