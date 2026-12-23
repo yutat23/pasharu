@@ -99,8 +99,8 @@ export const api = {
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
   finishRegion: (session: number, index: number, region: Region, target: number | null, edit: boolean) =>
     invoke<void>('finish_region', { session, index, region, target, edit }),
-  startRecording: (session: number, index: number, region: Region, fps: number) =>
-    invoke<void>('start_recording', { session, index, region, fps }),
+  startRecording: (session: number, index: number, region: Region, fps: number, cursor: boolean) =>
+    invoke<void>('start_recording', { session, index, region, fps, cursor }),
   recordingControl: (session: number, control: 'ready' | 'pause' | 'resume' | 'stop') =>
     invoke<void>('recording_control', { session, control }),
   cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),

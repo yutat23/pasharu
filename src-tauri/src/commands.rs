@@ -301,13 +301,13 @@ pub fn restart(app: AppHandle, state: State<AppState>) -> CommandResult<()> {
 }
 
 #[tauri::command(async)]
-pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Region, fps: u32) {
+pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Region, fps: u32, cursor: bool) {
     let Some(current) = crate::end_region(&app, session) else { return };
     let from_library = current.from_library;
     let display = current.frames.get(index).map(|frame| frame.display);
     drop(current);
     let result = display.ok_or_else(|| crate::Error::from("録画する画面が見つかりません"))
-        .and_then(|d| recording::start(&app, session, d, region, fps, from_library));
+        .and_then(|d| recording::start(&app, session, d, region, fps, cursor, from_library));
     if let Err(e) = result {
         if from_library {
             let _ = windows::show_library(&app);

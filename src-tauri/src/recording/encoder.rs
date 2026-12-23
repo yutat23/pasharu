@@ -17,12 +17,18 @@ extern "C" {
     fn pasharu_video_write(handle: *mut c_void, rgba: *const u8, pts: i64, duration: i64) -> i32;
     fn pasharu_video_finish(handle: *mut c_void, end: i64) -> i32;
     fn pasharu_video_close(handle: *mut c_void);
+    #[cfg(windows)]
+    fn pasharu_video_cursor_area(handle: *mut c_void, x: i32, y: i32, width: u32, height: u32);
+    #[cfg(windows)]
+    fn pasharu_video_cursor_changed(handle: *mut c_void, update: i32) -> i32;
 }
 
 pub struct Encoder {
     handle: NonNull<c_void>,
     bytes: usize,
     pts: i64,
+    #[cfg(windows)]
+    interval: Duration,
 }
 
 fn check(code: i32, operation: &str) -> Result<()> {
@@ -60,7 +66,35 @@ impl Encoder {
             handle: NonNull::new(raw).ok_or("録画を開始できませんでした")?,
             bytes: width as usize * height as usize * 4,
             pts: 0,
+            #[cfg(windows)]
+            interval: Duration::from_secs_f64(1. / f64::from(fps)),
         })
+    }
+
+    #[cfg(windows)]
+    pub fn enable_cursor(&mut self, spec: super::stream::Spec) {
+        let area = spec.area;
+        let x = spec.display.x + area.x as i32;
+        let y = spec.display.y + area.y as i32;
+        unsafe { pasharu_video_cursor_area(self.handle.as_ptr(), x, y, area.width, area.height) };
+    }
+
+    pub fn sample_cursor(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            pasharu_video_cursor_changed(self.handle.as_ptr(), 1)
+        };
+    }
+
+    #[cfg(windows)]
+    pub fn cursor_moved(&self, since: Duration) -> bool {
+        since >= self.interval && unsafe { pasharu_video_cursor_changed(self.handle.as_ptr(), 0) != 0 }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn cursor_moved(&self, _: Duration) -> bool {
+        // macOS は ScreenCaptureKit がポインターを含めたフレームを送る。
+        false
     }
 
     /// 画面に変化がなかった時間も直前のフレームの表示時間に含める。
@@ -98,6 +132,22 @@ impl Drop for Encoder {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    fn test_cursor(encoder: &mut Encoder, x: i32, y: i32) {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+        }
+        // 実際のカーソルは動かさずに、合成した映像のどこに描くかだけ変える。
+        let mut pos = [0; 2];
+        unsafe {
+            assert_ne!(GetCursorPos(&mut pos), 0);
+            pasharu_video_cursor_area(encoder.handle.as_ptr(), pos[0] - x, pos[1] - y, 320, 180);
+        }
+        assert!(encoder.cursor_moved(Duration::from_secs(1)));
+        encoder.sample_cursor();
+    }
+
     #[test]
     fn 変換できないサイズとフレームレートは作成前に拒否する() {
         let path = Path::new("test.mp4");
@@ -119,6 +169,14 @@ mod tests {
         let mut pixels = vec![0; 320 * 180 * 4];
         assert!(encoder.write(&pixels[1..], Duration::from_millis(10)).is_err());
         for i in 1..=60 {
+            #[cfg(windows)]
+            if std::env::var_os("PASHARU_TEST_CURSOR").is_some() {
+                match i {
+                    21 => test_cursor(&mut encoder, 161, 91),
+                    41 => test_cursor(&mut encoder, 310, 172),
+                    _ => {}
+                }
+            }
             for (n, px) in pixels.chunks_exact_mut(4).enumerate() {
                 let color = if n % 320 < i * 5 {
                     [20, 200, 80, 255]

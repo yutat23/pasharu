@@ -32,6 +32,7 @@ impl Movie {
     fn write(&mut self, image: &RgbaImage, end: Duration) -> Result<()> {
         let end = end.max(self.elapsed + Duration::from_millis(1));
         self.encoder.write(image.as_raw(), end)?;
+        self.encoder.sample_cursor();
         self.elapsed = end;
         Ok(())
     }
@@ -65,6 +66,7 @@ fn segment(
         }
     };
     let start = Instant::now();
+    movie.encoder.sample_cursor();
     let base = movie.elapsed;
     let mut seconds = base.as_secs();
     notify(Phase::Recording, seconds);
@@ -90,7 +92,8 @@ fn segment(
             }
             Ok(None) => {
                 // 画面が静止しているときは、シークのために 1 秒ごとに 1 枚だけ送る。
-                if end.saturating_sub(movie.elapsed) >= Duration::from_secs(1) {
+                let since = end.saturating_sub(movie.elapsed);
+                if since >= Duration::from_secs(1) || movie.encoder.cursor_moved(since) {
                     movie.write(&current, end)?;
                 }
             }
@@ -118,6 +121,10 @@ pub fn record(
         preview: None,
     };
     let mut interruption = None;
+    #[cfg(windows)]
+    if spec.cursor {
+        movie.encoder.enable_cursor(spec);
+    }
     'record: loop {
         if instruction(commands) == Some(Control::Stop) {
             break;
@@ -227,6 +234,85 @@ mod tests {
         assert!((Duration::from_millis(80)..Duration::from_millis(300)).contains(&(times[1] - times[0])));
         movie.encoder.finish()?;
         assert!(path.metadata()?.len() > 100);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "テスト用の色見本ウィンドウが必要。通常のテストでは画面を取得しない"]
+    fn screen_fixture() -> Result<()> {
+        use crate::capture::{Display, Region};
+        let pid: u32 = std::env::var("PASHARU_TEST_PATTERN_PID")?.parse()?;
+        let pattern = xcap::Window::all()?
+            .into_iter()
+            .find(|w| {
+                w.pid().ok() == Some(pid) && w.title().as_deref().ok() == Some("Pasharu Recording Fixture")
+            })
+            .ok_or("テスト用のウィンドウが見つかりません")?;
+        let monitor = pattern.current_monitor()?;
+        let display = Display {
+            id: monitor.id()?,
+            x: monitor.x()?,
+            y: monitor.y()?,
+            width: monitor.width()?,
+            height: monitor.height()?,
+        };
+        let (w, h) = (pattern.width()?, pattern.height()?);
+        assert!(w >= 440 && h >= 260 && !pattern.is_minimized()?);
+        let region = Region {
+            x: (pattern.x()? - display.x + (w as i32 - 400) / 2) as f64 / display.width as f64,
+            y: (pattern.y()? - display.y + (h as i32 - 220) / 2) as f64 / display.height as f64,
+            width: 400.0 / f64::from(display.width),
+            height: 220.0 / f64::from(display.height),
+        };
+        let spec = Spec::new(display, region, 30, false)?;
+        assert_eq!(spec.size, (400, 220));
+        // ロック画面などで色見本が見えていないときは、録画を開始しない。
+        let a = spec.area;
+        let check = monitor.capture_region(a.x, a.y, a.width, a.height)?;
+        let top = check.get_pixel(10, 10);
+        let bottom = check.get_pixel(10, check.height() - 10);
+        if top[0] < 150 || top[2] > 90 || bottom[0] > 90 || bottom[2] < 140 {
+            return Err("テスト用の色見本を表示できません".into());
+        }
+        drop(check);
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let (tx, rx) = mpsc::channel();
+        let mut paused = false;
+        let started = Instant::now();
+        let result = record(spec, &store, &rx, |phase, seconds| {
+            println!("{phase:?}: {seconds} at {:?}", started.elapsed());
+            match phase {
+                Phase::Recording if !paused && seconds >= 1 => tx.send(Control::Pause).unwrap(),
+                Phase::Paused => {
+                    paused = true;
+                    std::thread::sleep(Duration::from_millis(450));
+                    tx.send(Control::Resume).unwrap();
+                }
+                Phase::Recording if seconds >= 2 => tx.send(Control::Stop).unwrap(),
+                _ => {}
+            }
+        })?
+        .ok_or("録画結果がありません")?;
+        if let Some(error) = result.interruption {
+            return Err(error);
+        }
+        let shot = store.get(result.id)?;
+        let video = shot.video.unwrap();
+        assert!(paused && (2000..=2450).contains(&video.duration_ms));
+        assert_eq!((shot.width, shot.height), spec.size);
+        let preview = image::open(store.thumb_path(shot.id))?.into_rgb8();
+        let top = preview.get_pixel(10, 10);
+        let bottom = preview.get_pixel(10, 210);
+        assert!(
+            top[0] > 150 && top[2] < 90 && bottom[0] < 90 && bottom[2] > 140,
+            "色見本が一致しません（上 {top:?}、下 {bottom:?}）"
+        );
+        if let Some(dest) = std::env::var_os("PASHARU_TEST_PATTERN_VIDEO") {
+            let mut file = std::fs::File::create_new(dest)?;
+            std::io::copy(&mut std::fs::File::open(store.video_path(shot.id))?, &mut file)?;
+        }
+        println!("{video:?}");
         Ok(())
     }
 }

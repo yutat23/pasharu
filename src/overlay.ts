@@ -18,6 +18,7 @@ const edit = find<HTMLButtonElement>('#edit');
 const mode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
 const fps = find<HTMLButtonElement>('#fps');
+const cursor = find<HTMLButtonElement>('#cursor');
 const full = find<HTMLButtonElement>('#full');
 const hint = find('span', bar);
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
@@ -38,6 +39,7 @@ let picking = false;
 let recording = false;
 let mac = false;
 let rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
+let showCursor = localStorage.getItem('record-cursor') !== 'off';
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
 let pointer: Point | null = null;
@@ -59,7 +61,9 @@ function render() {
   shoot.disabled = edit.disabled = !isUsable(rect);
   video.textContent = recording ? '静止画' : '録画';
   mode.hidden = edit.hidden = recording;
-  fps.hidden = full.hidden = !recording;
+  fps.hidden = full.hidden = cursor.hidden = !recording;
+  cursor.setAttribute('aria-pressed', String(showCursor));
+  cursor.textContent = showCursor ? 'ポインターあり' : 'ポインターなし';
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : '撮影';
   document.body.classList.toggle('video', recording);
@@ -165,7 +169,7 @@ function selectDisplay() {
 async function finish(toEditor = false) {
   if (done || !isUsable(rect) || shoot.disabled) return;
   done = true;
-  if (recording) await api.startRecording(session, index, normalized(rect), rate);
+  if (recording) await api.startRecording(session, index, normalized(rect), rate, showCursor);
   else await api.finishRegion(session, index, normalized(rect), target, toEditor);
 }
 
@@ -277,6 +281,12 @@ fps.addEventListener('click', () => {
   localStorage.setItem('record-fps', String(rate));
   render();
 });
+cursor.addEventListener('click', () => {
+  cursor.blur();
+  showCursor = !showCursor;
+  localStorage.setItem('record-cursor', showCursor ? 'on' : 'off');
+  render();
+});
 find('#cancel').addEventListener('click', cancel);
 void listen<{ session: number; recording: boolean }>('overlay-video', ({ payload }) => {
   if (payload.session !== session || done) return;
@@ -313,6 +323,7 @@ async function begin({ id, mode, mac: isMac }: Overlay) {
   recording = mode === 'record';
   mac = isMac;
   rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
+  showCursor = localStorage.getItem('record-cursor') !== 'off';
   reset();
   if (mode === 'window') void setPicking(true);
   shot.src = `${imageUrl('frame', index)}?session=${id}`;

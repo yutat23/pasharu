@@ -13,10 +13,11 @@ pub struct Spec {
     pub area: CaptureRegion,
     pub size: (u32, u32),
     pub fps: u32,
+    pub cursor: bool,
 }
 
 impl Spec {
-    pub fn new(display: Display, region: Region, fps: u32) -> Result<Self> {
+    pub fn new(display: Display, region: Region, fps: u32, cursor: bool) -> Result<Self> {
         if !matches!(fps, 15 | 30) {
             return Err("フレームレートは 15 または 30 fps を選んでください".into());
         }
@@ -47,6 +48,7 @@ impl Spec {
             area,
             size,
             fps,
+            cursor,
         })
     }
 }
@@ -78,7 +80,7 @@ impl Source {
             .fps(spec.fps)
             .region(spec.area)
             .output_size(OutputSize::Logical)
-            .captures_cursor(true)
+            .captures_cursor(spec.cursor)
             .excludes_own_windows(true)
             .buffer_pool(pool.clone())
             .channel_capacity(1);
@@ -195,7 +197,7 @@ mod tests {
             width: 0.3,
             height: 0.4,
         };
-        let spec = Spec::new(DISPLAY, region, 15).unwrap();
+        let spec = Spec::new(DISPLAY, region, 15, true).unwrap();
         assert_eq!(
             spec.area,
             CaptureRegion {
@@ -206,13 +208,13 @@ mod tests {
             }
         );
         assert_eq!(spec.size, (1150, 862));
-        assert_eq!(Spec::new(DISPLAY, FULL, 30).unwrap().size, (1920, 1080));
+        assert_eq!(Spec::new(DISPLAY, FULL, 30, true).unwrap().size, (1920, 1080));
         let portrait = Display {
             width: 1440,
             height: 2560,
             ..DISPLAY
         };
-        assert_eq!(Spec::new(portrait, FULL, 30).unwrap().size, (1080, 1920));
+        assert_eq!(Spec::new(portrait, FULL, 30, true).unwrap().size, (1080, 1920));
     }
 
     #[test]
@@ -227,8 +229,8 @@ mod tests {
                 ..FULL
             },
         ] {
-            assert!(Spec::new(DISPLAY, region, 15).is_err());
+            assert!(Spec::new(DISPLAY, region, 15, true).is_err());
         }
-        assert!(Spec::new(DISPLAY, FULL, 120).is_err());
+        assert!(Spec::new(DISPLAY, FULL, 120, true).is_err());
     }
 }

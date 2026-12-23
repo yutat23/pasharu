@@ -174,9 +174,10 @@ pub fn start(
     display: Display,
     region: Region,
     fps: u32,
+    cursor: bool,
     from_library: bool,
 ) -> Result<()> {
-    let spec = stream::Spec::new(display, region, fps)?;
+    let spec = stream::Spec::new(display, region, fps, cursor)?;
     let commands = app.state::<AppState>().recorder.reserve(id)?;
     let handle = app.clone();
     let spawn = std::thread::Builder::new()
@@ -245,7 +246,7 @@ pub fn start(
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: u32, _: bool) -> Result<()> {
+pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: u32, _: bool, _: bool) -> Result<()> {
     Err("録画には macOS または Windows が必要です".into())
 }
 

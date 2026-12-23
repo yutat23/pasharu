@@ -20,6 +20,8 @@ fn main() {
                 .compile("pasharu_video");
             println!("cargo:rustc-link-lib=mfuuid");
             println!("cargo:rustc-link-lib=ole32");
+            println!("cargo:rustc-link-lib=gdi32");
+            println!("cargo:rustc-link-lib=user32");
         }
         _ => {}
     }

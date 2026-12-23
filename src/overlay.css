@@ -56,4 +56,4 @@ body.video #selection { border-color: #ff4b50; }
 body.video #shoot { background: #c82832; }
 body:not(.video) #video::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #e83c41; }
 @media (max-width: 780px) { #bar span { display: none; } }
-@media (max-width: 520px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }
+@media (max-width: 570px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }
