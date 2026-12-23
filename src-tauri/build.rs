@@ -3,11 +3,13 @@ fn main() {
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {
             println!("cargo:rerun-if-changed=src/recording/macos.m");
+            println!("cargo:rerun-if-changed=src/ocr/macos.m");
             cc::Build::new()
                 .file("src/recording/macos.m")
+                .file("src/ocr/macos.m")
                 .flags(["-fobjc-arc", "-fblocks", "-Wno-deprecated-declarations"])
-                .compile("pasharu_video");
-            for framework in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo"] {
+                .compile("pasharu_native");
+            for framework in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "Vision"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }

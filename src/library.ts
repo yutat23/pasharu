@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
+import { showOcr } from './ocr';
 import { durationLabel, filterShots, groupByDay, timeLabel, type View } from './shots';
 
 const VIEWS: Record<View, string> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画', trash: 'ごみ箱' };
@@ -325,6 +326,7 @@ function renderDetail() {
         el('button', { className: 'primary', textContent: shot.video ? '再生' : shot.editedAt ? '編集を続ける' : '編集', onclick: () => openShot(shot) }),
         ...(shot.video ? [] : [
           el('button', { title: '画像を最前面にピン留め', onclick: () => run(() => api.pin(id)) }, icon('pin'), 'ピン留め'),
+          el('button', { className: 'ocr-button', title: '文字を抽出（OCR）', onclick: () => showOcr({ kind: 'shot', id }) }, icon('ocr')),
         ]))]),
     tools,
     el(
@@ -425,7 +427,7 @@ search.addEventListener('input', () => {
 });
 
 addEventListener('keydown', (e) => {
-  if (e.isComposing || !menu.hidden) return;
+  if (e.isComposing || !menu.hidden || document.querySelector('dialog[open]')) return;
   const command = e.metaKey || e.ctrlKey;
   if (command && e.key === 'f') {
     e.preventDefault();
@@ -443,6 +445,7 @@ addEventListener('keydown', (e) => {
   const current = list[index];
   if (!current) return;
   if (command && e.key === 'c') void copy(current.id);
+  else if (command && e.shiftKey && e.key.toLowerCase() === 't' && !current.trashed && !current.video) showOcr({ kind: 'shot', id: current.id });
   else if (command && e.key === 'p' && !current.trashed && !current.video) void run(() => api.pin(current.id));
   else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
   else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) openShot(current);

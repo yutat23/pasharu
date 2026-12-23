@@ -1,6 +1,7 @@
 mod capture;
 mod commands;
 mod image_io;
+mod ocr;
 mod pin;
 mod platform;
 mod recording;
@@ -375,6 +376,7 @@ pub fn run() {
             commands::save_shot,
             commands::import_image,
             commands::copy_text,
+            ocr::recognize_text,
             commands::load_edits,
             commands::save_edits,
             commands::clear_edits,

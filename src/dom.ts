@@ -39,6 +39,7 @@ export const ICONS = {
   plus: 'M5 12h14M12 5v14',
   minus: 'M5 12h14',
   close: 'M6 6l12 12M6 18L18 6',
+  ocr: 'M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4M8 9V8h8v1m-4-1v8m-2 0h4',
 };
 
 type Child = Node | string;

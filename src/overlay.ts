@@ -1,5 +1,6 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type Region } from './api';
+import { showOcr } from './ocr';
 import { HANDLES, between, isUsable, move, recordingSize, resize, type Handle, type Point, type Rect } from './selection';
 
 const index = Number(new URLSearchParams(location.search).get('index'));
@@ -15,6 +16,7 @@ const colorText = find('span', loupe);
 const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
 const edit = find<HTMLButtonElement>('#edit');
+const ocr = find<HTMLButtonElement>('#ocr');
 const mode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
 const fps = find<HTMLButtonElement>('#fps');
@@ -43,6 +45,7 @@ let showCursor = localStorage.getItem('record-cursor') !== 'off';
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
 let pointer: Point | null = null;
+let reader: HTMLDialogElement | undefined;
 /** 撮影か中止を伝えたあと、または待機中 */
 let done = true;
 
@@ -54,11 +57,9 @@ const normalized = (r: Rect): Region => ({
 const videoSize = (r: Rect) => recordingSize(normalized(r),
   mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight });
 
-function render() {
-  const visible = !!rect && (rect.width > 0 || rect.height > 0);
-  dim.hidden = visible;
-  box.hidden = size.hidden = !visible;
-  shoot.disabled = edit.disabled = !isUsable(rect);
+function renderBar() {
+  shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
+  ocr.hidden = picking || recording;
   video.textContent = recording ? '静止画' : '録画';
   mode.hidden = edit.hidden = recording;
   fps.hidden = full.hidden = cursor.hidden = !recording;
@@ -67,7 +68,6 @@ function render() {
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : '撮影';
   document.body.classList.toggle('video', recording);
-  bar.hidden = !!drag;
   mode.setAttribute('aria-pressed', String(picking));
   document.body.classList.toggle('windows', picking);
   bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
@@ -77,20 +77,27 @@ function render() {
   if (recording) {
     hint.textContent = isUsable(rect) ? '3 秒後に開始 · 音声なし' : 'ドラッグで選択 · 音声なし';
   }
+}
+
+function render() {
+  const visible = !!rect && (rect.width > 0 || rect.height > 0);
+  dim.hidden = visible;
+  box.hidden = size.hidden = !visible;
+  bar.hidden = !!drag;
+  if (!drag) renderBar();
   if (!rect) return;
   const { x, y, width, height } = rect;
   Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
   const w = (v: number) => Math.round((v * shot.naturalWidth) / innerWidth);
   const h = (v: number) => Math.round((v * shot.naturalHeight) / innerHeight);
-  size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
   if (recording) {
     const out = videoSize(rect);
     size.textContent = `${out.x} × ${out.y} · MP4`;
-    if (Math.min(out.x, out.y) < 64) {
+    if (!drag && Math.min(out.x, out.y) < 64) {
       shoot.disabled = true;
       hint.textContent = '幅・高さは 64 px 以上';
     }
-  }
+  } else size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
   size.style.left = `${Math.min(Math.max(x + width / 2, 60), innerWidth - 60)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
 }
@@ -167,7 +174,7 @@ function selectDisplay() {
 }
 
 async function finish(toEditor = false) {
-  if (done || !isUsable(rect) || shoot.disabled) return;
+  if (done || drag || !isUsable(rect) || shoot.disabled) return;
   done = true;
   if (recording) await api.startRecording(session, index, normalized(rect), rate, showCursor);
   else await api.finishRegion(session, index, normalized(rect), target, toEditor);
@@ -179,9 +186,18 @@ function cancel() {
   void api.cancelRegion(session);
 }
 
+function extractText() {
+  if (done || drag || picking || recording || !isUsable(rect)) return;
+  const id = session;
+  loupe.hidden = true;
+  reader = showOcr({ kind: 'region', session, index, region: normalized(rect) }, () => {
+    if (session === id) cancel();
+  });
+}
+
 addEventListener('pointerdown', (e) => {
   const target = e.target as Element;
-  if (done || e.button !== 0 || bar.contains(target)) return;
+  if (done || reader?.open || e.button !== 0 || bar.contains(target)) return;
   if (picking) {
     highlight(at(e));
     return;
@@ -200,7 +216,7 @@ addEventListener('pointerdown', (e) => {
 });
 
 addEventListener('pointermove', (e) => {
-  if (done) return;
+  if (done || reader?.open) return;
   const p = at(e);
   if (picking && bar.contains(e.target as Element)) return;
   pointer = p;
@@ -220,6 +236,7 @@ addEventListener('pointermove', (e) => {
 function endDrag() {
   if (!drag) return;
   drag = null;
+  loupe.hidden = true;
   if (!isUsable(rect)) rect = null;
   render();
 }
@@ -231,6 +248,7 @@ addEventListener('click', (e) => {
   if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey);
 });
 addEventListener('contextmenu', (e) => {
+  if (reader?.open) return;
   e.preventDefault();
   cancel();
 });
@@ -243,7 +261,7 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
-  if (done) return;
+  if (done || reader?.open) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
   else if (e.key.toLowerCase() === 'r') {
@@ -255,6 +273,7 @@ addEventListener('keydown', (e) => {
   }
   else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
   else if (!recording && e.key.toLowerCase() === 'e') void finish(true);
+  else if (e.key.toLowerCase() === 't') extractText();
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
   } else if (!picking && arrow && rect) {
@@ -272,6 +291,7 @@ addEventListener('keydown', (e) => {
 
 shoot.addEventListener('click', () => void finish());
 edit.addEventListener('click', () => void finish(true));
+ocr.addEventListener('click', extractText);
 mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
 video.addEventListener('click', () => { video.blur(); toggleVideo(); });
 full.addEventListener('click', () => { full.blur(); selectDisplay(); });
@@ -290,21 +310,27 @@ cursor.addEventListener('click', () => {
 find('#cancel').addEventListener('click', cancel);
 void listen<{ session: number; recording: boolean }>('overlay-video', ({ payload }) => {
   if (payload.session !== session || done) return;
+  reader?.close();
   recording = payload.recording;
   if (picking) void setPicking(false);
   else render();
 });
 void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
-  if (payload.session === session && !recording) void setPicking(payload.picking);
+  if (payload.session !== session || done || recording) return;
+  reader?.close();
+  void setPicking(payload.picking);
 });
 void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
   if (payload.session !== session || payload.index === index) return;
+  reader?.close();
   rect = null;
   loupe.hidden = true;
   render();
 });
 
 function reset() {
+  reader?.close();
+  reader = undefined;
   rect = null;
   drag = null;
   picking = false;

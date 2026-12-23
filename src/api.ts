@@ -68,6 +68,9 @@ export interface Region {
   height: number;
 }
 
+export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region };
+export type OcrLanguage = 'auto' | 'japanese' | 'english';
+
 export const api = {
   listShots: (current?: number) => invoke<Shot[]>('list_shots', { current }),
   rename: (id: number, name: string) => invoke<void>('rename_shot', { id, name }),
@@ -93,6 +96,7 @@ export const api = {
   installUpdate: () => invoke<void>('install_update'),
   setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
+  recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<string>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region') => invoke<void>('start_capture', { mode }),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),
