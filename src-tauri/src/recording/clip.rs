@@ -1,4 +1,7 @@
-//! 元の録画は変更せず、選んだ時間・範囲の映像だけを新しい MP4 にする。
+//! 元の録画は変更せず、選んだ時間・範囲の映像だけを MP4 や GIF にする。
+
+#[cfg(any(target_os = "macos", windows))]
+mod gif_export;
 
 use serde::Deserialize;
 use std::sync::{
@@ -213,6 +216,12 @@ pub(super) struct Job {
     pub(super) quit: bool,
 }
 
+enum Output {
+    History(i64),
+    File,
+    Cancelled,
+}
+
 impl Recorder {
     fn begin_clip(&self, ticket: u64) -> Result<Arc<AtomicBool>> {
         let mut inner = lock(&self.inner);
@@ -256,8 +265,9 @@ pub async fn make_clip(
     id: i64,
     edit: Edit,
     ticket: u64,
+    gif: bool,
     progress: Channel<u8>,
-) -> std::result::Result<i64, String> {
+) -> std::result::Result<bool, String> {
     if window.label() != "library" {
         return Err("履歴から録画を選んでください".into());
     }
@@ -266,22 +276,60 @@ pub async fn make_clip(
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = worker.state::<AppState>();
-        export(&state.store, id, edit, &cancel, |n| {
+        let report = |n| {
             let _ = progress.send(n);
-        })
+        };
+        if gif {
+            #[cfg(any(target_os = "macos", windows))]
+            return gif_export::choose(&worker, &state.store, id, edit, &cancel, report);
+            #[cfg(not(any(target_os = "macos", windows)))]
+            return Err("動画の編集には macOS または Windows が必要です".into());
+        }
+        export(&state.store, id, edit, &cancel, report).map(Output::History)
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r.map_err(|e| e.to_string()));
     let quit = state.recorder.end_clip(ticket);
-    if let Ok(id) = result {
+    if let Ok(Output::History(id)) = result {
         let _ = app.emit("shots-changed", ());
         let _ = app.emit_to("library", "recording-finished", id);
     }
     if quit {
         crate::quit(&app);
     }
-    result
+    result.map(|v| !matches!(v, Output::Cancelled))
+}
+
+#[cfg(test)]
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn check_pattern(store: &Store, id: i64) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = AtomicBool::new(false);
+    let path = dir.path().join("pattern.gif");
+    let edit = Edit {
+        start_ms: 0,
+        end_ms: 2000,
+        crop: None,
+        masks: vec![],
+    };
+    gif_export::save(store, id, edit, &path, &cancel, |_| {})?;
+    let mut data = gif::DecodeOptions::new().read_info(std::fs::File::open(&path)?)?;
+    assert_eq!((data.width(), data.height()), (400, 220));
+    let mut delay = 0;
+    let mut count = 0;
+    while let Some(frame) = data.read_next_frame()? {
+        delay += frame.delay;
+        count += 1;
+    }
+    assert_eq!(delay, 200);
+    assert!((2..=20).contains(&count));
+    if let Some(dest) = std::env::var_os("PASHARU_TEST_PATTERN_GIF") {
+        let mut file = std::fs::File::create_new(dest)?;
+        std::io::copy(&mut std::fs::File::open(path)?, &mut file)?;
+    }
+    println!("録画を GIF に変換しました {count} フレーム / {delay} × 10 ms");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -427,6 +475,32 @@ mod tests {
         }
         assert!(reader.next(&mut frame)?.is_none());
         let before = store.list()?;
+        let gif = dir.path().join("clip.gif");
+        gif_export::save(&store, id, selection(), &gif, &cancel, |_| {})?;
+        let data = std::fs::read(&gif)?;
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options.read_info(data.as_slice())?;
+        assert_eq!((decoder.width(), decoder.height()), (206, 118));
+        let mut length = 0;
+        while let Some(f) = decoder.read_next_frame()? {
+            let x = 40_i32 - i32::from(f.left);
+            let y = 20_i32 - i32::from(f.top);
+            if (0..i32::from(f.width)).contains(&x) && (0..i32::from(f.height)).contains(&y) {
+                let start = (y * i32::from(f.width) + x) as usize * 4;
+                assert_eq!(&f.buffer[start..start + 4], &[29, 29, 31, 255]);
+            }
+            length += f.delay;
+        }
+        assert_eq!(length, 110);
+        let stopped = gif_export::save(&store, id, selection(), &gif, &cancel, |n| {
+            if n > 0 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(stopped.is_err());
+        assert_eq!(std::fs::read(&gif)?, data);
+        cancel.store(false, Ordering::Relaxed);
         let result = export(&store, id, selection(), &cancel, |n| {
             if n > 0 {
                 cancel.store(true, Ordering::Relaxed);

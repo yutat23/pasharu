@@ -53,7 +53,8 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     render();
     seek(0);
   } });
-  const save = el('button', { id: 'clip-save', className: 'primary', textContent: '新しい MP4 を作成', onclick: saveClip });
+  const gif = el('button', { id: 'clip-gif', textContent: 'GIF で保存…', onclick: () => saveClip(true) });
+  const save = el('button', { id: 'clip-save', className: 'primary', textContent: '新しい MP4 を作成', onclick: () => saveClip(false) });
   const done = el('button', { id: 'clip-back', textContent: '再生に戻る', onclick: back });
   const warning = el('span', { role: 'status' });
   const progress = el('progress', { max: 100, value: 0, hidden: true });
@@ -66,7 +67,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const panel = el('div', { className: 'clip-panel' },
     el('div', { className: 'clip-timeline' }, play, now, timeline, reset),
     el('div', { className: 'clip-fields' }, start.field, end.field, label),
-    el('div', { className: 'clip-footer' }, warning, progress, cancel, done, save));
+    el('div', { className: 'clip-footer' }, warning, progress, cancel, done, gif, save));
   dialog.append(panel);
   const regions = clipRegions(screen, size, render);
   screen.before(regions.controls);
@@ -126,6 +127,9 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     const { crop, masks } = regions.value;
     label.value = clock(range.endMs - range.startMs) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
     save.disabled = !crop && !masks.length && range.startMs === 0 && range.endMs === total;
+    gif.disabled = range.endMs - range.startMs > 30_000;
+    gif.textContent = gif.disabled ? 'GIF（30 秒以内）' : 'GIF で保存…';
+    gif.title = gif.disabled ? '30 秒以内の区間を選んでください' : 'ループ GIF として保存（長辺 800 px まで・最大 10 fps）';
     warning.textContent = '元の録画も履歴に残ります';
     showTime();
   }
@@ -148,7 +152,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   timeline.onpointermove = scrub;
   timeline.onlostpointercapture = () => { scrubbing = null; };
 
-  async function saveClip() {
+  async function saveClip(asGif: boolean) {
     if (ticket || regions.dragging || scrubbing) return;
     video.pause();
     ticket = Date.now();
@@ -161,16 +165,18 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     screen.inert = true;
     progress.hidden = cancel.hidden = false;
     cancel.disabled = false;
-    save.hidden = done.hidden = true;
+    save.hidden = gif.hidden = done.hidden = true;
     progress.value = 0;
     warning.textContent = '書き出しを準備しています…';
     try {
-      await api.makeClip(shot.id, { ...range, ...regions.value }, ticket, (n) => {
+      const saved = await api.makeClip(shot.id, { ...range, ...regions.value }, ticket, asGif, (n) => {
         if (!ticket || cancel.disabled) return;
         progress.value = n;
-        warning.textContent = n >= 98 ? 'MP4 を保存しています…' : '書き出し中　' + n + '%';
+        warning.textContent = n >= 98 ? '保存しています…' : '書き出し中　' + n + '%';
       });
-      dialog.close();
+      if (!saved) warning.textContent = '保存をキャンセルしました';
+      else if (asGif) warning.textContent = 'GIF を保存しました';
+      else dialog.close();
     } catch (e) {
       warning.textContent = e instanceof Error ? e.message : String(e);
     } finally {
@@ -181,7 +187,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
       timeline.parentElement!.inert = false;
       panel.querySelector<HTMLElement>('.clip-fields')!.inert = false;
       progress.hidden = cancel.hidden = true;
-      save.hidden = done.hidden = false;
+      save.hidden = gif.hidden = done.hidden = false;
     }
   }
   const keys = (e: KeyboardEvent) => {

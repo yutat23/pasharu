@@ -280,7 +280,7 @@ pub fn editor_flushed(window: WebviewWindow, state: State<AppState>, request: u6
 }
 
 /// ファイル名に使えない文字を置き換える。
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
         .collect()

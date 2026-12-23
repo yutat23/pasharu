@@ -131,8 +131,8 @@ export const api = {
   openEditor: (id: number) => invoke<void>('open_editor', { id }),
   playVideo: (id: number) => invoke<void>('play_video', { id }),
   extractFrame: (data: Uint8Array) => invoke<number>('extract_frame', data),
-  makeClip: (id: number, edit: Clip, ticket: number, report: (n: number) => void) =>
-    invoke<number>('make_clip', { id, edit, ticket, progress: new Channel<number>(report) }),
+  makeClip: (id: number, edit: Clip, ticket: number, gif: boolean, report: (n: number) => void) =>
+    invoke<boolean>('make_clip', { id, edit, ticket, gif, progress: new Channel<number>(report) }),
   cancelClip: (ticket: number) => invoke<void>('cancel_clip', { ticket }),
   pin: (id: number) => invoke<void>('pin_shot', { id }),
   pinnedShot: () => invoke<Shot>('pinned_shot'),

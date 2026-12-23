@@ -302,6 +302,7 @@ mod tests {
             top[0] > 150 && top[2] < 90 && bottom[0] < 90 && bottom[2] > 140,
             "色見本が一致しません（上 {top:?}、下 {bottom:?}）"
         );
+        super::super::clip::check_pattern(&store, shot.id)?;
         if let Some(dest) = std::env::var_os("PASHARU_TEST_PATTERN_VIDEO") {
             let mut file = std::fs::File::create_new(dest)?;
             std::io::copy(&mut std::fs::File::open(store.video_path(shot.id))?, &mut file)?;
