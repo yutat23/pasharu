@@ -29,6 +29,7 @@ pub struct Status {
     region_shortcut: &'static str,
     can_repeat: bool,
     recording: Option<recording::Status>,
+    scrolling: bool,
     mac: bool,
 }
 
@@ -265,6 +266,7 @@ pub fn status(state: State<AppState>) -> Status {
         region_shortcut: SHORTCUTS[0],
         can_repeat: lock(&state.last_region).is_some(),
         recording: state.recorder.current(),
+        scrolling: lock(&state.scroll).is_some(),
         mac: cfg!(target_os = "macos"),
     }
 }
@@ -296,6 +298,7 @@ pub fn set_auto_update(app: AppHandle, on: bool) -> CommandResult<()> {
 
 #[tauri::command(async)]
 pub fn restart(app: AppHandle, state: State<AppState>) -> CommandResult<()> {
+    crate::scroll::before_restart(&app).map_err(text)?;
     state.recorder.before_restart().map_err(text)?;
     if let Err(e) = windows::save_editor(&app, None) {
         state.recorder.cancel_exit();

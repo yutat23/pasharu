@@ -55,5 +55,9 @@ body.windows #selection i { display: none; }
 body.video #selection { border-color: #ff4b50; }
 body.video #shoot { background: #c82832; }
 body:not(.video) #video::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #e83c41; }
-@media (max-width: 780px) { #bar span { display: none; } }
-@media (max-width: 570px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }
+@media (max-width: 940px) {
+  body:not(.scroll, .video) #bar span { display: none; }
+  body:is(.scroll, .video) #bar { flex-wrap: wrap; width: min(650px, 96vw); justify-content: center; }
+  body:is(.scroll, .video) #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; }
+}
+@media (max-width: 674px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }

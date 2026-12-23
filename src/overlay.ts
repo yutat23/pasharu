@@ -19,6 +19,7 @@ const edit = find<HTMLButtonElement>('#edit');
 const ocr = find<HTMLButtonElement>('#ocr');
 const mode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
+const scrollMode = find<HTMLButtonElement>('#scroll');
 const fps = find<HTMLButtonElement>('#fps');
 const cursor = find<HTMLButtonElement>('#cursor');
 const full = find<HTMLButtonElement>('#full');
@@ -39,6 +40,7 @@ let color = '';
 let session = 0;
 let picking = false;
 let recording = false;
+let scrolling = false;
 let mac = false;
 let rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
 let showCursor = localStorage.getItem('record-cursor') !== 'off';
@@ -59,21 +61,26 @@ const videoSize = (r: Rect) => recordingSize(normalized(r),
 
 function renderBar() {
   shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
-  ocr.hidden = picking || recording;
+  ocr.hidden = picking || recording || scrolling;
+  scrollMode.hidden = picking || recording;
+  scrollMode.textContent = scrolling ? '静止画' : 'スクロール';
+  video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
-  mode.hidden = edit.hidden = recording;
+  mode.hidden = edit.hidden = recording || scrolling;
   fps.hidden = full.hidden = cursor.hidden = !recording;
   cursor.setAttribute('aria-pressed', String(showCursor));
   cursor.textContent = showCursor ? 'ポインターあり' : 'ポインターなし';
   fps.textContent = `${rate} fps`;
-  shoot.textContent = recording ? '録画を開始' : '撮影';
+  shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : '撮影';
   document.body.classList.toggle('video', recording);
+  document.body.classList.toggle('scroll', scrolling);
   mode.setAttribute('aria-pressed', String(picking));
   document.body.classList.toggle('windows', picking);
   bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
   hint.textContent = picking
     ? targets === null ? 'ウィンドウを確認中…' : targets.length ? 'クリックで撮影　Space で範囲選択' : '対象がありません　Space で範囲選択'
     : isUsable(rect) ? 'Enter で撮影　E で編集　Esc で中止' : 'ドラッグで選択　Esc で中止';
+  if (scrolling) hint.textContent = '固定の見出しを除いて、縦に動く範囲を選択';
   if (recording) {
     hint.textContent = isUsable(rect) ? '3 秒後に開始 · 音声なし' : 'ドラッグで選択 · 音声なし';
   }
@@ -98,6 +105,10 @@ function render() {
       hint.textContent = '幅・高さは 64 px 以上';
     }
   } else size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
+  if (scrolling && !drag && (w(x + width) - w(x) < 64 || h(y + height) - h(y) < 96)) {
+    shoot.disabled = true;
+    hint.textContent = '幅 64 px、高さ 96 px 以上';
+  }
   size.style.left = `${Math.min(Math.max(x + width / 2, 60), innerWidth - 60)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
 }
@@ -157,13 +168,14 @@ async function setPicking(on: boolean) {
 }
 
 function toggleMode() {
-  if (drag || done || recording) return;
+  if (drag || done || recording || scrolling) return;
   void emit('overlay-mode', { session, picking: !picking });
 }
 
-function toggleVideo() {
+function toggleSpecial(kind: 'record' | 'scroll') {
   if (drag || done) return;
-  void emit('overlay-video', { session, recording: !recording });
+  const active = kind === 'record' ? recording : scrolling;
+  void emit('overlay-special', { session, mode: active ? 'region' : kind });
 }
 
 function selectDisplay() {
@@ -176,7 +188,8 @@ function selectDisplay() {
 async function finish(toEditor = false) {
   if (done || drag || !isUsable(rect) || shoot.disabled) return;
   done = true;
-  if (recording) await api.startRecording(session, index, normalized(rect), rate, showCursor);
+  if (scrolling) await api.startScroll(session, index, normalized(rect));
+  else if (recording) await api.startRecording(session, index, normalized(rect), rate, showCursor);
   else await api.finishRegion(session, index, normalized(rect), target, toEditor);
 }
 
@@ -187,7 +200,7 @@ function cancel() {
 }
 
 function extractText() {
-  if (done || drag || picking || recording || !isUsable(rect)) return;
+  if (done || drag || picking || recording || scrolling || !isUsable(rect)) return;
   const id = session;
   loupe.hidden = true;
   reader = showOcr({ kind: 'region', session, index, region: normalized(rect) }, () => {
@@ -265,14 +278,16 @@ addEventListener('keydown', (e) => {
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
   else if (e.key.toLowerCase() === 'r') {
-    if (!e.repeat) toggleVideo();
+    if (!e.repeat) toggleSpecial('record');
+  } else if (e.key.toLowerCase() === 's') {
+    if (!e.repeat) toggleSpecial('scroll');
   }
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') selectDisplay();
-  else if (e.key === ' ' && !recording) {
+  else if (e.key === ' ' && !recording && !scrolling) {
     if (!e.repeat) toggleMode();
   }
   else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
-  else if (!recording && e.key.toLowerCase() === 'e') void finish(true);
+  else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish(true);
   else if (e.key.toLowerCase() === 't') extractText();
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
@@ -293,7 +308,8 @@ shoot.addEventListener('click', () => void finish());
 edit.addEventListener('click', () => void finish(true));
 ocr.addEventListener('click', extractText);
 mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
-video.addEventListener('click', () => { video.blur(); toggleVideo(); });
+video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); });
+scrollMode.addEventListener('click', () => { scrollMode.blur(); toggleSpecial('scroll'); });
 full.addEventListener('click', () => { full.blur(); selectDisplay(); });
 fps.addEventListener('click', () => {
   fps.blur();
@@ -308,15 +324,16 @@ cursor.addEventListener('click', () => {
   render();
 });
 find('#cancel').addEventListener('click', cancel);
-void listen<{ session: number; recording: boolean }>('overlay-video', ({ payload }) => {
+void listen<{ session: number; mode: string }>('overlay-special', ({ payload }) => {
   if (payload.session !== session || done) return;
   reader?.close();
-  recording = payload.recording;
+  recording = payload.mode === 'record';
+  scrolling = payload.mode === 'scroll';
   if (picking) void setPicking(false);
   else render();
 });
 void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
-  if (payload.session !== session || done || recording) return;
+  if (payload.session !== session || done || recording || scrolling) return;
   reader?.close();
   void setPicking(payload.picking);
 });
@@ -347,6 +364,7 @@ async function begin({ id, mode, mac: isMac }: Overlay) {
   session = id;
   done = false;
   recording = mode === 'record';
+  scrolling = mode === 'scroll';
   mac = isMac;
   rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
   showCursor = localStorage.getItem('record-cursor') !== 'off';

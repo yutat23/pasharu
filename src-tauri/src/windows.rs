@@ -80,12 +80,16 @@ pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<()> {
     Ok(())
 }
 
-/// 録画時だけ作成する。画面内の操作を妨げないように表示し、録画対象から外す。
 pub fn open_recorder(app: &AppHandle, id: u64, display: crate::capture::Display) -> Result<()> {
-    let url = WebviewUrl::App(format!("recorder.html?session={id}").into());
-    let builder = WebviewWindowBuilder::new(app, crate::recording::label(id), url)
-        .title("pasharu 録画")
-        .inner_size(260.0, 48.0)
+    open_controls(app, id, display, "recorder", "録画", (260.0, 48.0))
+}
+
+/// 撮影中だけ表示する操作パネル。ほかのアプリの操作を妨げない。
+pub fn open_controls(app: &AppHandle, id: u64, display: crate::capture::Display, page: &str, title: &str, size: (f64, f64)) -> Result<()> {
+    let url = WebviewUrl::App(format!("{page}.html?session={id}").into());
+    let builder = WebviewWindowBuilder::new(app, format!("{page}-{id}"), url)
+        .title(format!("pasharu {title}"))
+        .inner_size(size.0, size.1)
         .decorations(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -101,7 +105,7 @@ pub fn open_recorder(app: &AppHandle, id: u64, display: crate::capture::Display)
     #[cfg(not(target_os = "macos"))]
     let scale = window.monitor_from_point(f64::from(display.x) + 1., f64::from(display.y) + 1.)?
         .map_or(1., |m| m.scale_factor());
-    let (width, height) = ((260.0 * scale) as u32, (48.0 * scale) as u32);
+    let (width, height) = ((size.0 * scale) as u32, (size.1 * scale) as u32);
     let x = display.x + (display.width.saturating_sub(width) / 2) as i32;
     let y = display.y + display.height.saturating_sub(height + (90.0 * scale) as u32) as i32;
     platform::place_overlay(&window, (x, y, width, height))?;

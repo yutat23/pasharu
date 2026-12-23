@@ -5,6 +5,7 @@ mod ocr;
 mod pin;
 mod platform;
 mod recording;
+mod scroll;
 mod store;
 mod update;
 mod windows;
@@ -26,10 +27,10 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(target_os = "macos")]
-const SHORTCUTS: [&str; 6] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+H"];
+const SHORTCUTS: [&str; 7] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+H"];
 // Windows の Alt+英数字はアプリのメニュー操作と重なるので避ける
 #[cfg(not(target_os = "macos"))]
-const SHORTCUTS: [&str; 6] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "Ctrl+Alt+H"];
+const SHORTCUTS: [&str; 7] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "Ctrl+Alt+6", "Ctrl+Alt+H"];
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,15 +40,17 @@ pub enum Action {
     Screen,
     Repeat,
     Record,
+    Scroll,
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 6] = [
+const ACTIONS: [(Action, &str, &str); 7] = [
     (Action::Region, "region", "範囲を撮影"),
     (Action::Window, "window", "ウィンドウを撮影"),
     (Action::Screen, "screen", "全画面を撮影"),
     (Action::Repeat, "repeat", "前回の範囲を撮影"),
     (Action::Record, "record", "画面を録画"),
+    (Action::Scroll, "scroll", "スクロール撮影"),
     (Action::Library, "library", "履歴を開く"),
 ];
 
@@ -73,6 +76,7 @@ pub struct AppState {
     last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
     recorder: recording::Recorder,
+    scroll: Mutex<Option<Arc<scroll::Session>>>,
     record_menu: Mutex<Option<MenuItem<tauri::Wry>>>,
     preview: Mutex<Option<commands::Preview>>,
     failed_shortcuts: Mutex<Vec<String>>,
@@ -100,6 +104,14 @@ fn launch(app: &AppHandle, action: Action, from_library: bool) {
                 return windows::show_library(&app);
             }
             let state = app.state::<AppState>();
+            if let Some(active) = scroll::current(&app) {
+                if action == Action::Scroll && !from_library {
+                    active.add(&app);
+                } else {
+                    active.remind(&app);
+                }
+                return Ok(());
+            }
             if action == Action::Record && state.recorder.control(None, recording::Control::Stop) {
                 return Ok(());
             }
@@ -113,7 +125,7 @@ fn launch(app: &AppHandle, action: Action, from_library: bool) {
                 windows::hide_library(&app)?;
             }
             match action {
-                Action::Region | Action::Window | Action::Record => start_region(&app, action, from_library),
+                Action::Region | Action::Window | Action::Record | Action::Scroll => start_region(&app, action, from_library),
                 Action::Screen | Action::Repeat => capture_screen(&app, action),
                 Action::Library => unreachable!(),
             }
@@ -329,6 +341,9 @@ fn build_tray(app: &AppHandle) -> Result<()> {
 
 /// 編集中の内容を保存してから終了する。
 fn quit(app: &AppHandle) {
+    if scroll::before_restart(app).is_err() {
+        return;
+    }
     if !app.state::<AppState>().recorder.request_quit() {
         return;
     }
@@ -396,6 +411,8 @@ pub fn run() {
             commands::window_targets,
             commands::overlay_ready,
             commands::finish_region,
+            scroll::start_scroll,
+            scroll::scroll_control,
             commands::start_recording,
             commands::recording_control,
             commands::cancel_region,
@@ -414,6 +431,15 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 let _ = window.emit_to("library", "library-visible", false);
+            }
+            if window.label().starts_with("scroll-") {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.emit_to(window.label(), "scroll-dismiss", ());
+                }
+                if matches!(event, WindowEvent::Destroyed) {
+                    scroll::destroyed(window.app_handle(), window.label());
+                }
             }
             if let Some(id) = window.label().strip_prefix("recorder-").and_then(|n| n.parse().ok()) {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -435,6 +461,7 @@ pub fn run() {
                 last_region: Mutex::default(),
                 next_session: AtomicU64::new(1),
                 recorder: recording::Recorder::default(),
+                scroll: Mutex::default(),
                 record_menu: Mutex::default(),
                 preview: Mutex::default(),
                 failed_shortcuts: Mutex::default(),

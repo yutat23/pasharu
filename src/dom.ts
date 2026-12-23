@@ -32,6 +32,7 @@ export const ICONS = {
   repeat: 'M4 5v5h5M4 10a8 8 0 118 10',
   videos: 'M3 6h12v12H3zM15 10l6-4v12l-6-4',
   play: 'M7 4l12 8-12 8z',
+  scroll: 'M5 3h14v18H5zM12 7v10M8 13l4 4 4-4',
   record: 'M12 3a9 9 0 100 18 9 9 0 000-18 M12 8a4 4 0 100 8 4 4 0 000-8',
   stop: 'M5 5h14v14H5z',
   pause: 'M8 5v14M16 5v14',

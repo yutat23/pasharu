@@ -191,6 +191,7 @@ async fn replace(app: &AppHandle, update: &Update) -> Result<()> {
         .await?;
     set_phase(app, Phase::Installing { version: version.clone() });
     let state = app.state::<AppState>();
+    crate::scroll::before_restart(app)?;
     state.recorder.before_restart()?;
     // Windows では、インストーラーを起動した時点でアプリが終わり、入れ替えたあとに起動し直される
     if let Err(e) = windows::save_editor(app, None).and_then(|_| update.install(bytes).map_err(Into::into)) {

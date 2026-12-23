@@ -29,10 +29,11 @@ export interface Status {
   regionShortcut: string;
   canRepeat: boolean;
   recording: Recording | null;
+  scrolling: boolean;
   mac: boolean;
 }
 
-export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record';
+export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record' | 'scroll';
 export interface Overlay {
   id: number;
   mode: CaptureMode;
@@ -106,6 +107,10 @@ export const api = {
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
   finishRegion: (session: number, index: number, region: Region, target: number | null, edit: boolean) =>
     invoke<void>('finish_region', { session, index, region, target, edit }),
+  startScroll: (session: number, index: number, region: Region) =>
+    invoke<void>('start_scroll', { session, index, region }),
+  scrollControl: (session: number, control: 'ready' | 'add' | 'undo' | 'finish' | 'cancel') =>
+    invoke<void>('scroll_control', { session, control }),
   startRecording: (session: number, index: number, region: Region, fps: number, cursor: boolean) =>
     invoke<void>('start_recording', { session, index, region, fps, cursor }),
   recordingControl: (session: number, control: 'ready' | 'pause' | 'resume' | 'stop') =>

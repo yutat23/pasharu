@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "全ウィンドウ共通の権限",
-  "windows": ["library", "editor", "overlay-*", "preview", "recorder-*", "pin-*"],
+  "windows": ["library", "editor", "overlay-*", "preview", "recorder-*", "scroll-*", "pin-*"],
   "permissions": [
     "core:event:default",
     "core:window:allow-start-dragging",

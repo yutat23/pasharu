@@ -31,6 +31,7 @@ const modes: [CaptureMode, string, string][] = [
   ['screen', '全画面を撮影', '3'],
   ['repeat', '前回の範囲を撮影', '4'],
   ['record', '画面を録画', '5'],
+  ['scroll', 'スクロール撮影', '6'],
 ];
 const menu = el('div', { className: 'capture-menu', hidden: true });
 const toggle = el('button', { className: 'primary', title: '撮影方法を選ぶ', onclick: () => setMenu(!!menu.hidden) }, icon('down'));
@@ -38,11 +39,14 @@ toggle.setAttribute('aria-label', toggle.title);
 toggle.setAttribute('aria-expanded', 'false');
 const capture = el('div', { className: 'capture' },
   el('button', { className: 'primary', title: '範囲を撮影', textContent: '撮影', onclick: () => shoot('region') }), toggle, menu);
+const scrollInfo = el('button', { textContent: 'スクロール撮影中', onclick: () => shoot('scroll') });
 const record = el('button', { className: 'record', onclick: () => shoot('record') });
 
 function renderCapture() {
   const active = !!status?.recording;
-  capture.hidden = active;
+  capture.hidden = active || !!status?.scrolling;
+  record.hidden = !!status?.scrolling;
+  scrollInfo.hidden = !status?.scrolling;
   if (active) setMenu(false);
   record.classList.toggle('active', active);
   record.title = (active ? '録画を停止' : '画面を録画') + (status?.mac ? '（⌥5）' : '（Ctrl+Alt+5）');
@@ -60,6 +64,7 @@ function setMenu(open: boolean) {
   menu.hidden = !open;
   if (!open) return;
   menu.replaceChildren(...modes.map(([mode, label, key]) => el('button', {
+    className: 'mode-' + mode,
     disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
   }, icon(mode), label, el('kbd', { textContent: (status?.mac ? '⌥' : 'Ctrl+Alt+') + key }))));
   menu.querySelector('button')?.focus();
@@ -85,6 +90,7 @@ const header = el(
   title,
   el('label', { className: 'search' }, icon('search'), search),
   record,
+  scrollInfo,
   capture,
 );
 header.dataset.tauriDragRegion = '';
