@@ -35,26 +35,66 @@ let layer: HTMLCanvasElement | null = null;
  */
 function compose(ctx: Ctx, item: Item, blur: number, draw: (ctx: Ctx) => void, blend?: GlobalCompositeOperation) {
   if (item.opacity >= 100 && !item.shadow && !blend) return draw(ctx);
+  const t = ctx.getTransform();
+  const area = extentOf(item);
+  // 画面全体を重ねると注釈の数だけ遅くなるので、描く範囲だけの大きさにする
+  // 端で切れた注釈の影が薄くならないように、影が届く分だけ外側も描く
+  const edge = item.shadow ? Math.ceil(blur * t.a * 2) : 0;
+  const x = Math.max(-edge, Math.floor(area.x * t.a + t.e));
+  const y = Math.max(-edge, Math.floor(area.y * t.d + t.f));
+  const width = Math.min(ctx.canvas.width + edge, Math.ceil((area.x + area.width) * t.a + t.e)) - x;
+  const height = Math.min(ctx.canvas.height + edge, Math.ceil((area.y + area.height) * t.d + t.f)) - y;
+  if (width <= 0 || height <= 0) return;
   layer ??= document.createElement('canvas');
-  const { width, height } = ctx.canvas;
-  if (layer.width !== width || layer.height !== height) Object.assign(layer, { width, height });
+  // 大きさを変えると作り直しになるので、きりのよい大きさにそろえる
+  const [w, h] = [Math.ceil(width / 128) * 128, Math.ceil(height / 128) * 128];
+  if (layer.width !== w || layer.height !== h) Object.assign(layer, { width: w, height: h });
   const sub = layer.getContext('2d')!;
   sub.setTransform(1, 0, 0, 1, 0, 0);
-  sub.clearRect(0, 0, width, height);
-  sub.setTransform(ctx.getTransform());
+  sub.clearRect(0, 0, w, h);
+  sub.setTransform(t.a, 0, 0, t.d, t.e - x, t.f - y);
   sub.save();
   draw(sub);
   sub.restore();
-  const scale = ctx.getTransform().a;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = item.opacity / 100;
   if (blend) ctx.globalCompositeOperation = blend;
   if (item.shadow) {
     ctx.shadowColor = 'rgb(0 0 0 / 0.45)';
-    ctx.shadowBlur = blur * scale;
-    ctx.shadowOffsetY = blur * 0.25 * scale;
+    ctx.shadowBlur = blur * t.a;
+    ctx.shadowOffsetY = blur * 0.25 * t.a;
   }
-  ctx.drawImage(layer, 0, 0);
+  ctx.drawImage(layer, 0, 0, width, height, x, y, width, height);
+}
+
+/** 線の太さや矢印の先など、はみ出す分も含めた描画範囲。影は含まない */
+function extentOf(item: Item): Rect {
+  const grow = (r: Rect, by: number) => ({ x: r.x - by, y: r.y - by, width: r.width + by * 2, height: r.height + by * 2 });
+  const bounds = m.boundsOf(item, measureText);
+  switch (item.type) {
+    case 'text':
+      // 飾りの多いフォントは、文字の枠から大きくはみ出すことがある
+      return grow(bounds, item.size + item.outlineWidth + item.boxPadding);
+    case 'arrow':
+      return grow(bounds, item.width * (4 + (item.headSize * 4) / 100));
+    case 'pen':
+    case 'marker':
+      return grow(bounds, item.width * 4);
+    case 'shape':
+      return grow(bounds, Math.max(item.lineWidth, 2) * 4);
+    case 'step':
+      return grow(bounds, item.size * 0.5);
+    case 'loupe': {
+      const from = m.lensSource(item);
+      const x = Math.min(from.x, bounds.x);
+      const y = Math.min(from.y, bounds.y);
+      const width = Math.max(from.x + from.width, bounds.x + bounds.width) - x;
+      const height = Math.max(from.y + from.height, bounds.y + bounds.height) - y;
+      return grow({ x, y, width, height }, item.borderWidth * 2 + 2);
+    }
+    default:
+      return bounds;
+  }
 }
 
 function drawText(ctx: Ctx, item: TextItem) {
@@ -544,6 +584,45 @@ export function drawDoc(ctx: Ctx, source: Source, doc: Doc, skip: number | null 
   }
 }
 
+let encoder: Worker | null = null;
+let encodeId = 0;
+
+/** 別スレッドで PNG にする。使えない環境や失敗したときは null を返す */
+async function encodeInWorker(canvas: HTMLCanvasElement): Promise<ArrayBuffer | null> {
+  if (typeof OffscreenCanvas === 'undefined') return null;
+  try {
+    const worker = (encoder ??= new Worker(new URL('./encode.ts', import.meta.url), { type: 'module' }));
+    const image = await createImageBitmap(canvas);
+    const id = ++encodeId;
+    return await new Promise((resolve, reject) => {
+      const stop = new AbortController();
+      const { signal } = stop;
+      worker.addEventListener(
+        'message',
+        ({ data }: MessageEvent<{ id: number; png?: ArrayBuffer }>) => {
+          if (data.id !== id) return;
+          stop.abort();
+          resolve(data.png ?? null);
+        },
+        { signal },
+      );
+      worker.addEventListener(
+        'error',
+        () => {
+          stop.abort();
+          reject(new Error('別スレッドを使えません'));
+        },
+        { signal },
+      );
+      worker.postMessage({ id, image }, [image]);
+    });
+  } catch {
+    encoder?.terminate();
+    encoder = null;
+    return null;
+  }
+}
+
 /** 編集を焼き込んだ PNG を作る */
 export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array> {
   const crop = doc.crop ?? { x: 0, y: 0, width: source.width, height: source.height };
@@ -553,6 +632,8 @@ export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array> {
   const ctx = canvas.getContext('2d')!;
   ctx.translate(-crop.x, -crop.y);
   drawDoc(ctx, source, doc);
+  const png = await encodeInWorker(canvas);
+  if (png) return new Uint8Array(png);
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
   if (!blob) throw new Error('画像を書き出せませんでした');
   return new Uint8Array(await blob.arrayBuffer());
