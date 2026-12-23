@@ -25,12 +25,12 @@ pub struct Saved {
 struct Movie {
     encoder: Encoder,
     elapsed: Duration,
+    limit: Option<Duration>,
     preview: Option<RgbaImage>,
 }
 
 impl Movie {
     fn write(&mut self, image: &RgbaImage, end: Duration) -> Result<()> {
-        let end = end.max(self.elapsed + Duration::from_millis(1));
         self.encoder.write(image.as_raw(), end)?;
         self.encoder.sample_cursor();
         self.elapsed = end;
@@ -75,7 +75,12 @@ fn segment(
     }
     loop {
         let next = read();
-        let end = base + start.elapsed();
+        let end = (base + start.elapsed()).max(movie.elapsed + Duration::from_millis(1));
+        // 保存する動画の長さで判定する。カウントダウンや一時停止、再開の準備は含めない。
+        if let Some(limit) = movie.limit.filter(|&limit| end >= limit) {
+            movie.write(&current, limit)?;
+            return Ok(Control::Stop);
+        }
         if let Some(control) = instruction(commands) {
             movie.write(&current, end)?;
             return Ok(control);
@@ -118,6 +123,7 @@ pub fn record(
     let mut movie = Movie {
         encoder: Encoder::open(&path, spec.size.0, spec.size.1, spec.fps)?,
         elapsed: Duration::ZERO,
+        limit: spec.limit,
         preview: None,
     };
     let mut interruption = None;
@@ -196,6 +202,7 @@ mod tests {
         let mut movie = Movie {
             encoder: Encoder::open(&path, 320, 180, 15)?,
             elapsed: Duration::ZERO,
+            limit: None,
             preview: None,
         };
         let (tx, rx) = mpsc::channel();
@@ -264,7 +271,15 @@ mod tests {
             width: 400.0 / f64::from(display.width),
             height: 220.0 / f64::from(display.height),
         };
-        let spec = Spec::new(display, region, 30, false)?;
+        let spec = Spec::new(
+            display,
+            region,
+            crate::recording::Options {
+                cursor: false,
+                limit_seconds: Some(2),
+                ..Default::default()
+            },
+        )?;
         assert_eq!(spec.size, (400, 220));
         // ロック画面などで色見本が見えていないときは、録画を開始しない。
         let a = spec.area;
@@ -289,7 +304,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(450));
                     tx.send(Control::Resume).unwrap();
                 }
-                Phase::Recording if seconds >= 2 => tx.send(Control::Stop).unwrap(),
+                Phase::Recording if seconds >= 3 => tx.send(Control::Stop).unwrap(),
                 _ => {}
             }
         })?
@@ -299,7 +314,8 @@ mod tests {
         }
         let shot = store.get(result.id)?;
         let video = shot.video.unwrap();
-        assert!(paused && (2000..=2450).contains(&video.duration_ms));
+        assert!(paused && started.elapsed() >= Duration::from_millis(2450));
+        assert_eq!(video.duration_ms, 2000);
         assert_eq!((shot.width, shot.height), spec.size);
         let preview = image::open(store.thumb_path(shot.id))?.into_rgb8();
         let top = preview.get_pixel(10, 10);

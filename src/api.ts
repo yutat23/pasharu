@@ -44,6 +44,14 @@ export interface Recording {
   id: number;
   phase: 'countdown' | 'starting' | 'recording' | 'paused' | 'saving';
   seconds: number;
+  limitSeconds: number | null;
+}
+
+export interface RecordingOptions {
+  fps: 15 | 30;
+  cursor: boolean;
+  maxHeight: 720 | 1080;
+  limitSeconds: number | null;
 }
 
 export type UpdateStatus = {
@@ -119,8 +127,8 @@ export const api = {
     invoke<void>('start_scroll', { session, index, region }),
   scrollControl: (session: number, control: 'ready' | 'add' | 'undo' | 'finish' | 'cancel') =>
     invoke<void>('scroll_control', { session, control }),
-  startRecording: (session: number, index: number, region: Region, fps: number, cursor: boolean) =>
-    invoke<void>('start_recording', { session, index, region, fps, cursor }),
+  startRecording: (session: number, index: number, region: Region, options: RecordingOptions) =>
+    invoke<void>('start_recording', { session, index, region, options }),
   recordingControl: (session: number, control: 'ready' | 'pause' | 'resume' | 'stop') =>
     invoke<void>('recording_control', { session, control }),
   cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),

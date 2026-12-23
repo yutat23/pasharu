@@ -14,6 +14,9 @@ test('録画の表示寸法は内側にそろえ、縦画面でも縦横比を�
   assert.deepEqual(recordingSize(full, display), { x: 1920, y: 1080 });
   assert.deepEqual(recordingSize(full, { x: 1440, y: 2560 }), { x: 1080, y: 1920 });
   assert.deepEqual(recordingSize(full, { x: 991, y: 555 }), { x: 990, y: 554 });
+  assert.deepEqual(recordingSize(full, display, 720), { x: 1280, y: 720 });
+  assert.deepEqual(recordingSize(full, { x: 1440, y: 2560 }, 720), { x: 720, y: 1280 });
+  assert.deepEqual(recordingSize(full, { x: 800, y: 560 }, 720), { x: 800, y: 560 });
 });
 
 test('どの向きにドラッグしても同じ範囲になる', () => {

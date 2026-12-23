@@ -18,8 +18,19 @@
       <button id="scroll" title="縦に長い画面を撮影（S）">スクロール</button>
       <button id="window" title="ウィンドウ選択を切り替え（Space）">ウィンドウ</button>
       <button id="full" hidden>全画面</button>
+      <button id="quality" title="録画サイズの上限を切り替え（小さな範囲は拡大しません）" hidden>最大 1080p</button>
       <button id="fps" title="録画のフレームレートを切り替え" hidden>30 fps</button>
       <button id="cursor" title="マウスポインターを録画に含める" aria-label="マウスポインターを録画に含める" hidden>ポインター</button>
+      <select id="limit" title="自動停止（一時停止の時間を除く）" aria-label="録画の自動停止" hidden>
+        <option value="0">自動停止なし</option>
+        <option value="10">10 秒で停止</option>
+        <option value="30">30 秒で停止</option>
+        <option value="60">1 分で停止</option>
+        <option value="300">5 分で停止</option>
+        <option value="600">10 分で停止</option>
+        <option value="1800">30 分で停止</option>
+        <option value="3600">60 分で停止</option>
+      </select>
       <button id="shoot" class="primary" disabled>撮影</button>
       <button id="edit" title="コピーせずに編集（E）" disabled>撮影して編集</button>
       <button id="ocr" title="画像を保存せずに文字を抽出（T）" disabled>文字を抽出</button>

@@ -1,6 +1,7 @@
 body { display: flex; align-items: center; gap: 8px; padding: 0 9px 0 15px; background: #22242b; color: #fff; }
 #timer { display: flex; align-items: center; flex: 1; gap: 9px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: grab; }
 #timer span, #timer i { pointer-events: none; }
+#timer span { white-space: nowrap; }
 #timer i { width: 10px; height: 10px; border-radius: 50%; background: #ff555d; }
 [data-phase='paused'] #timer i { background: #ffc155; }
 [data-phase='recording'] #timer span, [data-phase='paused'] #timer span { font-size: 15px; }

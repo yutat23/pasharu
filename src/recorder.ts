@@ -11,9 +11,11 @@ let phase: Recording['phase'] | undefined;
 
 function render(state: Recording) {
   if (state.id !== id) return;
-  const { seconds } = state;
+  const { seconds, limitSeconds } = state;
   timer.textContent = state.phase === 'countdown' ? `${seconds} 秒後に開始`
-    : state.phase === 'starting' ? '開始中…' : state.phase === 'saving' ? '保存中…' : durationLabel(seconds);
+    : state.phase === 'starting' ? '開始中…' : state.phase === 'saving' ? '保存中…'
+    : limitSeconds ? '残り ' + durationLabel(Math.max(0, limitSeconds - seconds)) : durationLabel(seconds);
+  timer.title = limitSeconds && state.phase !== 'countdown' ? `録画時間 ${durationLabel(seconds)} / ${durationLabel(limitSeconds)}` : '';
   if (phase === state.phase) return;
   phase = state.phase;
   document.body.dataset.phase = phase;

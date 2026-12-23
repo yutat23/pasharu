@@ -28,11 +28,34 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status {
     pub id: u64,
     pub phase: Phase,
     /// カウントダウン中は残り秒数、以降は録画時間。
     pub seconds: u64,
+    pub limit_seconds: Option<u64>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    fps: u32,
+    cursor: bool,
+    max_height: u32,
+    limit_seconds: Option<u64>,
+}
+
+#[cfg(test)]
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            fps: 30,
+            cursor: true,
+            max_height: 1080,
+            limit_seconds: None,
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, Deserialize, PartialEq, Eq)]
@@ -63,7 +86,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    fn reserve(&self, id: u64) -> Result<mpsc::Receiver<Control>> {
+    fn reserve(&self, id: u64, limit_seconds: Option<u64>) -> Result<mpsc::Receiver<Control>> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.leaving {
             return Err("録画中・終了処理中は新しく録画できません".into());
@@ -73,6 +96,7 @@ impl Recorder {
             id,
             phase: Phase::Countdown,
             seconds: 3,
+            limit_seconds,
         };
         inner.active = Some(Active {
             state,
@@ -173,12 +197,14 @@ pub fn start(
     id: u64,
     display: Display,
     region: Region,
-    fps: u32,
-    cursor: bool,
+    options: Options,
     from_library: bool,
 ) -> Result<()> {
-    let spec = stream::Spec::new(display, region, fps, cursor)?;
-    let commands = app.state::<AppState>().recorder.reserve(id)?;
+    let spec = stream::Spec::new(display, region, options)?;
+    let commands = app
+        .state::<AppState>()
+        .recorder
+        .reserve(id, options.limit_seconds)?;
     let handle = app.clone();
     let spawn = std::thread::Builder::new()
         .name("recording".into())
@@ -186,7 +212,12 @@ pub fn start(
             let app = &handle;
             let state = app.state::<AppState>();
             let notify = |phase: Phase, seconds: u64| {
-                let status = Status { id, phase, seconds };
+                let status = Status {
+                    id,
+                    phase,
+                    seconds,
+                    limit_seconds: options.limit_seconds,
+                };
                 if let Some(active) = &mut lock(&state.recorder.inner).active {
                     active.state = status;
                 }
@@ -247,7 +278,7 @@ pub fn start(
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: u32, _: bool, _: bool) -> Result<()> {
+pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: Options, _: bool) -> Result<()> {
     Err("録画には macOS または Windows が必要です".into())
 }
 
@@ -258,7 +289,7 @@ mod tests {
     #[test]
     fn 操作パネルを待つ間とカウントダウン中に取り消せる() {
         let recorder = Recorder::default();
-        let rx = recorder.reserve(1).unwrap();
+        let rx = recorder.reserve(1, None).unwrap();
         recorder.control(None, Control::Stop);
         assert!(!countdown(&rx, |_, _| unreachable!()).unwrap());
         recorder.control(Some(1), Control::Ready);
@@ -272,8 +303,9 @@ mod tests {
     #[test]
     fn 二重起動と古い操作を拒否し保存が済むまで終了を保留する() {
         let recorder = Recorder::default();
-        let rx = recorder.reserve(7).unwrap();
-        assert!(recorder.reserve(8).is_err());
+        let rx = recorder.reserve(7, Some(10)).unwrap();
+        assert_eq!(recorder.current().unwrap().limit_seconds, Some(10));
+        assert!(recorder.reserve(8, None).is_err());
         assert!(recorder.before_restart().is_err());
         assert!(!recorder.control(Some(6), Control::Stop));
         assert_eq!(recorder.current().unwrap().id, 7);
@@ -282,8 +314,9 @@ mod tests {
         assert_eq!(rx.recv().unwrap(), Control::Stop);
         assert!(recorder.clear(7));
         assert!(recorder.request_quit());
-        assert!(recorder.reserve(9).is_err());
+        assert!(recorder.reserve(9, None).is_err());
         recorder.cancel_exit();
-        assert!(recorder.reserve(10).is_ok());
+        assert!(recorder.reserve(10, None).is_ok());
+        assert!(recorder.current().unwrap().limit_seconds.is_none());
     }
 }

@@ -21,6 +21,8 @@ const mode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
 const scrollMode = find<HTMLButtonElement>('#scroll');
 const fps = find<HTMLButtonElement>('#fps');
+const quality = find<HTMLButtonElement>('#quality');
+const limit = find<HTMLSelectElement>('#limit');
 const cursor = find<HTMLButtonElement>('#cursor');
 const full = find<HTMLButtonElement>('#full');
 const hint = find('span', bar);
@@ -42,8 +44,9 @@ let picking = false;
 let recording = false;
 let scrolling = false;
 let mac = false;
-let rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
-let showCursor = localStorage.getItem('record-cursor') !== 'off';
+let rate: 15 | 30 = 30;
+let showCursor = true;
+let maxHeight: 720 | 1080 = 1080;
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
 let pointer: Point | null = null;
@@ -57,7 +60,7 @@ const normalized = (r: Rect): Region => ({
   x: r.x / innerWidth, y: r.y / innerHeight, width: r.width / innerWidth, height: r.height / innerHeight,
 });
 const videoSize = (r: Rect) => recordingSize(normalized(r),
-  mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight });
+  mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight }, maxHeight);
 
 function renderBar() {
   shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
@@ -67,7 +70,8 @@ function renderBar() {
   video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
   mode.hidden = edit.hidden = recording || scrolling;
-  fps.hidden = full.hidden = cursor.hidden = !recording;
+  fps.hidden = full.hidden = cursor.hidden = quality.hidden = limit.hidden = !recording;
+  quality.textContent = `最大 ${maxHeight}p`;
   cursor.setAttribute('aria-pressed', String(showCursor));
   cursor.textContent = showCursor ? 'ポインターあり' : 'ポインターなし';
   fps.textContent = `${rate} fps`;
@@ -189,7 +193,9 @@ async function finish(toEditor = false) {
   if (done || drag || !isUsable(rect) || shoot.disabled) return;
   done = true;
   if (scrolling) await api.startScroll(session, index, normalized(rect));
-  else if (recording) await api.startRecording(session, index, normalized(rect), rate, showCursor);
+  else if (recording) await api.startRecording(session, index, normalized(rect), {
+    fps: rate, cursor: showCursor, maxHeight, limitSeconds: Number(limit.value) || null,
+  });
   else await api.finishRegion(session, index, normalized(rect), target, toEditor);
 }
 
@@ -274,7 +280,7 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
-  if (done || reader?.open) return;
+  if (done || reader?.open || e.target === limit) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
   else if (e.key.toLowerCase() === 'r') {
@@ -311,6 +317,13 @@ mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
 video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); });
 scrollMode.addEventListener('click', () => { scrollMode.blur(); toggleSpecial('scroll'); });
 full.addEventListener('click', () => { full.blur(); selectDisplay(); });
+limit.onchange = () => limit.blur();
+quality.addEventListener('click', () => {
+  quality.blur();
+  maxHeight = maxHeight === 1080 ? 720 : 1080;
+  localStorage.setItem('record-quality', String(maxHeight));
+  render();
+});
 fps.addEventListener('click', () => {
   fps.blur();
   rate = rate === 15 ? 30 : 15;
@@ -367,6 +380,9 @@ async function begin({ id, mode, mac: isMac }: Overlay) {
   scrolling = mode === 'scroll';
   mac = isMac;
   rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
+  maxHeight = localStorage.getItem('record-quality') === '720' ? 720 : 1080;
+  // 前の録画の設定で意図せず止まらないよう、時間指定は毎回リセットする。
+  limit.value = '0';
   showCursor = localStorage.getItem('record-cursor') !== 'off';
   reset();
   if (mode === 'window') void setPicking(true);

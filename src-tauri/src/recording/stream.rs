@@ -4,6 +4,7 @@ use image::RgbaImage;
 use std::time::{Duration, Instant};
 use xcap::{CaptureRegion, FrameBufferPool, FrameReceiver, OutputSize, VideoRecorder, VideoRecorderOptions};
 
+use super::Options;
 use crate::capture::{Display, Region};
 use crate::Result;
 
@@ -14,12 +15,25 @@ pub struct Spec {
     pub size: (u32, u32),
     pub fps: u32,
     pub cursor: bool,
+    pub limit: Option<Duration>,
 }
 
 impl Spec {
-    pub fn new(display: Display, region: Region, fps: u32, cursor: bool) -> Result<Self> {
+    pub fn new(display: Display, region: Region, options: Options) -> Result<Self> {
+        let Options {
+            fps,
+            cursor,
+            max_height,
+            limit_seconds,
+        } = options;
         if !matches!(fps, 15 | 30) {
             return Err("フレームレートは 15 または 30 fps を選んでください".into());
+        }
+        if !matches!(max_height, 720 | 1080) {
+            return Err("録画サイズの上限は 720p または 1080p を選んでください".into());
+        }
+        if limit_seconds.is_some_and(|n| !(1..=3600).contains(&n)) {
+            return Err("自動停止の時間は 1 秒から 60 分の間で指定してください".into());
         }
         // 選択範囲より外側を映さない。H.264 用の偶数化も内側へ丸める。
         let axis = |start: f64, extent: f64, max: u32| -> Result<(u32, u32)> {
@@ -35,8 +49,8 @@ impl Spec {
         let (x, width) = axis(region.x, region.width, display.width)?;
         let (y, height) = axis(region.y, region.height, display.height)?;
         let area = CaptureRegion { x, y, width, height };
-        let scale = (1920.0 / f64::from(width.max(height)))
-            .min(1080.0 / f64::from(width.min(height)))
+        let scale = (f64::from(max_height * 16 / 9) / f64::from(width.max(height)))
+            .min(f64::from(max_height) / f64::from(width.min(height)))
             .min(1.0);
         let fit = |v| (f64::from(v) * scale).round() as u32 & !1;
         let size = (fit(width), fit(height));
@@ -49,6 +63,7 @@ impl Spec {
             size,
             fps,
             cursor,
+            limit: limit_seconds.map(Duration::from_secs),
         })
     }
 }
@@ -197,7 +212,15 @@ mod tests {
             width: 0.3,
             height: 0.4,
         };
-        let spec = Spec::new(DISPLAY, region, 15, true).unwrap();
+        let spec = Spec::new(
+            DISPLAY,
+            region,
+            Options {
+                fps: 15,
+                ..Options::default()
+            },
+        )
+        .unwrap();
         assert_eq!(
             spec.area,
             CaptureRegion {
@@ -208,13 +231,28 @@ mod tests {
             }
         );
         assert_eq!(spec.size, (1150, 862));
-        assert_eq!(Spec::new(DISPLAY, FULL, 30, true).unwrap().size, (1920, 1080));
+        assert_eq!(
+            Spec::new(DISPLAY, FULL, Options::default()).unwrap().size,
+            (1920, 1080)
+        );
         let portrait = Display {
             width: 1440,
             height: 2560,
             ..DISPLAY
         };
-        assert_eq!(Spec::new(portrait, FULL, 30, true).unwrap().size, (1080, 1920));
+        assert_eq!(
+            Spec::new(portrait, FULL, Options::default()).unwrap().size,
+            (1080, 1920)
+        );
+        let small = Options {
+            max_height: 720,
+            limit_seconds: Some(30),
+            ..Options::default()
+        };
+        assert_eq!(Spec::new(DISPLAY, FULL, small).unwrap().size, (1280, 720));
+        let rotated = Spec::new(portrait, FULL, small).unwrap();
+        assert_eq!(rotated.size, (720, 1280));
+        assert_eq!(rotated.limit, Some(Duration::from_secs(30)));
     }
 
     #[test]
@@ -229,8 +267,27 @@ mod tests {
                 ..FULL
             },
         ] {
-            assert!(Spec::new(DISPLAY, region, 15, true).is_err());
+            assert!(Spec::new(DISPLAY, region, Options::default()).is_err());
         }
-        assert!(Spec::new(DISPLAY, FULL, 120, true).is_err());
+        for invalid in [
+            Options {
+                fps: 120,
+                ..Options::default()
+            },
+            Options {
+                max_height: 0,
+                ..Options::default()
+            },
+            Options {
+                limit_seconds: Some(0),
+                ..Options::default()
+            },
+            Options {
+                limit_seconds: Some(3601),
+                ..Options::default()
+            },
+        ] {
+            assert!(Spec::new(DISPLAY, FULL, invalid).is_err());
+        }
     }
 }
