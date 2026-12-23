@@ -1,6 +1,6 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type Region } from './api';
-import { HANDLES, between, isUsable, move, resize, type Handle, type Point, type Rect } from './selection';
+import { HANDLES, between, isUsable, move, recordingSize, resize, type Handle, type Point, type Rect } from './selection';
 
 const index = Number(new URLSearchParams(location.search).get('index'));
 
@@ -16,6 +16,9 @@ const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
 const edit = find<HTMLButtonElement>('#edit');
 const mode = find<HTMLButtonElement>('#window');
+const video = find<HTMLButtonElement>('#video');
+const fps = find<HTMLButtonElement>('#fps');
+const full = find<HTMLButtonElement>('#full');
 const hint = find('span', bar);
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
 
@@ -32,6 +35,9 @@ let drag: { from: Point; origin: Rect | null; handle: Handle | null } | null = n
 let color = '';
 let session = 0;
 let picking = false;
+let recording = false;
+let mac = false;
+let rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
 let targets: [number, Region][] | null = null;
 let target: number | null = null;
 let pointer: Point | null = null;
@@ -40,12 +46,23 @@ let done = true;
 
 const bounds = (): Point => ({ x: innerWidth, y: innerHeight });
 const at = (e: PointerEvent): Point => ({ x: e.clientX, y: e.clientY });
+const normalized = (r: Rect): Region => ({
+  x: r.x / innerWidth, y: r.y / innerHeight, width: r.width / innerWidth, height: r.height / innerHeight,
+});
+const videoSize = (r: Rect) => recordingSize(normalized(r),
+  mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight });
 
 function render() {
   const visible = !!rect && (rect.width > 0 || rect.height > 0);
   dim.hidden = visible;
   box.hidden = size.hidden = !visible;
   shoot.disabled = edit.disabled = !isUsable(rect);
+  video.textContent = recording ? '静止画' : '録画';
+  mode.hidden = edit.hidden = recording;
+  fps.hidden = full.hidden = !recording;
+  fps.textContent = `${rate} fps`;
+  shoot.textContent = recording ? '録画を開始' : '撮影';
+  document.body.classList.toggle('video', recording);
   bar.hidden = !!drag;
   mode.setAttribute('aria-pressed', String(picking));
   document.body.classList.toggle('windows', picking);
@@ -53,12 +70,23 @@ function render() {
   hint.textContent = picking
     ? targets === null ? 'ウィンドウを確認中…' : targets.length ? 'クリックで撮影　Space で範囲選択' : '対象がありません　Space で範囲選択'
     : isUsable(rect) ? 'Enter で撮影　E で編集　Esc で中止' : 'ドラッグで選択　Esc で中止';
+  if (recording) {
+    hint.textContent = isUsable(rect) ? '3 秒後に開始 · 音声なし' : 'ドラッグで選択 · 音声なし';
+  }
   if (!rect) return;
   const { x, y, width, height } = rect;
   Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
   const w = (v: number) => Math.round((v * shot.naturalWidth) / innerWidth);
   const h = (v: number) => Math.round((v * shot.naturalHeight) / innerHeight);
   size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
+  if (recording) {
+    const out = videoSize(rect);
+    size.textContent = `${out.x} × ${out.y} · MP4`;
+    if (Math.min(out.x, out.y) < 64) {
+      shoot.disabled = true;
+      hint.textContent = '幅・高さは 64 px 以上';
+    }
+  }
   size.style.left = `${Math.min(Math.max(x + width / 2, 60), innerWidth - 60)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
 }
@@ -118,19 +146,27 @@ async function setPicking(on: boolean) {
 }
 
 function toggleMode() {
-  if (drag || done) return;
+  if (drag || done || recording) return;
   void emit('overlay-mode', { session, picking: !picking });
 }
 
+function toggleVideo() {
+  if (drag || done) return;
+  void emit('overlay-video', { session, recording: !recording });
+}
+
+function selectDisplay() {
+  if (drag || done || picking) return;
+  rect = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+  void emit('selection-started', { session, index });
+  render();
+}
+
 async function finish(toEditor = false) {
-  if (done || !isUsable(rect)) return;
+  if (done || !isUsable(rect) || shoot.disabled) return;
   done = true;
-  await api.finishRegion(session, index, {
-    x: rect.x / innerWidth,
-    y: rect.y / innerHeight,
-    width: rect.width / innerWidth,
-    height: rect.height / innerHeight,
-  }, target, toEditor);
+  if (recording) await api.startRecording(session, index, normalized(rect), rate);
+  else await api.finishRegion(session, index, normalized(rect), target, toEditor);
 }
 
 function cancel() {
@@ -206,11 +242,15 @@ addEventListener('keydown', (e) => {
   if (done) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
-  else if (e.key === ' ') {
+  else if (e.key.toLowerCase() === 'r') {
+    if (!e.repeat) toggleVideo();
+  }
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') selectDisplay();
+  else if (e.key === ' ' && !recording) {
     if (!e.repeat) toggleMode();
   }
   else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
-  else if (e.key.toLowerCase() === 'e') void finish(true);
+  else if (!recording && e.key.toLowerCase() === 'e') void finish(true);
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
   } else if (!picking && arrow && rect) {
@@ -229,9 +269,23 @@ addEventListener('keydown', (e) => {
 shoot.addEventListener('click', () => void finish());
 edit.addEventListener('click', () => void finish(true));
 mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
+video.addEventListener('click', () => { video.blur(); toggleVideo(); });
+full.addEventListener('click', () => { full.blur(); selectDisplay(); });
+fps.addEventListener('click', () => {
+  fps.blur();
+  rate = rate === 15 ? 30 : 15;
+  localStorage.setItem('record-fps', String(rate));
+  render();
+});
 find('#cancel').addEventListener('click', cancel);
+void listen<{ session: number; recording: boolean }>('overlay-video', ({ payload }) => {
+  if (payload.session !== session || done) return;
+  recording = payload.recording;
+  if (picking) void setPicking(false);
+  else render();
+});
 void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
-  if (payload.session === session) void setPicking(payload.picking);
+  if (payload.session === session && !recording) void setPicking(payload.picking);
 });
 void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
   if (payload.session !== session || payload.index === index) return;
@@ -252,10 +306,13 @@ function reset() {
 }
 
 /** このウィンドウは使い回すので、撮影のたびに状態を戻して新しい静止画を読み込む */
-async function begin({ id, mode }: Overlay) {
+async function begin({ id, mode, mac: isMac }: Overlay) {
   if (id <= session) return;
   session = id;
   done = false;
+  recording = mode === 'record';
+  mac = isMac;
+  rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
   reset();
   if (mode === 'window') void setPicking(true);
   shot.src = `${imageUrl('frame', index)}?session=${id}`;

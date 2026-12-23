@@ -55,9 +55,58 @@ fn editor_size(app: &AppHandle) -> (f64, f64) {
     ((area.width * 0.92).clamp(900.0, 1920.0), (area.height * 0.92).clamp(600.0, 1240.0))
 }
 
-/// 編集画面があれば保存を頼む。なければ `false`。
-pub fn flush_editor(app: &AppHandle) -> bool {
-    app.get_webview_window(EDITOR).is_some() && app.emit_to(EDITOR, "editor-flush", ()).is_ok()
+/// 編集画面があれば自動保存の完了を待つ。終了時や、履歴から書き出す際に使う。
+pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<()> {
+    use std::sync::{atomic::Ordering, mpsc};
+    if app.get_webview_window(EDITOR).is_none() {
+        return Ok(());
+    }
+    let state = app.state::<crate::AppState>();
+    let id = state.next_session.fetch_add(1, Ordering::Relaxed);
+    let (sender, receiver) = mpsc::channel();
+    {
+        let mut waiter = crate::lock(&state.flush_waiter);
+        if waiter.is_some() {
+            return Err("編集中の画像を保存しています。少し待ってからもう一度お試しください".into());
+        }
+        *waiter = Some((id, sender));
+    }
+    let saved = app.emit_to(EDITOR, "editor-flush", (id, target)).is_ok()
+        && receiver.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or(false);
+    crate::lock(&state.flush_waiter).take_if(|(n, _)| *n == id);
+    if !saved {
+        return Err("編集中の内容を保存できなかったため、中止しました".into());
+    }
+    Ok(())
+}
+
+/// 録画時だけ作成する。画面内の操作を妨げないように表示し、録画対象から外す。
+pub fn open_recorder(app: &AppHandle, id: u64, display: crate::capture::Display) -> Result<()> {
+    let url = WebviewUrl::App(format!("recorder.html?session={id}").into());
+    let builder = WebviewWindowBuilder::new(app, crate::recording::label(id), url)
+        .title("pasharu 録画")
+        .inner_size(260.0, 48.0)
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .accept_first_mouse(true)
+        .focused(false)
+        .visible(false);
+    #[cfg(windows)]
+    let builder = builder.content_protected(true);
+    let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    let scale = 1.0;
+    #[cfg(not(target_os = "macos"))]
+    let scale = window.monitor_from_point(f64::from(display.x) + 1., f64::from(display.y) + 1.)?
+        .map_or(1., |m| m.scale_factor());
+    let (width, height) = ((260.0 * scale) as u32, (48.0 * scale) as u32);
+    let x = display.x + (display.width.saturating_sub(width) / 2) as i32;
+    let y = display.y + display.height.saturating_sub(height + (90.0 * scale) as u32) as i32;
+    platform::place_overlay(&window, (x, y, width, height))?;
+    platform::show_passive(&window);
+    Ok(())
 }
 
 /// 半透明のサイドバーを持つ、通常のウィンドウ。

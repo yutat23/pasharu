@@ -28,13 +28,21 @@ export interface Status {
   failedShortcuts: string[];
   regionShortcut: string;
   canRepeat: boolean;
+  recording: Recording | null;
   mac: boolean;
 }
 
-export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat';
+export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record';
 export interface Overlay {
   id: number;
   mode: CaptureMode;
+  mac: boolean;
+}
+
+export interface Recording {
+  id: number;
+  phase: 'countdown' | 'starting' | 'recording' | 'paused' | 'saving';
+  seconds: number;
 }
 
 export type UpdateStatus = {
@@ -76,7 +84,7 @@ export const api = {
   playVideo: (id: number) => invoke<void>('play_video', { id }),
   listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
-  editorFlushed: (saved: boolean) => invoke<void>('editor_flushed', { saved }),
+  editorFlushed: (request: number, saved: boolean) => invoke<void>('editor_flushed', { request, saved }),
   updateStatus: () => invoke<UpdateStatus>('update_status'),
   checkUpdate: () => invoke<void>('check_update'),
   installUpdate: () => invoke<void>('install_update'),
@@ -91,6 +99,10 @@ export const api = {
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
   finishRegion: (session: number, index: number, region: Region, target: number | null, edit: boolean) =>
     invoke<void>('finish_region', { session, index, region, target, edit }),
+  startRecording: (session: number, index: number, region: Region, fps: number) =>
+    invoke<void>('start_recording', { session, index, region, fps }),
+  recordingControl: (session: number, control: 'ready' | 'pause' | 'resume' | 'stop') =>
+    invoke<void>('recording_control', { session, control }),
   cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),
   currentPreview: () => invoke<Preview | null>('current_preview'),
   previewReady: () => invoke<void>('preview_ready'),

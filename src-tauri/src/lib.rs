@@ -24,10 +24,10 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(target_os = "macos")]
-const SHORTCUTS: [&str; 5] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+H"];
+const SHORTCUTS: [&str; 6] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+H"];
 // Windows の Alt+英数字はアプリのメニュー操作と重なるので避ける
 #[cfg(not(target_os = "macos"))]
-const SHORTCUTS: [&str; 5] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+H"];
+const SHORTCUTS: [&str; 6] = ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "Ctrl+Alt+H"];
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,14 +36,16 @@ pub enum Action {
     Window,
     Screen,
     Repeat,
+    Record,
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 5] = [
+const ACTIONS: [(Action, &str, &str); 6] = [
     (Action::Region, "region", "範囲を撮影"),
     (Action::Window, "window", "ウィンドウを撮影"),
     (Action::Screen, "screen", "全画面を撮影"),
     (Action::Repeat, "repeat", "前回の範囲を撮影"),
+    (Action::Record, "record", "画面を録画"),
     (Action::Library, "library", "履歴を開く"),
 ];
 
@@ -51,6 +53,7 @@ const ACTIONS: [(Action, &str, &str); 5] = [
 pub struct Overlay {
     id: u64,
     mode: Action,
+    mac: bool,
 }
 
 /// 範囲選択の 1 回分。ウィンドウ一覧は最初に必要になったときだけ取得する。
@@ -67,12 +70,14 @@ pub struct AppState {
     session: Mutex<Option<Session>>,
     last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
+    recorder: recording::Recorder,
+    record_menu: Mutex<Option<MenuItem<tauri::Wry>>>,
     preview: Mutex<Option<commands::Preview>>,
     failed_shortcuts: Mutex<Vec<String>>,
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
-    /// 編集画面の保存を待っている処理。なければ、保存のあとに終了する
-    flush_waiter: Mutex<Option<mpsc::Sender<bool>>>,
+    /// 保存要求の番号と応答先。遅れて届いた応答で次の処理が進むのを防ぐ。
+    flush_waiter: Mutex<Option<(u64, mpsc::Sender<bool>)>>,
     updates: update::Updates,
 }
 
@@ -92,6 +97,13 @@ fn launch(app: &AppHandle, action: Action, from_library: bool) {
             if action == Action::Library {
                 return windows::show_library(&app);
             }
+            let state = app.state::<AppState>();
+            if action == Action::Record && state.recorder.control(None, recording::Control::Stop) {
+                return Ok(());
+            }
+            if state.recorder.current().is_some() {
+                return Ok(());
+            }
             if !ensure_access(&app)? {
                 return Ok(());
             }
@@ -99,7 +111,7 @@ fn launch(app: &AppHandle, action: Action, from_library: bool) {
                 windows::hide_library(&app)?;
             }
             match action {
-                Action::Region | Action::Window => start_region(&app, action, from_library),
+                Action::Region | Action::Window | Action::Record => start_region(&app, action, from_library),
                 Action::Screen | Action::Repeat => capture_screen(&app, action),
                 Action::Library => unreachable!(),
             }
@@ -136,7 +148,7 @@ fn ensure_access(app: &AppHandle) -> Result<bool> {
 fn start_region(app: &AppHandle, mode: Action, from_library: bool) -> Result<()> {
     let state = app.state::<AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
-    let info = Overlay { id, mode };
+    let info = Overlay { id, mode, mac: cfg!(target_os = "macos") };
     {
         let mut session = lock(&state.session);
         if let Some(current) = session.as_ref().map(|s| s.info.id) {
@@ -279,7 +291,11 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         if *id == "library" {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        menu.append(&MenuItem::with_id(app, *id, *label, true, Some(key))?)?;
+        let item = MenuItem::with_id(app, *id, *label, true, Some(key))?;
+        menu.append(&item)?;
+        if *id == "record" {
+            *lock(&app.state::<AppState>().record_menu) = Some(item);
+        }
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let update = MenuItem::with_id(app, "update", update::MENU_LABEL, true, None::<&str>)?;
@@ -311,14 +327,16 @@ fn build_tray(app: &AppHandle) -> Result<()> {
 
 /// 編集中の内容を保存してから終了する。
 fn quit(app: &AppHandle) {
-    if !windows::flush_editor(app) {
-        return app.exit(0);
+    if !app.state::<AppState>().recorder.request_quit() {
+        return;
     }
-    // 画面側が応答しなくても終了できるようにする
     let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        app.exit(0);
+    std::thread::spawn(move || match windows::save_editor(&app, None) {
+        Ok(()) => app.exit(0),
+        Err(e) => {
+            app.state::<AppState>().recorder.cancel_exit();
+            report(&app, &e);
+        }
     });
 }
 
@@ -372,6 +390,8 @@ pub fn run() {
             commands::window_targets,
             commands::overlay_ready,
             commands::finish_region,
+            commands::start_recording,
+            commands::recording_control,
             commands::cancel_region,
             commands::current_preview,
             commands::preview_ready,
@@ -389,6 +409,14 @@ pub fn run() {
                 let _ = window.hide();
                 let _ = window.emit_to("library", "library-visible", false);
             }
+            if let Some(id) = window.label().strip_prefix("recorder-").and_then(|n| n.parse().ok()) {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                }
+                if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                    window.state::<AppState>().recorder.control(Some(id), recording::Control::Stop);
+                }
+            }
         })
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -400,6 +428,8 @@ pub fn run() {
                 session: Mutex::default(),
                 last_region: Mutex::default(),
                 next_session: AtomicU64::new(1),
+                recorder: recording::Recorder::default(),
+                record_menu: Mutex::default(),
                 preview: Mutex::default(),
                 failed_shortcuts: Mutex::default(),
                 editing: Mutex::default(),

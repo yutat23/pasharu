@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { between, isUsable, move, resize } from '../src/selection.ts';
+import { between, isUsable, move, recordingSize, resize } from '../src/selection.ts';
 import { dayLabel, durationLabel, filterShots, groupByDay } from '../src/shots.ts';
 
 const screen = { x: 1000, y: 800 };
 const rect = { x: 100, y: 100, width: 200, height: 100 };
+
+test('録画の表示寸法は内側にそろえ、縦画面でも縦横比を保って縮小する', () => {
+  const full = { x: 0, y: 0, width: 1, height: 1 };
+  const area = { x: 0.1001, y: 0.1234, width: 0.3, height: 0.4 };
+  const display = { x: 3840, y: 2160 };
+  assert.deepEqual(recordingSize(area, display), { x: 1150, y: 862 });
+  assert.deepEqual(recordingSize(full, display), { x: 1920, y: 1080 });
+  assert.deepEqual(recordingSize(full, { x: 1440, y: 2560 }), { x: 1080, y: 1920 });
+  assert.deepEqual(recordingSize(full, { x: 991, y: 555 }), { x: 990, y: 554 });
+});
 
 test('どの向きにドラッグしても同じ範囲になる', () => {
   assert.deepEqual(between({ x: 300, y: 200 }, { x: 100, y: 100 }, screen), rect);

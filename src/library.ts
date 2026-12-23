@@ -29,6 +29,7 @@ const modes: [CaptureMode, string, string][] = [
   ['window', 'ウィンドウを撮影', '2'],
   ['screen', '全画面を撮影', '3'],
   ['repeat', '前回の範囲を撮影', '4'],
+  ['record', '画面を録画', '5'],
 ];
 const menu = el('div', { className: 'capture-menu', hidden: true });
 const toggle = el('button', { className: 'primary', title: '撮影方法を選ぶ', onclick: () => setMenu(!!menu.hidden) }, icon('down'));
@@ -36,6 +37,17 @@ toggle.setAttribute('aria-label', toggle.title);
 toggle.setAttribute('aria-expanded', 'false');
 const capture = el('div', { className: 'capture' },
   el('button', { className: 'primary', title: '範囲を撮影', textContent: '撮影', onclick: () => shoot('region') }), toggle, menu);
+const record = el('button', { className: 'record', onclick: () => shoot('record') });
+
+function renderCapture() {
+  const active = !!status?.recording;
+  capture.hidden = active;
+  if (active) setMenu(false);
+  record.classList.toggle('active', active);
+  record.title = (active ? '録画を停止' : '画面を録画') + (status?.mac ? '（⌥5）' : '（Ctrl+Alt+5）');
+  record.setAttribute('aria-label', active ? '録画を停止' : '画面を録画');
+  record.replaceChildren(icon(active ? 'stop' : 'record'), active ? '停止' : '録画');
+}
 
 function shoot(mode: CaptureMode) {
   setMenu(false);
@@ -71,6 +83,7 @@ const header = el(
   {},
   title,
   el('label', { className: 'search' }, icon('search'), search),
+  record,
   capture,
 );
 header.dataset.tauriDragRegion = '';
@@ -291,7 +304,7 @@ function renderDetail() {
   const tools = el(
     'div',
     { className: 'tools' },
-    el('button', { onclick: () => copy(id) }, icon('copy'), shot.video ? 'ファイルコピー' : 'コピー'),
+    el('button', { title: shot.video ? 'MP4 ファイルをコピー' : '画像をコピー', onclick: () => copy(id) }, icon('copy'), 'コピー'),
     el('button', { onclick: () => run(() => api.save(id), '保存しました') }, icon('save'), '保存'),
     star,
   );
@@ -398,6 +411,7 @@ async function refresh() {
 async function refreshStatus() {
   status = await api.status();
   document.body.classList.toggle('mac', status.mac);
+  renderCapture();
   renderNotices();
 }
 
@@ -436,6 +450,13 @@ addEventListener('keydown', (e) => {
 });
 
 void listen('shots-changed', () => run(refresh));
+void listen<number>('recording-finished', ({ payload: id }) => {
+  view = 'videos';
+  search.value = query = '';
+  selected = id;
+  savedScroll = grid.scrollTop = 0;
+  void run(refresh);
+});
 void listen<boolean>('library-visible', ({ payload: visible }) => {
   if (visible === !suspended) return;
   suspended = !visible;

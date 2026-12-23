@@ -1,3 +1,287 @@
 //! 画面の録画。動画や生のフレームを WebView に渡さず、OS のエンコーダへ送る。
 
+#[cfg(any(target_os = "macos", windows))]
 mod encoder;
+#[cfg(any(target_os = "macos", windows))]
+mod stream;
+#[cfg(any(target_os = "macos", windows))]
+mod worker;
+
+use serde::{Deserialize, Serialize};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::{
+    capture::{Display, Region},
+    lock, windows, AppState, Result,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Countdown,
+    Starting,
+    Recording,
+    Paused,
+    Saving,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct Status {
+    pub id: u64,
+    pub phase: Phase,
+    /// カウントダウン中は残り秒数、以降は録画時間。
+    pub seconds: u64,
+}
+
+#[derive(Debug, Copy, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Control {
+    Ready,
+    Pause,
+    Resume,
+    Stop,
+}
+
+struct Active {
+    state: Status,
+    sender: mpsc::Sender<Control>,
+    quit: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    active: Option<Active>,
+    /// 終了や入れ替え中には録画開始を受け付けない。
+    leaving: bool,
+}
+
+#[derive(Default)]
+pub struct Recorder {
+    inner: Mutex<Inner>,
+}
+
+impl Recorder {
+    fn reserve(&self, id: u64) -> Result<mpsc::Receiver<Control>> {
+        let mut inner = lock(&self.inner);
+        if inner.active.is_some() || inner.leaving {
+            return Err("録画中・終了処理中は新しく録画できません".into());
+        }
+        let (sender, receiver) = mpsc::channel();
+        let state = Status {
+            id,
+            phase: Phase::Countdown,
+            seconds: 3,
+        };
+        inner.active = Some(Active {
+            state,
+            sender,
+            quit: false,
+        });
+        Ok(receiver)
+    }
+
+    pub fn current(&self) -> Option<Status> {
+        lock(&self.inner).active.as_ref().map(|a| a.state)
+    }
+
+    pub fn control(&self, session: Option<u64>, control: Control) -> bool {
+        let inner = lock(&self.inner);
+        let Some(active) = inner
+            .active
+            .as_ref()
+            .filter(|a| session.is_none_or(|id| a.state.id == id))
+        else {
+            return false;
+        };
+        let valid = match control {
+            Control::Ready => active.state.phase == Phase::Countdown,
+            Control::Pause => active.state.phase == Phase::Recording,
+            Control::Resume => active.state.phase == Phase::Paused,
+            Control::Stop => active.state.phase != Phase::Saving,
+        };
+        if valid {
+            let _ = active.sender.send(control);
+        }
+        true
+    }
+
+    /// 録画中の終了は、MP4 の確定が済むまで保留する。
+    pub fn request_quit(&self) -> bool {
+        let mut inner = lock(&self.inner);
+        if let Some(active) = &mut inner.active {
+            active.quit = true;
+            let _ = active.sender.send(Control::Stop);
+            return false;
+        }
+        !std::mem::replace(&mut inner.leaving, true)
+    }
+
+    pub fn before_restart(&self) -> Result<()> {
+        let mut inner = lock(&self.inner);
+        if inner.active.is_some() || inner.leaving {
+            return Err("録画を停止し、保存が完了してから再起動してください".into());
+        }
+        inner.leaving = true;
+        Ok(())
+    }
+
+    pub fn cancel_exit(&self) {
+        lock(&self.inner).leaving = false;
+    }
+
+    fn clear(&self, id: u64) -> bool {
+        lock(&self.inner)
+            .active
+            .take_if(|a| a.state.id == id)
+            .is_some_and(|a| a.quit)
+    }
+}
+
+pub fn label(id: u64) -> String {
+    format!("recorder-{id}")
+}
+
+fn menu(app: &AppHandle, text: &str) {
+    let item = lock(&app.state::<AppState>().record_menu).clone();
+    if let Some(item) = item {
+        let _ = item.set_text(text);
+    }
+}
+
+/// 操作パネルが開けなければ、画面取得は開始しない。
+fn countdown(commands: &mpsc::Receiver<Control>, mut notify: impl FnMut(Phase, u64)) -> Result<bool> {
+    match commands.recv_timeout(Duration::from_secs(10)) {
+        Ok(Control::Ready) => {}
+        Ok(_) => return Ok(false),
+        Err(_) => return Err("録画の操作パネルを開けませんでした".into()),
+    }
+    for seconds in (1..=3).rev() {
+        notify(Phase::Countdown, seconds);
+        match commands.recv_timeout(Duration::from_secs(1)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub fn start(
+    app: &AppHandle,
+    id: u64,
+    display: Display,
+    region: Region,
+    fps: u32,
+    from_library: bool,
+) -> Result<()> {
+    let spec = stream::Spec::new(display, region, fps)?;
+    let commands = app.state::<AppState>().recorder.reserve(id)?;
+    let handle = app.clone();
+    let spawn = std::thread::Builder::new()
+        .name("recording".into())
+        .spawn(move || {
+            let app = &handle;
+            let state = app.state::<AppState>();
+            let notify = |phase: Phase, seconds: u64| {
+                let status = Status { id, phase, seconds };
+                if let Some(active) = &mut lock(&state.recorder.inner).active {
+                    active.state = status;
+                }
+                let _ = app.emit_to(label(id), "recording-changed", status);
+            };
+            menu(app, "録画を中止");
+            let _ = app.emit("status-changed", ());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
+                windows::open_recorder(app, id, display)?;
+                if !countdown(&commands, notify)? {
+                    return Ok(None);
+                }
+                menu(app, "録画を停止して保存");
+                worker::record(spec, &state.store, &commands, notify)
+            }))
+            .unwrap_or_else(|_| Err("録画処理が中断されました".into()));
+
+            if let Some(window) = app.get_webview_window(&label(id)) {
+                let _ = window.destroy();
+            }
+            menu(app, "画面を録画");
+            let quit = state.recorder.clear(id);
+            let _ = app.emit("status-changed", ());
+            match result {
+                Ok(saved) => {
+                    if saved.is_some() {
+                        let _ = app.emit("shots-changed", ());
+                    }
+                    if quit && saved.as_ref().is_none_or(|v| v.interruption.is_none()) {
+                        return crate::quit(app);
+                    }
+                    if from_library || saved.is_some() {
+                        let _ = windows::show_library(app);
+                    }
+                    if let Some(video) = saved {
+                        let _ = app.emit_to("library", "recording-finished", video.id);
+                        if let Some(error) = video.interruption {
+                            crate::report(
+                                app,
+                                &format!("録画が中断されました。途中までの映像を保存しました。\n{error}")
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = windows::show_library(app);
+                    crate::report(app, &error);
+                }
+            }
+        });
+    if let Err(e) = spawn {
+        app.state::<AppState>().recorder.clear(id);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: u32, _: bool) -> Result<()> {
+    Err("録画には macOS または Windows が必要です".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 操作パネルを待つ間とカウントダウン中に取り消せる() {
+        let recorder = Recorder::default();
+        let rx = recorder.reserve(1).unwrap();
+        recorder.control(None, Control::Stop);
+        assert!(!countdown(&rx, |_, _| unreachable!()).unwrap());
+        recorder.control(Some(1), Control::Ready);
+        assert!(!countdown(&rx, |phase, t| {
+            assert_eq!((phase, t), (Phase::Countdown, 3));
+            recorder.control(Some(1), Control::Stop);
+        })
+        .unwrap());
+    }
+
+    #[test]
+    fn 二重起動と古い操作を拒否し保存が済むまで終了を保留する() {
+        let recorder = Recorder::default();
+        let rx = recorder.reserve(7).unwrap();
+        assert!(recorder.reserve(8).is_err());
+        assert!(recorder.before_restart().is_err());
+        assert!(!recorder.control(Some(6), Control::Stop));
+        assert_eq!(recorder.current().unwrap().id, 7);
+        assert!(rx.try_recv().is_err());
+        assert!(!recorder.request_quit());
+        assert_eq!(rx.recv().unwrap(), Control::Stop);
+        assert!(recorder.clear(7));
+        assert!(recorder.request_quit());
+        assert!(recorder.reserve(9).is_err());
+        recorder.cancel_exit();
+        assert!(recorder.reserve(10).is_ok());
+    }
+}

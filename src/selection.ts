@@ -45,3 +45,13 @@ export function resize(r: Rect, handle: Handle, dx: number, dy: number, bounds: 
 }
 
 export const isUsable = (r: Rect | null): r is Rect => !!r && r.width >= 3 && r.height >= 3;
+
+/** 録画結果の寸法を表示する。録画側の Spec::new と同じく内側に丸める。 */
+export function recordingSize(region: Rect, display: Point): Point {
+  const length = (start: number, extent: number, max: number) =>
+    Math.max(0, Math.floor((start + extent) * max + 1e-7) - Math.ceil(start * max - 1e-7)) & ~1;
+  const w = length(region.x, region.width, display.x);
+  const h = length(region.y, region.height, display.y);
+  const scale = Math.min(1, 1920 / Math.max(w, h), 1080 / Math.min(w, h));
+  return { x: Math.round(w * scale) & ~1, y: Math.round(h * scale) & ~1 };
+}

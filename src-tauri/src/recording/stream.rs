@@ -1,0 +1,234 @@
+//! 画面の取得とサイズ調整。キューは最新の 1 枚だけに制限する。
+
+use image::RgbaImage;
+use std::time::{Duration, Instant};
+use xcap::{CaptureRegion, FrameBufferPool, FrameReceiver, OutputSize, VideoRecorder, VideoRecorderOptions};
+
+use crate::capture::{Display, Region};
+use crate::Result;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Spec {
+    pub display: Display,
+    pub area: CaptureRegion,
+    pub size: (u32, u32),
+    pub fps: u32,
+}
+
+impl Spec {
+    pub fn new(display: Display, region: Region, fps: u32) -> Result<Self> {
+        if !matches!(fps, 15 | 30) {
+            return Err("フレームレートは 15 または 30 fps を選んでください".into());
+        }
+        // 選択範囲より外側を映さない。H.264 用の偶数化も内側へ丸める。
+        let axis = |start: f64, extent: f64, max: u32| -> Result<(u32, u32)> {
+            let end = start + extent;
+            if !start.is_finite() || !end.is_finite() || start < 0.0 || end > 1.0 + 1e-9 || extent <= 0.0 {
+                return Err("録画する範囲が画面からはみ出しています".into());
+            }
+            let left = (start * f64::from(max) - 1e-7).ceil() as u32;
+            let right = (end * f64::from(max) + 1e-7).floor() as u32;
+            let length = right.min(max).saturating_sub(left) & !1;
+            Ok((left, length))
+        };
+        let (x, width) = axis(region.x, region.width, display.width)?;
+        let (y, height) = axis(region.y, region.height, display.height)?;
+        let area = CaptureRegion { x, y, width, height };
+        let scale = (1920.0 / f64::from(width.max(height)))
+            .min(1080.0 / f64::from(width.min(height)))
+            .min(1.0);
+        let fit = |v| (f64::from(v) * scale).round() as u32 & !1;
+        let size = (fit(width), fit(height));
+        if size.0.min(size.1) < 64 {
+            return Err("録画範囲を広げてください。出力の幅・高さは 64 px 以上必要です".into());
+        }
+        Ok(Self {
+            display,
+            area,
+            size,
+            fps,
+        })
+    }
+}
+
+struct Stream {
+    recorder: VideoRecorder,
+    frames: FrameReceiver,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _ = self.recorder.stop();
+    }
+}
+
+pub struct Source {
+    spec: Spec,
+    pool: FrameBufferPool,
+    stream: Option<Stream>,
+    waiting: Option<Instant>,
+    #[cfg(windows)]
+    next: Instant,
+}
+
+impl Source {
+    pub fn open(spec: Spec, pool: FrameBufferPool) -> Result<Self> {
+        let monitor = spec.display.monitor()?;
+        let options = VideoRecorderOptions::default()
+            .fps(spec.fps)
+            .region(spec.area)
+            .output_size(OutputSize::Logical)
+            .captures_cursor(true)
+            .excludes_own_windows(true)
+            .buffer_pool(pool.clone())
+            .channel_capacity(1);
+        let start = monitor
+            .video_recorder_with_options(options)
+            .and_then(|(recorder, frames)| {
+                recorder.start()?;
+                Ok(Stream { recorder, frames })
+            });
+        #[cfg(target_os = "macos")]
+        let stream = Some(start?);
+        // 一部の仮想ディスプレイなどで DXGI を利用できない場合だけ GDI で取得する。
+        #[cfg(windows)]
+        let stream = start.ok();
+        Ok(Self {
+            spec,
+            pool,
+            stream,
+            waiting: Some(Instant::now()),
+            #[cfg(windows)]
+            next: Instant::now(),
+        })
+    }
+
+    pub fn next_frame(&mut self) -> Result<Option<RgbaImage>> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let frame = if let Some(stream) = &self.stream {
+            match stream.frames.recv_timeout(Duration::from_millis(40)) {
+                Ok(frame) => {
+                    self.waiting = None;
+                    frame
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if self
+                        .waiting
+                        .is_some_and(|start| start.elapsed() > Duration::from_secs(4))
+                    {
+                        #[cfg(windows)]
+                        {
+                            self.stream = None;
+                        }
+                        #[cfg(target_os = "macos")]
+                        return Err(
+                            "画面から映像を受け取れませんでした。画面収録の許可を確認してください".into(),
+                        );
+                    }
+                    return Ok(None);
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err("画面との接続が切れました".into()),
+            }
+        } else {
+            #[cfg(windows)]
+            return self.gdi_frame().map(Some);
+            #[cfg(not(windows))]
+            return Err("録画用の画面が見つかりません".into());
+        };
+        let image = RgbaImage::from_raw(frame.width, frame.height, frame.raw)
+            .ok_or("録画フレームの形式が不正です")?;
+        self.fit(image).map(Some)
+    }
+
+    #[cfg(windows)]
+    fn gdi_frame(&mut self) -> Result<RgbaImage> {
+        // GDI に切り替えたときは CPU 使用率を抑えるため 15 fps を上限にする。
+        std::thread::sleep(self.next.saturating_duration_since(Instant::now()));
+        self.next = Instant::now() + Duration::from_millis(67);
+        let a = self.spec.area;
+        let image = self
+            .spec
+            .display
+            .monitor()?
+            .capture_region(a.x, a.y, a.width, a.height)?;
+        self.fit(image)
+    }
+
+    fn fit(&self, image: RgbaImage) -> Result<RgbaImage> {
+        // 画面の切り替わりなどで選択範囲と違う映像が届いたら録画を打ち切る。
+        if image.dimensions() != (self.spec.area.width, self.spec.area.height) {
+            return Err("録画する画面のサイズが変わりました".into());
+        }
+        if image.dimensions() == self.spec.size {
+            return Ok(image);
+        }
+        let (width, height) = self.spec.size;
+        let scaled = image::imageops::thumbnail(&image, width, height);
+        self.pool.recycle(image.into_raw());
+        Ok(scaled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DISPLAY: Display = Display {
+        id: 1,
+        x: -3840,
+        y: -50,
+        width: 3840,
+        height: 2160,
+    };
+    const FULL: Region = Region {
+        x: 0.,
+        y: 0.,
+        width: 1.,
+        height: 1.,
+    };
+
+    #[test]
+    fn 選んだ画面の内側だけを偶数画素で使う() {
+        let region = Region {
+            x: 0.1001,
+            y: 0.1234,
+            width: 0.3,
+            height: 0.4,
+        };
+        let spec = Spec::new(DISPLAY, region, 15).unwrap();
+        assert_eq!(
+            spec.area,
+            CaptureRegion {
+                x: 385,
+                y: 267,
+                width: 1150,
+                height: 862
+            }
+        );
+        assert_eq!(spec.size, (1150, 862));
+        assert_eq!(Spec::new(DISPLAY, FULL, 30).unwrap().size, (1920, 1080));
+        let portrait = Display {
+            width: 1440,
+            height: 2560,
+            ..DISPLAY
+        };
+        assert_eq!(Spec::new(portrait, FULL, 30).unwrap().size, (1080, 1920));
+    }
+
+    #[test]
+    fn 空や画面外の範囲は拒否する() {
+        for region in [
+            Region { width: 0., ..FULL },
+            Region { height: 0.01, ..FULL },
+            Region { x: -0.1, ..FULL },
+            Region { y: 0.1, ..FULL },
+            Region {
+                width: f64::NAN,
+                ..FULL
+            },
+        ] {
+            assert!(Spec::new(DISPLAY, region, 15).is_err());
+        }
+        assert!(Spec::new(DISPLAY, FULL, 120).is_err());
+    }
+}

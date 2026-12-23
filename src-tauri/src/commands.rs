@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::capture::{self, Region};
 use crate::store::Shot;
 use crate::update::{self, UpdateStatus};
-use crate::{image_io, lock, platform, windows, Action, AppState, SHORTCUTS};
+use crate::{image_io, lock, platform, recording, windows, Action, AppState, SHORTCUTS};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -28,6 +28,7 @@ pub struct Status {
     failed_shortcuts: Vec<String>,
     region_shortcut: &'static str,
     can_repeat: bool,
+    recording: Option<recording::Status>,
     mac: bool,
 }
 
@@ -66,7 +67,7 @@ pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> Comman
 }
 
 #[tauri::command(async)]
-pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
+pub fn copy_shot(window: WebviewWindow, state: State<AppState>, id: i64) -> CommandResult<()> {
     if state.store.get(id).map_err(text)?.video.is_some() {
         let path = state.store.video_path(id);
         if !path.is_file() {
@@ -74,13 +75,16 @@ pub fn copy_shot(state: State<AppState>, id: i64) -> CommandResult<()> {
         }
         return arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[path])).map_err(text);
     }
+    if window.label() != "editor" {
+        windows::save_editor(window.app_handle(), Some(id)).map_err(text)?;
+    }
     let image = image::open(state.store.output_path(id).map_err(text)?).map_err(text)?.into_rgba8();
     crate::copy_image(&image).map_err(text)
 }
 
 /// 保存先を選んで書き出す。取り消したときは `false`。
 #[tauri::command(async)]
-pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) -> CommandResult<bool> {
+pub fn save_shot(window: WebviewWindow, app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) -> CommandResult<bool> {
     let shot = state.store.get(id).map_err(text)?;
     platform::activate_self(&app);
     let (format, extensions): (_, &[&str]) = if shot.video.is_some() {
@@ -97,6 +101,9 @@ pub fn save_shot(app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) ->
     if shot.video.is_some() {
         image_io::export(&state.store.video_path(id), &dest, false).map_err(text)?;
     } else {
+        if window.label() != "editor" {
+            windows::save_editor(&app, Some(id)).map_err(text)?;
+        }
         let source = state.store.output_path(id).map_err(text)?;
         image_io::export(&source, &dest, jpeg).map_err(text)?;
     }
@@ -215,12 +222,12 @@ pub fn editor_target(state: State<AppState>) -> Option<i64> {
 
 /// 終了や更新の前に、編集画面の保存が終わったことを伝える。
 #[tauri::command]
-pub fn editor_flushed(app: AppHandle, state: State<AppState>, saved: bool) {
-    match lock(&state.flush_waiter).take() {
-        Some(waiter) => {
-            let _ = waiter.send(saved);
-        }
-        None => app.exit(0),
+pub fn editor_flushed(window: WebviewWindow, state: State<AppState>, request: u64, saved: bool) {
+    if window.label() != "editor" {
+        return;
+    }
+    if let Some((_, waiter)) = lock(&state.flush_waiter).take_if(|(id, _)| *id == request) {
+        let _ = waiter.send(saved);
     }
 }
 
@@ -253,6 +260,7 @@ pub fn status(state: State<AppState>) -> Status {
         failed_shortcuts: lock(&state.failed_shortcuts).clone(),
         region_shortcut: SHORTCUTS[0],
         can_repeat: lock(&state.last_region).is_some(),
+        recording: state.recorder.current(),
         mac: cfg!(target_os = "macos"),
     }
 }
@@ -282,9 +290,37 @@ pub fn set_auto_update(app: AppHandle, on: bool) -> CommandResult<()> {
     update::set_auto(&app, on).map_err(text)
 }
 
-#[tauri::command]
-pub fn restart(app: AppHandle) {
+#[tauri::command(async)]
+pub fn restart(app: AppHandle, state: State<AppState>) -> CommandResult<()> {
+    state.recorder.before_restart().map_err(text)?;
+    if let Err(e) = windows::save_editor(&app, None) {
+        state.recorder.cancel_exit();
+        return Err(text(e));
+    }
     app.restart();
+}
+
+#[tauri::command(async)]
+pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Region, fps: u32) {
+    let Some(current) = crate::end_region(&app, session) else { return };
+    let from_library = current.from_library;
+    let display = current.frames.get(index).map(|frame| frame.display);
+    drop(current);
+    let result = display.ok_or_else(|| crate::Error::from("録画する画面が見つかりません"))
+        .and_then(|d| recording::start(&app, session, d, region, fps, from_library));
+    if let Err(e) = result {
+        if from_library {
+            let _ = windows::show_library(&app);
+        }
+        crate::report(&app, &e);
+    }
+}
+
+#[tauri::command]
+pub fn recording_control(window: WebviewWindow, state: State<AppState>, session: u64, control: recording::Control) {
+    if window.label() == recording::label(session) {
+        state.recorder.control(Some(session), control);
+    }
 }
 
 #[tauri::command]

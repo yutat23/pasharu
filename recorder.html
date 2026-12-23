@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>pasharu 録画</title>
+    <link rel="stylesheet" href="/src/base.css" />
+    <link rel="stylesheet" href="/src/recorder.css" />
+  </head>
+  <body data-tauri-drag-region>
+    <div id="timer" data-tauri-drag-region>
+      <i></i>
+      <span role="timer">準備中</span>
+    </div>
+    <button id="pause" title="一時停止" disabled></button>
+    <button id="stop">中止</button>
+    <script type="module" src="/src/recorder.ts"></script>
+  </body>
+</html>

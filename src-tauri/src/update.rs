@@ -2,7 +2,7 @@
 //!
 //! 常駐中は画面が閉じていて画面側のタイマーが止まることがあるので、確認はここで行う。
 
-use std::sync::{mpsc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -190,24 +190,14 @@ async fn replace(app: &AppHandle, update: &Update) -> Result<()> {
         )
         .await?;
     set_phase(app, Phase::Installing { version: version.clone() });
-    save_editor(app)?;
-    // Windows では、インストーラーを起動した時点でアプリが終わり、入れ替えたあとに起動し直される
-    update.install(bytes)?;
-    app.restart();
-}
-
-/// 編集中の内容を保存する。保存できなければ、更新を中止する。
-fn save_editor(app: &AppHandle) -> Result<()> {
-    let (sender, receiver) = mpsc::channel();
     let state = app.state::<AppState>();
-    *lock(&state.flush_waiter) = Some(sender);
-    let saved = !windows::flush_editor(app) || receiver.recv_timeout(Duration::from_secs(10)).unwrap_or(false);
-    lock(&state.flush_waiter).take();
-    if saved {
-        Ok(())
-    } else {
-        Err("編集中の内容を保存できなかったため、中止しました".into())
+    state.recorder.before_restart()?;
+    // Windows では、インストーラーを起動した時点でアプリが終わり、入れ替えたあとに起動し直される
+    if let Err(e) = windows::save_editor(app, None).and_then(|_| update.install(bytes).map_err(Into::into)) {
+        state.recorder.cancel_exit();
+        return Err(e);
     }
+    app.restart();
 }
 
 #[cfg(test)]

@@ -1443,7 +1443,7 @@ addEventListener('blur', releasePan);
 function renderRecent(shots: Shot[]) {
   const existing = new Map(Array.from(recent.querySelectorAll('button'), (b) => [b.dataset.key, b]));
   recent.replaceChildren(
-    ...shots.filter((s) => !s.trashed).slice(0, 12).map((s) => {
+    ...shots.filter((s) => !s.trashed && !s.video).slice(0, 12).map((s) => {
       const key = `${s.id}:${s.editedAt}:${s.name}`;
       const b = existing.get(key) ?? el(
         'button',
@@ -1503,13 +1503,13 @@ async function openTarget() {
 new ResizeObserver(() => (fitted ? fit() : requestDraw())).observe(stage);
 void listen('shots-changed', () => run(refreshRecent));
 void listen('editor-open', () => run(openTarget));
-void listen('editor-flush', async () => {
+void listen<[number, number | null]>('editor-flush', async ({ payload: [request, target] }) => {
   let saved = false;
   await run(async () => {
-    await flush();
+    if (target === null || target === shot?.id) await flush();
     saved = true;
   });
-  await api.editorFlushed(saved);
+  await api.editorFlushed(request, saved);
 });
 void getCurrentWindow().onCloseRequested(async (e) => {
   try {
