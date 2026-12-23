@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(webview_test)");
     println!("cargo:rerun-if-changed=src/recording/encoder.h");
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {

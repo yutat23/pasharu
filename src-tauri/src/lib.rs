@@ -9,6 +9,9 @@ mod scroll;
 mod store;
 mod update;
 mod windows;
+// WebView2 のテストをリンクするのは起動マニフェストも渡したときだけ。
+#[cfg(all(test, windows, not(dev), webview_test))]
+mod webview_test;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
@@ -85,6 +88,25 @@ pub struct AppState {
     /// 保存要求の番号と応答先。遅れて届いた応答で次の処理が進むのを防ぐ。
     flush_waiter: Mutex<Option<(u64, mpsc::Sender<bool>)>>,
     updates: update::Updates,
+}
+
+impl AppState {
+    fn new(store: Store) -> Self {
+        Self {
+            store,
+            session: Mutex::default(),
+            last_region: Mutex::default(),
+            next_session: AtomicU64::new(1),
+            recorder: recording::Recorder::default(),
+            scroll: Mutex::default(),
+            record_menu: Mutex::default(),
+            preview: Mutex::default(),
+            failed_shortcuts: Mutex::default(),
+            editing: Mutex::default(),
+            flush_waiter: Mutex::default(),
+            updates: update::Updates::default(),
+        }
+    }
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -371,12 +393,8 @@ fn register_shortcuts(app: &AppHandle) {
     }
 }
 
-pub fn run() {
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| perform(app, Action::Library)))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
         .register_asynchronous_uri_scheme_protocol("shot", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(serve(&app, &request)));
@@ -425,6 +443,14 @@ pub fn run() {
             commands::install_update,
             commands::set_auto_update,
         ])
+}
+
+pub fn run() {
+    let app = bridge(tauri::Builder::default())
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| perform(app, Action::Library)))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             // 履歴を閉じても常駐を続ける
             if let (WindowEvent::CloseRequested { api, .. }, "library") = (event, window.label()) {
@@ -455,20 +481,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let store = Store::open(&app.path().app_data_dir()?).map_err(|e| e.to_string())?;
-            app.manage(AppState {
-                store,
-                session: Mutex::default(),
-                last_region: Mutex::default(),
-                next_session: AtomicU64::new(1),
-                recorder: recording::Recorder::default(),
-                scroll: Mutex::default(),
-                record_menu: Mutex::default(),
-                preview: Mutex::default(),
-                failed_shortcuts: Mutex::default(),
-                editing: Mutex::default(),
-                flush_waiter: Mutex::default(),
-                updates: update::Updates::default(),
-            });
+            app.manage(AppState::new(store));
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;
             register_shortcuts(handle);
