@@ -1,6 +1,7 @@
 mod capture;
 mod commands;
 mod image_io;
+mod pin;
 mod platform;
 mod recording;
 mod store;
@@ -379,6 +380,9 @@ pub fn run() {
             commands::clear_edits,
             commands::open_editor,
             commands::play_video,
+            pin::pin_shot,
+            pin::pinned_shot,
+            pin::size_pin,
             commands::list_fonts,
             commands::editor_target,
             commands::editor_flushed,

@@ -10,7 +10,12 @@
   <body>
     <div id="picture"><img alt="撮影した画像" /><button id="close" aria-label="閉じる">×</button></div>
     <p id="message" role="status"></p>
-    <div id="actions"><button id="edit" class="primary">編集</button><button id="save">保存</button><button id="history">履歴</button></div>
+    <div id="actions">
+      <button id="edit" class="primary">編集</button>
+      <button id="pin" title="画像を最前面にピン留め">ピン留め</button>
+      <button id="save">保存</button>
+      <button id="history">履歴</button>
+    </div>
     <script type="module" src="/src/preview.ts"></script>
   </body>
 </html>

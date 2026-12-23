@@ -58,7 +58,11 @@ pub fn set_favorite(app: AppHandle, state: State<AppState>, id: i64, on: bool) -
 
 #[tauri::command(async)]
 pub fn set_trashed(app: AppHandle, state: State<AppState>, id: i64, on: bool) -> CommandResult<()> {
-    changed(&app, state.store.set_trashed(id, on))
+    state.store.set_trashed(id, on).map_err(text)?;
+    if on {
+        crate::pin::close(&app, id);
+    }
+    app.emit("shots-changed", ()).map_err(text)
 }
 
 #[tauri::command(async)]

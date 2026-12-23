@@ -1,0 +1,11 @@
+html { color-scheme: normal; background: transparent; }
+body { display: grid; place-items: center; cursor: grab; }
+body:active { cursor: grabbing; }
+img { max-width: 100%; max-height: 100vh; object-fit: contain; pointer-events: none; }
+#actions { opacity: 0; transition: opacity .14s; position: fixed; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; background: rgb(20 22 26 / .9); color: #fff; border-radius: 19px; box-shadow: 0 1px 4px #0003; cursor: default; }
+body:hover #actions, #actions:focus-within { opacity: 1; }
+#actions button { display: grid; place-items: center; font-size: 11px; width: 28px; height: 28px; padding: 0; background: none; }
+#actions button:hover { background: #ffffff35; }
+#actions button.scale { width: 42px; }
+#actions input { width: 54px; margin: 0 5px; accent-color: white; }
+#actions svg { width: 16px; height: 16px; }

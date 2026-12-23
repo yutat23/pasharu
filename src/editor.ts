@@ -141,13 +141,14 @@ const jpegButton = el('button', {
   className: 'jpeg', title: 'JPEG で保存', textContent: 'JPEG', onclick: () => withSavedShot((id) => api.save(id, true), 'JPEG で保存しました'),
 });
 const keysButton = el('button', { title: 'キーボードショートカット', onclick: showKeys }, icon('keys'));
-for (const b of [undoButton, redoButton, saveButton, jpegButton, keysButton]) b.setAttribute('aria-label', b.title);
+const pinButton = el('button', { title: '最前面にピン留め', onclick: () => withSavedShot(api.pin, 'ピン留めしました') }, icon('pin'));
+for (const b of [undoButton, redoButton, saveButton, jpegButton, keysButton, pinButton]) b.setAttribute('aria-label', b.title);
 const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
 const header = el(
   'header',
   {},
   el('div', {}, title, size),
-  el('div', { className: 'pill' }, keysButton),
+  el('div', { className: 'pill' }, keysButton, pinButton),
   zoomButton,
   el('div', { className: 'pill' }, undoButton, redoButton),
   el('div', { className: 'pill' }, saveButton, jpegButton),
@@ -1376,6 +1377,7 @@ function showKeys() {
         ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
         ['拡大・縮小', command + ' ＋ / −'], ['画像をコピー', command + ' C'],
         ['PNG で保存', command + ' S'], ['JPEG で保存', command + ' Shift S'],
+        ['最前面にピン留め', command + ' P'],
       ])),
   );
   dialog.setAttribute('aria-label', 'キーボードショートカット');
@@ -1404,6 +1406,7 @@ addEventListener('keydown', (e) => {
       render();
     } else if (key === 'c' && e.shiftKey && selected.size) copySelection();
     else if (key === 'c') void copy();
+    else if (key === 'p') pinButton.click();
     else if (key === 'v' && copiedItems.length) paste(copiedItems);
     else if (key === 's') (e.shiftKey ? jpegButton : saveButton).click();
     else if (key === '0') fit();

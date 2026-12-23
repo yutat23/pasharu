@@ -40,6 +40,17 @@ find('#history').addEventListener('click', () => {
   void api.openLibrary();
   void api.closePreview();
 });
+find('#pin').addEventListener('click', async () => {
+  stopTimer();
+  const current = id;
+  try {
+    await api.pin(current);
+    if (current === id) await api.closePreview();
+  } catch (e) {
+    message.textContent = String(e);
+    startTimer();
+  }
+});
 find('#save').addEventListener('click', async () => {
   stopTimer();
   try {

@@ -5,6 +5,6 @@ export default defineConfig({
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   build: {
     target: 'es2022',
-    rollupOptions: { input: ['index.html', 'editor.html', 'overlay.html', 'preview.html', 'recorder.html'] },
+    rollupOptions: { input: ['index.html', 'editor.html', 'overlay.html', 'preview.html', 'recorder.html', 'pin.html'] },
   },
 });

@@ -35,6 +35,10 @@ export const ICONS = {
   record: 'M12 3a9 9 0 100 18 9 9 0 000-18 M12 8a4 4 0 100 8 4 4 0 000-8',
   stop: 'M5 5h14v14H5z',
   pause: 'M8 5v14M16 5v14',
+  pin: 'M14 3l7 7-2 2-2-1-5 5v3l-7-7h3l5-5-1-2zM8.5 15.5L3 21',
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
+  close: 'M6 6l12 12M6 18L18 6',
 };
 
 type Child = Node | string;

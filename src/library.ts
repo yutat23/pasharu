@@ -321,7 +321,11 @@ function renderDetail() {
     name,
     ...(shot.trashed
       ? []
-      : [el('button', { className: 'primary', textContent: shot.video ? '再生' : shot.editedAt ? '編集を続ける' : '編集', onclick: () => openShot(shot) })]),
+      : [el('div', { className: 'open' },
+        el('button', { className: 'primary', textContent: shot.video ? '再生' : shot.editedAt ? '編集を続ける' : '編集', onclick: () => openShot(shot) }),
+        ...(shot.video ? [] : [
+          el('button', { title: '画像を最前面にピン留め', onclick: () => run(() => api.pin(id)) }, icon('pin'), 'ピン留め'),
+        ]))]),
     tools,
     el(
       'dl',
@@ -439,6 +443,7 @@ addEventListener('keydown', (e) => {
   const current = list[index];
   if (!current) return;
   if (command && e.key === 'c') void copy(current.id);
+  else if (command && e.key === 'p' && !current.trashed && !current.video) void run(() => api.pin(current.id));
   else if (command && e.key.toLowerCase() === 's') void run(() => api.save(current.id, e.shiftKey), '保存しました');
   else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && !e.target.matches('.card'))) openShot(current);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && !current.trashed) void trash(current.id);
