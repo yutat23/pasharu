@@ -170,8 +170,7 @@ pub fn label(id: u64) -> String {
 }
 
 fn menu(app: &AppHandle, text: &str) {
-    let item = lock(&app.state::<AppState>().record_menu).clone();
-    if let Some(item) = item {
+    if let Some(item) = app.state::<AppState>().settings.menu(crate::Action::Record) {
         let _ = item.set_text(text);
     }
 }

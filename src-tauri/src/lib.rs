@@ -10,6 +10,7 @@ mod platform;
 mod playback;
 mod recording;
 mod scroll;
+mod settings;
 mod store;
 mod transform;
 mod update;
@@ -29,7 +30,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -81,18 +82,16 @@ struct Session {
 
 pub struct AppState {
     store: Store,
-    photo: Mutex<photo::Preferences>,
+    settings: settings::Settings,
     session: Mutex<Option<Session>>,
     timer: Mutex<Option<delay::Timer>>,
     last_region: Mutex<Option<capture::LastRegion>>,
     next_session: AtomicU64,
     recorder: recording::Recorder,
     scroll: Mutex<Option<Arc<scroll::Session>>>,
-    record_menu: Mutex<Option<MenuItem<tauri::Wry>>>,
     preview: Mutex<Option<commands::Preview>>,
     preview_ui: Mutex<()>,
     idle: idle::Idle,
-    failed_shortcuts: Mutex<Vec<String>>,
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
     /// 保存要求の番号と応答先。遅れて届いた応答で次の処理が進むのを防ぐ。
@@ -102,25 +101,19 @@ pub struct AppState {
 
 impl AppState {
     fn new(store: Store) -> Self {
-        let photo = photo::Preferences::read(&store).unwrap_or_else(|e| {
-            eprintln!("pasharu: 撮影設定を読み取れませんでした: {e}");
-            // 読み取れないときは加工前の画像を自動でコピーしない。
-            photo::Preferences { output: photo::Output::Edit, ..Default::default() }
-        });
+        let settings = settings::Settings::load(&store);
         Self {
             store,
-            photo: Mutex::new(photo),
+            settings,
             session: Mutex::default(),
             timer: Mutex::default(),
             last_region: Mutex::default(),
             next_session: AtomicU64::new(1),
             recorder: recording::Recorder::default(),
             scroll: Mutex::default(),
-            record_menu: Mutex::default(),
             preview: Mutex::default(),
             preview_ui: Mutex::default(),
             idle: idle::Idle::default(),
-            failed_shortcuts: Mutex::default(),
             editing: Mutex::default(),
             flush_waiter: Mutex::default(),
             updates: update::Updates::default(),
@@ -211,7 +204,7 @@ fn ensure_access(app: &AppHandle) -> Result<bool> {
 fn start_region(app: &AppHandle, mode: Action, from_library: bool) -> Result<()> {
     let state = app.state::<AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
-    let info = Overlay { id, mode, mac: cfg!(target_os = "macos"), photo: *lock(&state.photo) };
+    let info = Overlay { id, mode, mac: cfg!(target_os = "macos"), photo: state.settings.photo() };
     {
         let mut session = lock(&state.session);
         if let Some(current) = session.as_ref().map(|s| s.info.id) {
@@ -269,7 +262,7 @@ fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
         return Ok(());
     }
     windows::hide_preview(app);
-    let mut prefs = *lock(&state.photo);
+    let mut prefs = state.settings.photo();
     if action == Action::Repeat {
         let last = lock(&state.last_region).ok_or("先に撮影する範囲を選んでください")?;
         prefs.output = last.output;
@@ -336,15 +329,14 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 
 fn build_tray(app: &AppHandle) -> Result<()> {
     let menu = Menu::new(app)?;
-    for ((_, id, label), key) in ACTIONS.iter().zip(SHORTCUTS) {
+    let mut actions = Vec::new();
+    for (_, id, label) in &ACTIONS {
         if *id == "library" {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        let item = MenuItem::with_id(app, *id, *label, true, Some(key))?;
+        let item = MenuItem::with_id(app, *id, *label, true, None::<&str>)?;
         menu.append(&item)?;
-        if *id == "record" {
-            *lock(&app.state::<AppState>().record_menu) = Some(item);
-        }
+        actions.push(item);
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let update = MenuItem::with_id(app, "update", update::MENU_LABEL, true, None::<&str>)?;
@@ -371,7 +363,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         }
     })
     .build(app)?;
-    Ok(())
+    app.state::<AppState>().settings.register(app, actions)
 }
 
 /// 編集中の内容を保存してから終了する。
@@ -391,20 +383,6 @@ fn quit(app: &AppHandle) {
             report(&app, &e);
         }
     });
-}
-
-fn register_shortcuts(app: &AppHandle) {
-    for ((action, _, label), key) in ACTIONS.into_iter().zip(SHORTCUTS) {
-        let registered = app.global_shortcut().on_shortcut(key, move |app, _, event| {
-            if event.state == ShortcutState::Pressed {
-                perform(app, action);
-            }
-        });
-        if let Err(e) = registered {
-            eprintln!("pasharu: {key} を登録できませんでした: {e}");
-            lock(&app.state::<AppState>().failed_shortcuts).push(format!("{label}（{key}）"));
-        }
-    }
 }
 
 fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -447,7 +425,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_target,
             commands::editor_flushed,
             commands::start_capture,
-            photo::set_photo_preferences,
+            settings::set_preferences,
             delay::timer_ready,
             commands::status,
             commands::request_access,
@@ -475,7 +453,13 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
 pub fn run() {
     let app = bridge(tauri::Builder::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| perform(app, Action::Library)))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, key, event| {
+            if event.state == ShortcutState::Pressed {
+                if let Some(action) = app.state::<AppState>().settings.action(key) {
+                    perform(app, action);
+                }
+            }
+        }).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
@@ -517,7 +501,6 @@ pub fn run() {
             app.manage(AppState::new(store));
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;
-            register_shortcuts(handle);
             perform(handle, Action::Library);
             update::start(handle);
             Ok(())

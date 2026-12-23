@@ -1,0 +1,398 @@
+//! 静止画とグローバルショートカットの設定。登録中はメインスレッドを待つため、
+//! ショートカットの実行や状態表示で使うロックを保持したまま OS を呼ばない。
+
+use std::sync::{Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+use crate::{lock, photo::Preferences, store::Store, Action, AppState, Result, ACTIONS, SHORTCUTS};
+
+pub type Keys = [String; ACTIONS.len()];
+type Active = [Option<Shortcut>; ACTIONS.len()];
+const KEY: &str = "photo_preferences";
+
+fn defaults() -> Keys {
+    SHORTCUTS.map(str::to_string)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Config {
+    #[serde(flatten)]
+    photo: Preferences,
+    #[serde(default = "defaults")]
+    keys: Keys,
+}
+
+impl Config {
+    fn read(store: &Store) -> Result<Self> {
+        let config: Self = serde_json::from_str(&store.setting(KEY)?.unwrap_or_else(|| "{}".into()))?;
+        parse(&config.keys)?;
+        Ok(config)
+    }
+
+    fn save(&self, store: &Store) -> Result<()> {
+        store.set_setting(KEY, &serde_json::to_string(self)?)
+    }
+}
+
+#[derive(Serialize)]
+pub struct Binding {
+    action: Action,
+    label: &'static str,
+    key: String,
+    initial: &'static str,
+    active: bool,
+}
+
+#[derive(Clone)]
+struct State {
+    config: Config,
+    active: Active,
+}
+
+pub struct Settings {
+    state: Mutex<State>,
+    editing: Mutex<()>,
+    menus: OnceLock<Vec<MenuItem<tauri::Wry>>>,
+}
+
+impl Settings {
+    pub fn load(store: &Store) -> Self {
+        let config = Config::read(store).unwrap_or_else(|e| {
+            eprintln!("pasharu: 撮影設定を読み取れませんでした: {e}");
+            Config {
+                photo: Preferences {
+                    output: crate::photo::Output::Edit,
+                    ..Default::default()
+                },
+                keys: defaults(),
+            }
+        });
+        Self {
+            state: Mutex::new(State {
+                config,
+                active: [None; ACTIONS.len()],
+            }),
+            editing: Mutex::default(),
+            menus: OnceLock::new(),
+        }
+    }
+
+    pub fn photo(&self) -> Preferences {
+        lock(&self.state).config.photo
+    }
+
+    pub fn bindings(&self) -> Vec<Binding> {
+        let current = lock(&self.state);
+        ACTIONS
+            .iter()
+            .enumerate()
+            .map(|(i, &(action, _, label))| Binding {
+                action,
+                label,
+                key: current.config.keys[i].clone(),
+                initial: SHORTCUTS[i],
+                active: current.active[i].is_some(),
+            })
+            .collect()
+    }
+
+    pub fn key(&self, action: Action) -> Option<String> {
+        let i = ACTIONS.iter().position(|a| a.0 == action)?;
+        let state = lock(&self.state);
+        state.active[i].map(|_| state.config.keys[i].clone())
+    }
+
+    pub fn action(&self, shortcut: &Shortcut) -> Option<Action> {
+        lock(&self.state)
+            .active
+            .iter()
+            .position(|key| key.as_ref() == Some(shortcut))
+            .map(|i| ACTIONS[i].0)
+    }
+
+    pub fn menu(&self, action: Action) -> Option<&MenuItem<tauri::Wry>> {
+        self.menus.get()?.get(ACTIONS.iter().position(|a| a.0 == action)?)
+    }
+
+    pub fn register(&self, app: &AppHandle, menus: Vec<MenuItem<tauri::Wry>>) -> Result<()> {
+        let _ = self.menus.set(menus);
+        let keys = lock(&self.state).config.keys.clone();
+        let mut active = parse(&keys)?;
+        for (index, entry) in active.iter_mut().enumerate() {
+            if let Some(key) = entry {
+                if let Err(e) = app.global_shortcut().register(*key) {
+                    eprintln!("pasharu: {} を登録できませんでした: {e}", keys[index]);
+                    *entry = None;
+                }
+            }
+        }
+        lock(&self.state).active = active;
+        self.refresh_menus();
+        Ok(())
+    }
+
+    fn refresh_menus(&self) {
+        let Some(items) = self.menus.get() else { return };
+        for (binding, item) in self.bindings().into_iter().zip(items) {
+            let key = binding.active.then_some(binding.key.as_str());
+            if let Err(e) = item.set_accelerator(key) {
+                eprintln!("pasharu: メニューのショートカットを更新できませんでした: {e}");
+            }
+        }
+    }
+}
+
+// 英数字だけのキーを常駐アプリで占有しない。画面に表示する組み合わせのみに限定する。
+fn parse(keys: &Keys) -> Result<Active> {
+    let mut active = [None; ACTIONS.len()];
+    for (index, value) in keys.iter().enumerate() {
+        if value.is_empty() {
+            continue;
+        }
+        let (prefix, key) = value.rsplit_once('+').unwrap_or(("", value));
+        let special = (1..=20).any(|n| key == format!("F{n}")) || (cfg!(windows) && key == "PrintScreen");
+        let letter = key.len() == 1 && key.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+        let modified = matches!(
+            prefix,
+            "Alt" | "Ctrl+Alt" | "Ctrl+Shift" | "Alt+Shift" | "Ctrl+Alt+Shift"
+        ) || cfg!(target_os = "macos")
+            && matches!(prefix, "Cmd+Shift" | "Cmd+Alt" | "Ctrl+Cmd");
+        if !(modified && (special || letter) || special && value == key) {
+            return Err(format!("「{}」のキーの組み合わせを確認してください", ACTIONS[index].2).into());
+        }
+        let shortcut = value.parse::<Shortcut>()?;
+        if let Some(other) = active.iter().position(|k| *k == Some(shortcut)) {
+            return Err(format!(
+                "「{}」と「{}」に同じキーは設定できません",
+                ACTIONS[other].2, ACTIONS[index].2
+            )
+            .into());
+        }
+        active[index] = Some(shortcut);
+    }
+    Ok(active)
+}
+
+/// 既存のキーの入れ替えは割り当てだけ変える。新しいキーを先に確保し、失敗時は巻き戻す。
+fn exchange(
+    current: &State,
+    config: Config,
+    mut change: impl FnMut(Shortcut, bool) -> Result<()>,
+    persist: impl FnOnce(&Config) -> Result<()>,
+) -> Result<State> {
+    if current.config.keys == config.keys {
+        persist(&config)?;
+        return Ok(State {
+            config,
+            active: current.active,
+        });
+    }
+    let mut active = parse(&config.keys)?;
+    let mut undo = Vec::new();
+    let result = (|| -> Result<()> {
+        for (index, entry) in active.iter_mut().enumerate() {
+            let Some(key) = *entry else { continue };
+            if current.active.contains(&Some(key)) {
+                continue;
+            }
+            if let Err(e) = change(key, true) {
+                // 起動時から使えないキーがあっても、ほかのキーは変更できる。
+                if config.keys[index] == current.config.keys[index] {
+                    *entry = None;
+                    continue;
+                }
+                return Err(format!(
+                    "「{}」の {} は登録できません。別のキーを選んでください。{e}",
+                    ACTIONS[index].2, config.keys[index]
+                )
+                .into());
+            }
+            undo.push((key, false));
+        }
+        for &key in current.active.iter().flatten() {
+            if !active.contains(&Some(key)) {
+                change(key, false)?;
+                undo.push((key, true));
+            }
+        }
+        persist(&config)
+    })();
+    if let Err(error) = result {
+        let mut incomplete = false;
+        for (key, on) in undo.into_iter().rev() {
+            incomplete |= change(key, on).is_err();
+        }
+        if incomplete {
+            return Err(format!("元のキーを一部復元できませんでした。再起動してください。{error}").into());
+        }
+        return Err(error);
+    }
+    Ok(State { config, active })
+}
+
+#[tauri::command(async)]
+pub fn set_preferences(
+    window: WebviewWindow,
+    prefs: Preferences,
+    keys: Keys,
+) -> std::result::Result<(), String> {
+    let app = window.app_handle();
+    let state = app.state::<AppState>();
+    let settings = &state.settings;
+    let _editing = settings.editing.try_lock().map_err(|_| "設定の保存中です")?;
+    let before = lock(&settings.state).clone();
+    let new = exchange(
+        &before,
+        Config { photo: prefs, keys },
+        |key, on| {
+            if on {
+                app.global_shortcut().register(key)?;
+            } else {
+                app.global_shortcut().unregister(key)?;
+            }
+            Ok(())
+        },
+        |cfg| cfg.save(&state.store),
+    )
+    .map_err(|e| e.to_string())?;
+    let changed = before.active != new.active;
+    *lock(&settings.state) = new;
+    if before.config.photo.output != prefs.output {
+        if let Some(last) = lock(&state.last_region).as_mut() {
+            last.output = prefs.output;
+        }
+    }
+    if changed {
+        settings.refresh_menus();
+    }
+    app.emit("status-changed", ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn original() -> State {
+        let config = Config {
+            keys: defaults(),
+            photo: Preferences::default(),
+        };
+        State {
+            active: parse(&config.keys).unwrap(),
+            config,
+        }
+    }
+
+    #[test]
+    fn 英数字だけの常駐や重複は禁止し無効化とファンクションキーは許可する() {
+        let mut keys = defaults();
+        for value in ["A", "4", "Ctrl+C", "Shift+P", "Ctrl+Alt+", "Alt++", "+F1", "F21"] {
+            keys[0] = value.into();
+            assert!(parse(&keys).is_err());
+        }
+        keys[0] = keys[2].clone();
+        assert!(parse(&keys).is_err());
+        keys[0].clear();
+        keys[1].clear();
+        keys[2] = "F12".into();
+        keys[3] = "Ctrl+Alt+Shift+F20".into();
+        #[cfg(windows)]
+        {
+            keys[4] = "PrintScreen".into();
+        }
+        assert!(parse(&keys).is_ok());
+    }
+
+    #[test]
+    fn 交換は再登録不要で解除した分だけ解放する() -> Result<()> {
+        let current = original();
+        let mut new = current.config.clone();
+        new.keys.swap(0, 1);
+        new.keys[4].clear();
+        let mut calls = vec![];
+        let next = exchange(
+            &current,
+            new,
+            |key, on| {
+                calls.push((key, on));
+                Ok(())
+            },
+            |_| Ok(()),
+        )?;
+        assert_eq!(calls, [(current.active[4].unwrap(), false)]);
+        assert_eq!(next.active[0], current.active[1]);
+        assert_eq!(next.active[1], current.active[0]);
+        assert_eq!(next.active[4], None);
+        Ok(())
+    }
+
+    #[test]
+    fn 登録失敗時は追加分だけ戻して設定を書き込まない() {
+        let current = original();
+        let mut new = current.config.clone();
+        new.keys[0] = "F8".into();
+        new.keys[2] = "F9".into();
+        let mut calls = vec![];
+        let add = "F8".parse::<Shortcut>().unwrap();
+        let fail = "F9".parse::<Shortcut>().unwrap();
+        let result = exchange(
+            &current,
+            new,
+            |key, on| {
+                calls.push((key, on));
+                if key == fail {
+                    return Err("busy".into());
+                }
+                Ok(())
+            },
+            |_| panic!(),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, [(add, true), (fail, true), (add, false)]);
+    }
+
+    #[test]
+    fn 設定の保存に失敗したら解除したキーも再登録する() {
+        let current = original();
+        let mut new = current.config.clone();
+        new.keys[4] = "F10".into();
+        let mut actual: std::collections::HashSet<_> = current.active.iter().flatten().copied().collect();
+        let before = actual.clone();
+        let result = exchange(
+            &current,
+            new,
+            |key, on| {
+                if on {
+                    assert!(actual.insert(key));
+                } else {
+                    assert!(actual.remove(&key));
+                }
+                Ok(())
+            },
+            |_| Err("disk".into()),
+        );
+        assert!(result.is_err());
+        assert_eq!(actual, before);
+    }
+
+    #[test]
+    fn 初期値と旧設定を読み込み再起動後も撮影方法とキーを保持する() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        assert_eq!(Config::read(&store)?, original().config);
+        store.set_setting(KEY, r#"{"output":"historyOnly","quick":true,"preview":false}"#)?;
+        let mut cfg = Config::read(&store)?;
+        assert_eq!(cfg.keys, defaults());
+        assert_eq!(cfg.photo.output, crate::photo::Output::HistoryOnly);
+        assert!(cfg.photo.quick && !cfg.photo.preview);
+        cfg.keys[0] = "Ctrl+Shift+F16".to_owned();
+        cfg.keys[1].clear();
+        cfg.save(&store)?;
+        drop(store);
+        assert_eq!(Config::read(&Store::open(dir.path())?)?, cfg);
+        Ok(())
+    }
+}

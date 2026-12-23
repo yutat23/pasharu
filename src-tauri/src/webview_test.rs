@@ -1,5 +1,5 @@
 //! リリース用の画面を非表示の WebView で動かし、実際の IPC と SQLite を通して検証する。
-//! 通常の履歴、クリップボード、画面取得、グローバルショートカットは使わない。
+//! 通常の履歴、クリップボード、画面取得は使わない。キー登録は明示的に指定した場合のみ。
 
 use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -232,7 +232,9 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         quick: true,
         preview: false,
     };
-    if message != "prefs" || *lock(&state.photo) != prefs || photo::Preferences::read(&state.store)? != prefs
+    if message != "prefs"
+        || state.settings.photo() != prefs
+        || crate::settings::Settings::load(&state.store).photo() != prefs
     {
         return Err(format!("静止画の設定に失敗: {message}").into());
     }
@@ -280,6 +282,34 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         return Err("設定に従って履歴だけに保存できませんでした".into());
     }
     println!("WebView: 撮影設定の変更、履歴のみへの保存、範囲の画素比較に成功");
+    Ok(())
+}
+
+// 撮影を実行するハンドラーは登録しない。キー入力を送らずに、登録・入れ替え・解除だけを試す。
+fn check_shortcuts(handle: &tauri::AppHandle) -> Result<()> {
+    use crate::{settings, Action};
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+    let window = handle.get_webview_window("library").ok_or("履歴がありません")?;
+    let state = handle.state::<AppState>();
+    let prefs = state.settings.photo();
+    let mut keys: settings::Keys = Default::default();
+    keys[0] = "Ctrl+Alt+Shift+F19".into();
+    keys[4] = "Ctrl+Alt+Shift+F20".into();
+    let key = keys[0].parse::<Shortcut>()?;
+    settings::set_preferences(window.clone(), prefs, keys.clone())?;
+    if !handle.global_shortcut().is_registered(key) || state.settings.action(&key) != Some(Action::Region) {
+        return Err("キーの登録に失敗しました".into());
+    }
+    keys.swap(0, 4);
+    settings::set_preferences(window.clone(), prefs, keys)?;
+    if state.settings.action(&key) != Some(Action::Record) {
+        return Err("キーの入れ替えに失敗しました".into());
+    }
+    settings::set_preferences(window, prefs, Default::default())?;
+    if handle.global_shortcut().is_registered(key) || state.settings.action(&key).is_some() {
+        return Err("キーの解除に失敗しました".into());
+    }
+    println!("WebView: テスト用ショートカットの登録・入れ替え・解除に成功");
     Ok(())
 }
 
@@ -347,7 +377,12 @@ pub fn run() -> Result<()> {
     #[cfg(windows)]
     let profile = dir.path().join("profile");
     let (tx, rx) = mpsc::channel();
-    let app = bridge(tauri::Builder::default())
+    let test_keys = std::env::var_os("PASHARU_TEST_KEYS").is_some();
+    let mut builder = tauri::Builder::default();
+    if test_keys {
+        builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    }
+    let app = bridge(builder)
         .manage(state)
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -446,6 +481,9 @@ pub fn run() -> Result<()> {
                     crate::commands::set_trashed(handle.clone(), handle.state(), id, true)?;
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     check_photo(&handle, &wait)?;
+                    if test_keys {
+                        check_shortcuts(&handle)?;
+                    }
                     if std::env::var_os("PASHARU_TEST_OCR").is_some() {
                         check_mask(&handle, &wait)?;
                     }

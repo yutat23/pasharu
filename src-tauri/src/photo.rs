@@ -2,11 +2,9 @@
 
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{commands::Preview, copy_image, lock, store::Store, windows, AppState, Result};
-
-const KEY: &str = "photo_preferences";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,17 +35,6 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    pub fn read(store: &Store) -> Result<Self> {
-        match store.setting(KEY)? {
-            Some(json) => Ok(serde_json::from_str(&json)?),
-            None => Ok(Self::default()),
-        }
-    }
-
-    fn save(&self, store: &Store) -> Result<()> {
-        store.set_setting(KEY, &serde_json::to_string(self)?)
-    }
-
     /// 「コピーのみ」ではクリップボードが使用中でもディスクに書き出さない。
     fn deliver(
         self,
@@ -101,25 +88,6 @@ pub fn finish(app: &AppHandle, image: RgbaImage, prefs: Preferences) -> Result<(
     }
 }
 
-#[tauri::command(async)]
-pub fn set_photo_preferences(window: WebviewWindow, prefs: Preferences) -> std::result::Result<(), String> {
-    let state = window.state::<AppState>();
-    {
-        let mut current = lock(&state.photo);
-        prefs.save(&state.store).map_err(|e| e.to_string())?;
-        if current.output != prefs.output {
-            if let Some(last) = lock(&state.last_region).as_mut() {
-                last.output = prefs.output;
-            }
-        }
-        *current = prefs;
-    }
-    window
-        .app_handle()
-        .emit("status-changed", ())
-        .map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,12 +115,11 @@ mod tests {
     }
 
     #[test]
-    fn 編集と履歴のみではクリップボードに触れず設定も記憶する() -> Result<()> {
+    fn 編集と履歴のみではクリップボードに触れない() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::open(dir.path())?;
         let image = RgbaImage::new(12, 8);
-        let mut prefs = Preferences::read(&store)?;
-        assert_eq!(prefs, Preferences::default());
+        let mut prefs = Preferences::default();
         let result = prefs.deliver(&store, &image, |_| Ok(()))?;
         assert!(matches!(
             result,
@@ -172,9 +139,6 @@ mod tests {
         let result = prefs.deliver(&store, &image, |_| panic!())?;
         assert!(matches!(result, Delivery::Saved));
         assert_eq!(store.list()?.len(), 4);
-        prefs.save(&store)?;
-        drop(store);
-        assert_eq!(Preferences::read(&Store::open(dir.path())?)?, prefs);
         Ok(())
     }
 

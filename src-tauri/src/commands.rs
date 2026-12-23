@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::capture::{self, Region};
 use crate::store::Shot;
 use crate::update::{self, UpdateStatus};
-use crate::{image_io, lock, platform, recording, windows, Action, AppState, SHORTCUTS};
+use crate::{image_io, lock, platform, recording, windows, Action, AppState};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -26,8 +26,7 @@ pub struct Preview {
 pub struct Status {
     can_capture: bool,
     photo: crate::photo::Preferences,
-    failed_shortcuts: Vec<String>,
-    region_shortcut: &'static str,
+    shortcuts: Vec<crate::settings::Binding>,
     can_repeat: bool,
     recording: Option<recording::Status>,
     scrolling: bool,
@@ -274,9 +273,8 @@ pub fn open_library(app: AppHandle) {
 pub fn status(state: State<AppState>) -> Status {
     Status {
         can_capture: platform::can_capture(),
-        photo: *lock(&state.photo),
-        failed_shortcuts: lock(&state.failed_shortcuts).clone(),
-        region_shortcut: SHORTCUTS[0],
+        photo: state.settings.photo(),
+        shortcuts: state.settings.bindings(),
         can_repeat: lock(&state.last_region).is_some(),
         recording: state.recorder.current(),
         scrolling: lock(&state.scroll).is_some(),

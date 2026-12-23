@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
+import { api, find, imageUrl, keyLabel, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
@@ -28,14 +28,10 @@ search.setAttribute('aria-label', '履歴を検索');
 const notices = el('div');
 const grid = el('div', { id: 'grid' });
 const aside = el('aside');
-const modes: [CaptureMode, string, string][] = [
-  ['region', '範囲を撮影', '1'],
-  ['window', 'ウィンドウを撮影', '2'],
-  ['screen', '全画面を撮影', '3'],
-  ['repeat', '前回の範囲を撮影', '4'],
-  ['record', '画面を録画', '5'],
-  ['scroll', 'スクロール撮影', '6'],
-];
+function shortcut(mode: CaptureMode) {
+  const key = status?.shortcuts.find((b) => b.action === mode && b.active)?.key;
+  return key ? keyLabel(key, !!status?.mac) : '';
+}
 const menu = el('div', { className: 'capture-menu', hidden: true });
 const delay = el('select', {}, ...[0, 3, 5, 10].map((n) =>
   el('option', { value: String(n), textContent: n === 0 ? 'なし' : n + ' 秒後' })));
@@ -55,7 +51,8 @@ function renderCapture() {
   scrollInfo.hidden = !status?.scrolling;
   if (active) setMenu(false);
   record.classList.toggle('active', active);
-  record.title = (active ? '録画を停止' : '画面を録画') + (status?.mac ? '（⌥5）' : '（Ctrl+Alt+5）');
+  const key = shortcut('record');
+  record.title = (active ? '録画を停止' : '画面を録画') + (key ? `（${key}）` : '');
   record.setAttribute('aria-label', active ? '録画を停止' : '画面を録画');
   record.replaceChildren(icon(active ? 'stop' : 'record'), active ? '停止' : '録画');
 }
@@ -71,10 +68,10 @@ function setMenu(open: boolean) {
   menu.hidden = !open;
   if (!open) return;
   delay.value = '0';
-  const buttons = modes.map(([mode, label, key]) => el('button', {
+  const buttons = (status?.shortcuts ?? []).flatMap(({ action: mode, label }) => mode === 'library' ? [] : [el('button', {
     className: 'mode-' + mode,
     disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
-  }, icon(mode), label, el('kbd', { textContent: (status?.mac ? '⌥' : 'Ctrl+Alt+') + key })));
+  }, icon(mode), label, el('kbd', { textContent: shortcut(mode) }))]);
   menu.replaceChildren(el('label', {}, '静止画タイマー', delay), ...buttons);
   menu.querySelector('button')?.focus();
 }
@@ -111,13 +108,14 @@ nav.dataset.tauriDragRegion = '';
 find('#app').append(nav, el('main', {}, header, notices, grid), aside);
 const { run, say } = toaster();
 
-async function preferences() {
+async function preferences(keysFirst = false) {
   const { showPreferences } = await import('./preferences');
   const current = await api.status();
   if (suspended || document.querySelector('dialog[open]')) return;
-  showPreferences(current, async (prefs) => {
-    await api.setPhotoPreferences(prefs);
+  showPreferences(current, keysFirst, async (prefs, keys) => {
+    await api.setPreferences(prefs, keys);
     await refreshStatus();
+    if (!shots.length) renderGrid(false, 0);
     say('撮影の設定を保存しました');
   });
 }
@@ -239,14 +237,16 @@ function renderNotices() {
       ),
     );
   }
-  if (status?.failedShortcuts.length) {
+  const failed = status?.shortcuts.filter((s) => s.key && !s.active) ?? [];
+  if (failed.length) {
     list.push(
       el(
         'div',
         { className: 'notice' },
         el('p', {
-          textContent: `ほかのアプリが使っているため、次のショートカットは使えません: ${status.failedShortcuts.join('、')}`,
+          textContent: `${failed.map((s) => '「' + s.label + '」').join('、')} のショートカットを登録できませんでした。`,
         }),
+        el('button', { textContent: 'キーを変更', onclick: () => run(() => preferences(true)) }),
       ),
     );
   }
@@ -271,7 +271,7 @@ function card(shot: Shot) {
 function renderGrid(seek: boolean, scroll: number) {
   if (filtered.length) return cards.update(filtered, selected, scroll, seek);
   cards.clear();
-  const key = status?.mac ? status.regionShortcut.replace('Alt+', '⌥') : status?.regionShortcut;
+  const key = shortcut('region');
   const [head, body] = query
     ? ['見つかりません', '別の名前で検索してください。']
     : view === 'favorite'
@@ -282,7 +282,7 @@ function renderGrid(seek: boolean, scroll: number) {
         ? ['編集した画像はまだありません', '画像を選び、「編集」を押すと文字や矢印を入れられます。']
       : view === 'trash'
         ? ['ごみ箱は空です', '']
-        : ['まだ撮影していません', `${key ?? ''} を押すと、範囲を選んで撮影できます。`];
+        : ['まだ撮影していません', `${key || '「撮影」'} を押すと、範囲を選んで撮影できます。`];
   grid.replaceChildren(
     el('div', { className: 'empty' }, el('strong', { textContent: head }), el('div', { textContent: body })),
   );

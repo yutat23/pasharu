@@ -38,6 +38,7 @@ struct Progress {
     width: u32,
     height: u32,
     mac: bool,
+    key: Option<String>,
     message: String,
 }
 
@@ -199,6 +200,7 @@ impl Session {
                 width,
                 height,
                 mac: cfg!(target_os = "macos"),
+                key: app.state::<AppState>().settings.key(crate::Action::Scroll),
                 message,
             },
         );

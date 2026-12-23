@@ -34,8 +34,7 @@ export interface PhotoPreferences {
 export interface Status {
   canCapture: boolean;
   photo: PhotoPreferences;
-  failedShortcuts: string[];
-  regionShortcut: string;
+  shortcuts: Binding[];
   canRepeat: boolean;
   recording: Recording | null;
   scrolling: boolean;
@@ -43,6 +42,18 @@ export interface Status {
 }
 
 export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record' | 'scroll';
+export interface Binding {
+  action: CaptureMode | 'library';
+  label: string;
+  key: string;
+  initial: string;
+  active: boolean;
+}
+
+export function keyLabel(key: string, mac: boolean) {
+  if (!mac) return key.replace('PrintScreen', 'PrtSc');
+  return key.replace('Ctrl', '⌃').replace('Alt', '⌥').replace('Shift', '⇧').replace('Cmd', '⌘').replaceAll('+', '');
+}
 export interface Overlay {
   id: number;
   mode: CaptureMode;
@@ -130,7 +141,7 @@ export const api = {
   copyText: (value: string) => invoke<void>('copy_text', { value }),
   recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
-  setPhotoPreferences: (prefs: PhotoPreferences) => invoke<void>('set_photo_preferences', { prefs }),
+  setPreferences: (prefs: PhotoPreferences, keys: string[]) => invoke<void>('set_preferences', { prefs, keys }),
   timerReady: () => invoke<void>('timer_ready'),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),

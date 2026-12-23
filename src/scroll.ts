@@ -1,7 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
-import { api, find } from './api';
+import { api, find, keyLabel } from './api';
 
-type Progress = { count: number; width: number; height: number; mac: boolean; message: string };
+type Progress = { count: number; width: number; height: number; mac: boolean; key: string | null; message: string };
 const id = Number(new URLSearchParams(location.search).get('session'));
 const size = find('header span');
 const message = find('p');
@@ -65,7 +65,9 @@ await listen<Progress>('scroll-progress', ({ payload: state }) => {
   reset();
   pages = state.count;
   size.textContent = `${pages} 枚　${state.width} × ${state.height} px`;
-  add.textContent = state.mac ? '追加　⌥6' : '追加　Ctrl+Alt+6';
+  const key = state.key ? keyLabel(state.key, state.mac) : '';
+  add.textContent = key && key.length <= 12 ? '追加　' + key : '追加';
+  add.title = key ? `追加（${key}）` : '追加';
   message.classList.toggle('error', !!state.message);
   message.textContent = state.message || '半画面ほど下へスクロールし、画面が止まったら「追加」を押します。「完了」で編集画面が開きます。';
   enable(true);

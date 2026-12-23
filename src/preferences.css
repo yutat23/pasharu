@@ -4,6 +4,15 @@
 }
 #settings::backdrop { background: rgb(10 18 32 / 0.3); }
 #settings h2 { font-size: 17px; margin: 0; }
+#settings .heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#settings .segments { display: flex; border-radius: 15px; background: var(--fill); padding: 2px; }
+#settings .segments button { background: none; height: 26px; font-size: 12px; }
+#settings .segments [aria-pressed=true] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px #0002; }
+#settings .binding { display: grid; grid-template-columns: minmax(0, 1fr) 145px 108px; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 6px 0; }
+#settings .binding.invalid { color: var(--danger); }
+#settings .binding select { font: inherit; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; padding: 4px; }
+#settings .binding select:disabled { opacity: .4; }
+#settings .key-page > button { font-size: 12px; height: 28px; margin: 5px 0 10px; }
 #settings p { margin: 5px 0 14px; color: var(--sub); font-size: 12px; }
 #settings .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 16px; }
 #settings .choices label { border: 1px solid var(--line); padding: 12px 14px; border-radius: 13px; cursor: pointer; }
@@ -19,3 +28,9 @@
 #settings .hint { display: flex; align-items: center; gap: 8px; color: var(--sub); }
 #settings [role=alert] { color: var(--danger); margin-bottom: 10px; }
 #settings .actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-height: 580px) {
+  #settings { padding-block: 16px; }
+  #settings .choices label { padding-block: 9px; }
+  #settings .option { padding-block: 8px; }
+  #settings .binding { padding-block: 4px; }
+}
