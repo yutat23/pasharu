@@ -4,20 +4,47 @@
 @interface PasharuVideoWriter : NSObject
 @property(nonatomic, strong) AVAssetWriter *writer;
 @property(nonatomic, strong) AVAssetWriterInput *input;
+@property(nonatomic, strong) AVAssetWriterInput *audio;
+@property(nonatomic) CMAudioFormatDescriptionRef pcmFormat;
 @property(nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *adaptor;
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
 
 @implementation PasharuVideoWriter
+- (void)dealloc {
+    if (_pcmFormat) CFRelease(_pcmFormat);
+}
 @end
 
 static int32_t errorCode(NSError *error) {
     return error.code ? (int32_t)error.code : -1;
 }
 
+static int32_t addAudio(PasharuVideoWriter *video) {
+    AudioStreamBasicDescription format = {
+        .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+        .mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4,
+        .mChannelsPerFrame = 2, .mBitsPerChannel = 16
+    };
+    CMAudioFormatDescriptionRef description = NULL;
+    OSStatus status = CMAudioFormatDescriptionCreate(NULL, &format, 0, NULL, 0, NULL, NULL, &description);
+    if (status) return status;
+    video.pcmFormat = description;
+    video.audio = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
+        outputSettings:@{AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+                         AVNumberOfChannelsKey: @2, AVSampleRateKey: @48000,
+                         AVEncoderBitRateKey: @128000}
+        sourceFormatHint:description];
+    video.audio.expectsMediaDataInRealTime = YES;
+    if (![video.writer canAddInput:video.audio]) return -8;
+    [video.writer addInput:video.audio];
+    return 0;
+}
+
 int32_t pasharu_video_open(const uint16_t *path, uint32_t length, uint32_t width,
-                           uint32_t height, uint32_t fps, uint32_t bitrate, void **out) {
+                           uint32_t height, uint32_t fps, uint32_t bitrate, int32_t audio, void **out) {
     @autoreleasepool {
         @try {
             NSString *name = [[NSString alloc] initWithCharacters:path length:length];
@@ -56,12 +83,53 @@ int32_t pasharu_video_open(const uint16_t *path, uint32_t length, uint32_t width
                 }];
             if (![video.writer canAddInput:video.input]) return -2;
             [video.writer addInput:video.input];
+            if (audio) {
+                int32_t result = addAudio(video);
+                if (result) return result;
+            }
             if (![video.writer startWriting]) return errorCode(video.writer.error);
             [video.writer startSessionAtSourceTime:kCMTimeZero];
             *out = (__bridge_retained void *)video;
             return 0;
         } @catch (NSException *exception) {
             return -3;
+        }
+    }
+}
+
+// エンコーダが遅れたときも無限にバッファを積まない。
+static int32_t waitForInput(AVAssetWriter *writer, AVAssetWriterInput *input) {
+    for (int i = 0; !input.readyForMoreMediaData; ++i) {
+        if (i >= 400 || writer.status != AVAssetWriterStatusWriting) return errorCode(writer.error);
+        [NSThread sleepForTimeInterval:0.005];
+    }
+    return 0;
+}
+
+int32_t pasharu_audio_write(void *handle, const int16_t *pcm, int64_t position, uint32_t frames) {
+    @autoreleasepool {
+        PasharuVideoWriter *video = (__bridge PasharuVideoWriter *)handle;
+        CMBlockBufferRef buffer = NULL;
+        CMSampleBufferRef sample = NULL;
+        @try {
+            if (!video.audio || !frames || frames > 48000) return -9;
+            int32_t result = waitForInput(video.writer, video.audio);
+            if (result) return result;
+            size_t bytes = frames * 4;
+            OSStatus status = CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL,
+                                                                  0, bytes, 0, &buffer);
+            if (status) return status;
+            status = CMBlockBufferReplaceDataBytes(pcm, buffer, 0, bytes);
+            if (status) return status;
+            status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, buffer, video.pcmFormat,
+                frames, CMTimeMake(position, 48000), NULL, &sample);
+            if (status) return status;
+            return [video.audio appendSampleBuffer:sample] ? 0 : errorCode(video.writer.error);
+        } @catch (NSException *exception) {
+            return -10;
+        } @finally {
+            if (sample) CFRelease(sample);
+            if (buffer) CFRelease(buffer);
         }
     }
 }
@@ -73,13 +141,8 @@ int32_t pasharu_video_write(void *handle, const uint8_t *rgba, int64_t pts, int6
         CMVideoFormatDescriptionRef format = NULL;
         CMSampleBufferRef sample = NULL;
         @try {
-            // エンコーダが遅れたときも無限にバッファを積まない。
-            for (int i = 0; !video.input.readyForMoreMediaData; ++i) {
-                if (i >= 400 || video.writer.status != AVAssetWriterStatusWriting) {
-                    return errorCode(video.writer.error);
-                }
-                [NSThread sleepForTimeInterval:0.005];
-            }
+            int32_t result = waitForInput(video.writer, video.input);
+            if (result) return result;
             CVPixelBufferPoolRef pool = video.adaptor.pixelBufferPool;
             if (!pool) return -4;
             CVReturn rc = CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pixels);
@@ -126,6 +189,7 @@ int32_t pasharu_video_finish(void *handle, int64_t end) {
             PasharuVideoWriter *video = (__bridge PasharuVideoWriter *)handle;
             [video.writer endSessionAtSourceTime:CMTimeMake(end, 10000000)];
             [video.input markAsFinished];
+            [video.audio markAsFinished];
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             [video.writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
             if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC))) {

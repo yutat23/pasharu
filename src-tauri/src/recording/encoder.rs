@@ -1,4 +1,4 @@
-//! OS 標準の H.264 エンコーダ。生成から破棄まで同じスレッド上で扱う。
+//! OS 標準の H.264 / AAC エンコーダ。生成から破棄まで同じスレッド上で扱う。
 
 use crate::Result;
 use std::{ffi::c_void, path::Path, ptr::NonNull, time::Duration};
@@ -12,9 +12,11 @@ extern "C" {
         height: u32,
         fps: u32,
         bitrate: u32,
+        audio: i32,
         out: *mut *mut c_void,
     ) -> i32;
     fn pasharu_video_write(handle: *mut c_void, rgba: *const u8, pts: i64, duration: i64) -> i32;
+    fn pasharu_audio_write(handle: *mut c_void, pcm: *const i16, position: i64, frames: u32) -> i32;
     fn pasharu_video_finish(handle: *mut c_void, end: i64) -> i32;
     fn pasharu_video_close(handle: *mut c_void);
     #[cfg(windows)]
@@ -29,6 +31,7 @@ pub struct Encoder {
     handle: NonNull<c_void>,
     bytes: usize,
     pts: i64,
+    audio_position: Option<i64>,
     #[cfg(windows)]
     interval: Duration,
 }
@@ -44,6 +47,10 @@ fn check(code: i32, operation: &str) -> Result<()> {
 
 impl Encoder {
     pub fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
+        Self::open_tracks(path, width, height, fps, false)
+    }
+
+    pub fn open_tracks(path: &Path, width: u32, height: u32, fps: u32, audio: bool) -> Result<Self> {
         if ![width, height]
             .iter()
             .all(|n| (64..=4096).contains(n) && n.is_multiple_of(2))
@@ -61,13 +68,24 @@ impl Encoder {
         let bitrate = (width * height * fps / 8).clamp(500_000, 12_000_000);
         let mut raw = std::ptr::null_mut();
         // path は終端の 0 を含み、呼び出し中は生存する。成功時だけ所有権を受け取る。
-        let code =
-            unsafe { pasharu_video_open(path.as_ptr(), length, width, height, fps, bitrate, &mut raw) };
+        let code = unsafe {
+            pasharu_video_open(
+                path.as_ptr(),
+                length,
+                width,
+                height,
+                fps,
+                bitrate,
+                i32::from(audio),
+                &mut raw,
+            )
+        };
         check(code, "作成")?;
         Ok(Self {
             handle: NonNull::new(raw).ok_or("録画を開始できませんでした")?,
             bytes: width as usize * height as usize * 4,
             pts: 0,
+            audio_position: audio.then_some(0),
             #[cfg(windows)]
             interval: Duration::from_secs_f64(1. / f64::from(fps)),
         })
@@ -120,9 +138,31 @@ impl Encoder {
         Ok(())
     }
 
+    /// 1 回分の長さを丸めて足すと長い録画でずれるため、先頭からの正確な位置を渡す。
+    pub fn write_audio(&mut self, pcm: &[[i16; 2]]) -> Result<()> {
+        let pos = self.audio_position.as_mut().ok_or("音声トラックがありません")?;
+        if pcm.is_empty() || pcm.len() > 48_000 {
+            return Err("音声の長さが不正です".into());
+        }
+        // 左右を含めた領域は呼び出し中生存し、戻るまでにネイティブ側でコピーされる。
+        let code =
+            unsafe { pasharu_audio_write(self.handle.as_ptr(), pcm.as_ptr().cast(), *pos, pcm.len() as u32) };
+        if code != 0 {
+            return Err(format!("音声を書き込めませんでした（{code:#010X}）").into());
+        }
+        *pos += pcm.len() as i64;
+        Ok(())
+    }
+
     pub fn finish(self) -> Result<()> {
         if self.pts == 0 {
             return Err("録画できるフレームがありませんでした".into());
+        }
+        if let Some(frames) = self.audio_position {
+            let expected = self.pts * 48_000 / 10_000_000;
+            if frames == 0 || frames.abs_diff(expected) > 1 {
+                return Err("音声と映像の長さが一致しません".into());
+            }
         }
         check(
             unsafe { pasharu_video_finish(self.handle.as_ptr(), self.pts) },
@@ -167,6 +207,50 @@ mod tests {
         assert!(Encoder::open(path, 321, 240, 30).is_err());
         assert!(Encoder::open(path, 0, 240, 30).is_err());
         assert!(Encoder::open(path, 320, 240, 60).is_err());
+    }
+
+    #[test]
+    #[ignore = "OS の H.264 / AAC エンコーダを使う結合テスト"]
+    fn 音声を選んだ場合だけ映像と同じ長さの音声トラックを作る() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let pixels = vec![0; 320 * 180 * 4];
+        let silence = [[0; 2]; 960];
+        for audio in [false, true] {
+            let path = dir.path().join(format!("{audio}.mp4"));
+            let mut encoder = Encoder::open_tracks(&path, 320, 180, 30, audio)?;
+            assert!(encoder.write_audio(&[]).is_err());
+            if !audio {
+                assert!(encoder.write_audio(&silence).is_err());
+            }
+            for i in 1..=100 {
+                if [2, 48, 50, 100].contains(&i) {
+                    encoder.write(&pixels, Duration::from_millis(i * 20))?;
+                }
+                if audio {
+                    encoder.write_audio(&silence)?;
+                }
+            }
+            encoder.finish()?;
+            let bytes = std::fs::read(&path)?;
+            assert!(bytes.windows(4).any(|s| s == b"avc1"));
+            assert_eq!(bytes.windows(4).any(|s| s == b"mp4a"), audio);
+            use crate::recording::reader::AudioReader;
+            if audio {
+                for start in [0, 42_474, 94_330] {
+                    let mut reader = AudioReader::open(&path, start)?;
+                    let mut pcm = vec![[42; 2]; (96_000 - start) as usize];
+                    reader.read(start, &mut pcm)?;
+                    assert!(pcm.iter().flatten().all(|s| s.unsigned_abs() <= 2));
+                }
+                if let Some(dest) = std::env::var_os("PASHARU_TEST_AV") {
+                    let mut file = std::fs::File::create_new(dest)?;
+                    std::io::copy(&mut std::fs::File::open(path)?, &mut file)?;
+                }
+            } else {
+                assert!(AudioReader::open(&path, 0).is_err());
+            }
+        }
+        Ok(())
     }
 
     #[test]

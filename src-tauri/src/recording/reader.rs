@@ -15,6 +15,26 @@ extern "C" {
     ) -> i32;
     fn pasharu_reader_next(handle: *mut c_void, rgba: *mut u8, bytes: u32, pts: *mut i64) -> i32;
     fn pasharu_reader_close(handle: *mut c_void);
+    fn pasharu_pcm_open(path: *const u16, length: u32, seek: i64, out: *mut *mut c_void) -> i32;
+    fn pasharu_pcm_next(
+        handle: *mut c_void,
+        pcm: *mut i16,
+        capacity: u32,
+        position: *mut i64,
+        frames: *mut u32,
+    ) -> i32;
+    fn pasharu_pcm_close(handle: *mut c_void);
+}
+
+fn terminated(path: &Path) -> Result<(Vec<u16>, u32)> {
+    let mut path: Vec<u16> = path
+        .to_str()
+        .ok_or("録画ファイルの場所を確認できません")?
+        .encode_utf16()
+        .collect();
+    let length = u32::try_from(path.len())?;
+    path.push(0);
+    Ok((path, length))
 }
 
 pub struct Reader {
@@ -28,13 +48,7 @@ impl Reader {
         if !(64..=1920).contains(&w) || !(64..=1920).contains(&h) || w.min(h) > 1080 {
             return Err("録画の大きさが不正です".into());
         }
-        let mut path: Vec<u16> = path
-            .to_str()
-            .ok_or("録画ファイルの場所を確認できません")?
-            .encode_utf16()
-            .collect();
-        let length = u32::try_from(path.len())?;
-        path.push(0);
+        let (path, length) = terminated(path)?;
         let seek = i64::try_from(seek.as_nanos() / 100)?;
         let mut raw = std::ptr::null_mut();
         // 終端の 0 を含むパスは呼び出し中生存する。成功したときだけハンドルを受け取る。
@@ -78,6 +92,101 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         unsafe { pasharu_reader_close(self.handle.as_ptr()) };
+    }
+}
+
+/// AAC のパケット境界と編集位置が異なる場合も、指定したサンプルから順に取り出す。
+pub struct AudioReader {
+    handle: NonNull<c_void>,
+    pcm: Vec<[i16; 2]>,
+    first: i64,
+    count: usize,
+    end: bool,
+}
+
+impl AudioReader {
+    pub fn open(path: &Path, start: i64) -> Result<Self> {
+        let (path, length) = terminated(path)?;
+        let mut raw = std::ptr::null_mut();
+        // 直前のパケットから復号できるよう、開始点の 1/4 秒前を指定する。
+        let seek = start.saturating_sub(12_000).max(0);
+        let code = unsafe { pasharu_pcm_open(path.as_ptr(), length, seek, &mut raw) };
+        if code != 0 {
+            return Err(format!("録画の音声を開けませんでした（{code:#010X}）").into());
+        }
+        Ok(Self {
+            handle: NonNull::new(raw).ok_or("音声の読み込みを開始できませんでした")?,
+            pcm: vec![[0; 2]; 16_384],
+            first: 0,
+            count: 0,
+            end: false,
+        })
+    }
+
+    fn next(&mut self) -> Result<()> {
+        let (mut position, mut frames) = (0, 0);
+        // ネイティブ側も左右の組数で容量を検査し、この呼び出し中にコピーを完了する。
+        let code = unsafe {
+            pasharu_pcm_next(
+                self.handle.as_ptr(),
+                self.pcm.as_mut_ptr().cast(),
+                self.pcm.len() as u32,
+                &mut position,
+                &mut frames,
+            )
+        };
+        match code {
+            0 if frames > 0 && frames as usize <= self.pcm.len() => {
+                if (self.count > 0 && position <= self.first) || position > i64::MAX - i64::from(frames) {
+                    return Err("録画の音声の時刻が不正です".into());
+                }
+                self.first = position;
+                self.count = frames as usize;
+            }
+            1 => self.end = true,
+            _ => return Err(format!("録画の音声を読み込めませんでした（{code:#010X}）").into()),
+        }
+        Ok(())
+    }
+
+    pub fn read(&mut self, mut start: i64, mut output: &mut [[i16; 2]]) -> Result<()> {
+        while !output.is_empty() {
+            let end = self.first + self.count as i64;
+            if self.end || start < self.first {
+                // OS の丸めや AAC の末尾の端数だけを無音で補う。欠落したトラックは黙って捨てない。
+                let gap = if self.end {
+                    start + output.len() as i64 - end
+                } else {
+                    self.first - start
+                };
+                if self.count == 0 || gap > 4_800 {
+                    return Err("指定した区間に音声がありません".into());
+                }
+                let len = if self.end {
+                    output.len()
+                } else {
+                    output.len().min(gap as usize)
+                };
+                output[..len].fill([0; 2]);
+                output = &mut output[len..];
+                start += len as i64;
+            } else if end <= start {
+                self.next()?;
+            } else {
+                let offset = (start - self.first) as usize;
+                let len = output.len().min(self.count - offset);
+                output[..len].copy_from_slice(&self.pcm[offset..offset + len]);
+                output = &mut output[len..];
+                start += len as i64;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for AudioReader {
+    fn drop(&mut self) {
+        unsafe { pasharu_pcm_close(self.handle.as_ptr()) };
     }
 }
 

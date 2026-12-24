@@ -1,9 +1,18 @@
 #import <AVFoundation/AVFoundation.h>
 #import "reader.h"
 
-@interface PasharuVideoReader : NSObject
+@interface PasharuTrackReader : NSObject
 @property(nonatomic, strong) AVAssetReader *reader;
 @property(nonatomic, strong) AVAssetReaderTrackOutput *output;
+@end
+
+@implementation PasharuTrackReader
+- (void)dealloc {
+    if (_reader.status == AVAssetReaderStatusReading) [_reader cancelReading];
+}
+@end
+
+@interface PasharuVideoReader : PasharuTrackReader
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
@@ -15,6 +24,20 @@ static int32_t failure(NSError *error) {
     return error.code < 0 ? (int32_t)error.code : -1;
 }
 
+static int32_t startReading(PasharuTrackReader *input, AVAsset *asset, AVAssetTrack *track,
+                             NSDictionary *settings, CMTime seek) {
+    NSError *error = nil;
+    input.reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
+    if (!input.reader) return failure(error);
+    input.output = [[AVAssetReaderTrackOutput alloc] initWithTrack:track outputSettings:settings];
+    input.output.alwaysCopiesSampleData = NO;
+    if (![input.reader canAddOutput:input.output]) return -3;
+    [input.reader addOutput:input.output];
+    if (seek.value > 0) input.reader.timeRange = CMTimeRangeMake(seek, kCMTimePositiveInfinity);
+    if (![input.reader startReading]) return failure(input.reader.error);
+    return 0;
+}
+
 int32_t pasharu_reader_open(const uint16_t *path, uint32_t length, uint32_t width,
                             uint32_t height, int64_t seek, void **out) {
     @autoreleasepool {
@@ -24,22 +47,13 @@ int32_t pasharu_reader_open(const uint16_t *path, uint32_t length, uint32_t widt
                 options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
             AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
             if (!track || track.naturalSize.width != width || track.naturalSize.height != height) return -2;
-            NSError *error = nil;
             PasharuVideoReader *video = [PasharuVideoReader new];
             video.width = width;
             video.height = height;
-            video.reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
-            if (!video.reader) return failure(error);
-            video.output = [[AVAssetReaderTrackOutput alloc] initWithTrack:track outputSettings:@{
+            int32_t result = startReading(video, asset, track, @{
                 (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
-            }];
-            video.output.alwaysCopiesSampleData = NO;
-            if (![video.reader canAddOutput:video.output]) return -3;
-            [video.reader addOutput:video.output];
-            if (seek > 0) {
-                video.reader.timeRange = CMTimeRangeMake(CMTimeMake(seek, 10000000), kCMTimePositiveInfinity);
-            }
-            if (![video.reader startReading]) return failure(video.reader.error);
+            }, CMTimeMake(seek, 10000000));
+            if (result) return result;
             *out = (__bridge_retained void *)video;
             return 0;
         } @catch (NSException *exception) {
@@ -91,7 +105,60 @@ int32_t pasharu_reader_next(void *handle, uint8_t *rgba, uint32_t bytes, int64_t
 
 void pasharu_reader_close(void *handle) {
     @autoreleasepool {
-        PasharuVideoReader *video = (__bridge_transfer PasharuVideoReader *)handle;
-        if (video.reader.status == AVAssetReaderStatusReading) [video.reader cancelReading];
+        (void)(__bridge_transfer PasharuTrackReader *)handle;
     }
+}
+
+int32_t pasharu_pcm_open(const uint16_t *path, uint32_t length, int64_t seek, void **out) {
+    @autoreleasepool {
+        @try {
+            NSString *name = [[NSString alloc] initWithCharacters:path length:length];
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:name]
+                options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
+            AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+            if (!track) return -2;
+            PasharuTrackReader *audio = [PasharuTrackReader new];
+            int32_t result = startReading(audio, asset, track, @{
+                AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @16,
+                AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO,
+                AVLinearPCMIsNonInterleaved: @NO
+            }, CMTimeMake(seek, 48000));
+            if (result) return result;
+            *out = (__bridge_retained void *)audio;
+            return 0;
+        } @catch (NSException *exception) {
+            return -4;
+        }
+    }
+}
+
+int32_t pasharu_pcm_next(void *handle, int16_t *pcm, uint32_t capacity, int64_t *position, uint32_t *frames) {
+    @autoreleasepool {
+        PasharuTrackReader *audio = (__bridge PasharuTrackReader *)handle;
+        CMSampleBufferRef sample = NULL;
+        @try {
+            sample = [audio.output copyNextSampleBuffer];
+            if (!sample) return audio.reader.status == AVAssetReaderStatusCompleted ? 1 : failure(audio.reader.error);
+            CMTime time = CMSampleBufferGetPresentationTimeStamp(sample);
+            const AudioStreamBasicDescription *format =
+                CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
+            CMItemCount count = CMSampleBufferGetNumSamples(sample);
+            if (!CMTIME_IS_NUMERIC(time) || !format || format->mSampleRate != 48000 ||
+                format->mChannelsPerFrame != 2 || format->mBytesPerFrame != 4 ||
+                format->mBitsPerChannel != 16 || count <= 0 || count > capacity) return -5;
+            CMBlockBufferRef buffer = CMSampleBufferGetDataBuffer(sample);
+            if (!buffer || CMBlockBufferGetDataLength(buffer) != (size_t)count * 4) return -6;
+            *position = CMTimeConvertScale(time, 48000, kCMTimeRoundingMethod_Default).value;
+            *frames = (uint32_t)count;
+            return CMBlockBufferCopyDataBytes(buffer, 0, (size_t)count * 4, pcm);
+        } @catch (NSException *exception) {
+            return -7;
+        } @finally {
+            if (sample) CFRelease(sample);
+        }
+    }
+}
+
+void pasharu_pcm_close(void *handle) {
+    pasharu_reader_close(handle);
 }

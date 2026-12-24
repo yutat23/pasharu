@@ -10,11 +10,34 @@ struct VideoWriter : MediaSession {
     decltype(&MFCreateMemoryBuffer) createBuffer = nullptr;
     decltype(&MFCreateSample) createSample = nullptr;
     ComPtr<IMFSinkWriter> sink;
-    DWORD stream = 0, width = 0, height = 0;
+    DWORD stream = 0, audio = DWORD(-1), width = 0, height = 0;
     RECT area = {};
     Pointer pointer;
 
-    HRESULT open(const wchar_t *path, DWORD fps, DWORD bitrate) {
+    HRESULT addAudio() {
+        for (bool output : {true, false}) {
+            ComPtr<IMFMediaType> type;
+            CHECK(createType(&type));
+            CHECK(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+            CHECK(type->SetGUID(MF_MT_SUBTYPE, output ? MFAudioFormat_AAC : MFAudioFormat_PCM));
+            CHECK(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2));
+            CHECK(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000));
+            CHECK(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+            if (output) {
+                CHECK(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000));
+                CHECK(type->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0));
+                CHECK(type->SetUINT32(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29));
+                CHECK(sink->AddStream(type.Get(), &audio));
+            } else {
+                CHECK(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4));
+                CHECK(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 48000 * 4));
+                CHECK(sink->SetInputMediaType(audio, type.Get(), nullptr));
+            }
+        }
+        return S_OK;
+    }
+
+    HRESULT open(const wchar_t *path, DWORD fps, DWORD bitrate, bool withAudio) {
         CHECK(initialize());
         createBuffer = reinterpret_cast<decltype(createBuffer)>(GetProcAddress(platform, "MFCreateMemoryBuffer"));
         createSample = reinterpret_cast<decltype(createSample)>(GetProcAddress(platform, "MFCreateSample"));
@@ -41,7 +64,18 @@ struct VideoWriter : MediaSession {
                 CHECK(sink->SetInputMediaType(stream, type.Get(), nullptr));
             }
         }
+        if (withAudio) CHECK(addAudio());
         return sink->BeginWriting();
+    }
+
+    HRESULT submit(DWORD index, IMFMediaBuffer *buffer, DWORD length, int64_t pts, int64_t duration) {
+        CHECK(buffer->SetCurrentLength(length));
+        ComPtr<IMFSample> sample;
+        CHECK(createSample(&sample));
+        CHECK(sample->AddBuffer(buffer));
+        CHECK(sample->SetSampleTime(pts));
+        CHECK(sample->SetSampleDuration(duration));
+        return sink->WriteSample(index, sample.Get());
     }
 };
 
@@ -79,12 +113,12 @@ int32_t pasharu_video_cursor_point(void *handle, int32_t *x, int32_t *y) {
 }
 
 int32_t pasharu_video_open(const uint16_t *path, uint32_t, uint32_t width,
-                           uint32_t height, uint32_t fps, uint32_t bitrate, void **out) {
+                           uint32_t height, uint32_t fps, uint32_t bitrate, int32_t audio, void **out) {
     std::unique_ptr<VideoWriter> video(new (std::nothrow) VideoWriter());
     if (!video) return E_OUTOFMEMORY;
     video->width = width;
     video->height = height;
-    CHECK(video->open(reinterpret_cast<const wchar_t *>(path), fps, bitrate));
+    CHECK(video->open(reinterpret_cast<const wchar_t *>(path), fps, bitrate, audio != 0));
     *out = video.release();
     return S_OK;
 }
@@ -180,13 +214,22 @@ int32_t pasharu_video_write(void *handle, const uint8_t *rgba, int64_t pts, int6
     toNV12<false>(rgba, dst, uv, video.width, video.width, video.height);
     if (video.pointer.icon) paintPointer(video, rgba, dst, uv);
     CHECK(buffer->Unlock());
-    CHECK(buffer->SetCurrentLength(length));
-    ComPtr<IMFSample> sample;
-    CHECK(video.createSample(&sample));
-    CHECK(sample->AddBuffer(buffer.Get()));
-    CHECK(sample->SetSampleTime(pts));
-    CHECK(sample->SetSampleDuration(duration));
-    return video.sink->WriteSample(video.stream, sample.Get());
+    return video.submit(video.stream, buffer.Get(), length, pts, duration);
+}
+
+int32_t pasharu_audio_write(void *handle, const int16_t *pcm, int64_t position, uint32_t frames) {
+    auto &video = *static_cast<VideoWriter *>(handle);
+    if (video.audio == DWORD(-1) || !frames || frames > 48000) return E_INVALIDARG;
+    ComPtr<IMFMediaBuffer> buffer;
+    DWORD length = 4 * frames;
+    CHECK(video.createBuffer(length, &buffer));
+    BYTE *dst = nullptr;
+    CHECK(buffer->Lock(&dst, nullptr, nullptr));
+    memcpy(dst, pcm, length);
+    CHECK(buffer->Unlock());
+    const int64_t start = position * 10000000 / 48000;
+    const int64_t end = (position + frames) * 10000000 / 48000;
+    return video.submit(video.audio, buffer.Get(), length, start, end - start);
 }
 
 int32_t pasharu_video_finish(void *handle, int64_t) {
