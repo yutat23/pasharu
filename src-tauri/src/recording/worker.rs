@@ -11,7 +11,7 @@ use super::{
     encoder::Encoder,
     highlight::Ring,
     stream::{Source, Spec},
-    Audio, Control, Phase,
+    Audio, Command, Control, Phase,
 };
 use crate::{
     store::{self, Store},
@@ -52,11 +52,11 @@ impl Movie {
     }
 }
 
-fn instruction(commands: &Receiver<Control>) -> Option<Control> {
+fn instruction(commands: &Receiver<Command>) -> Option<Command> {
     loop {
         match commands.try_recv() {
-            Ok(control @ (Control::Stop | Control::Pause)) => return Some(control),
-            Err(TryRecvError::Disconnected) => return Some(Control::Stop),
+            Ok(command @ Command(Control::Stop | Control::Pause, _)) => return Some(command),
+            Err(TryRecvError::Disconnected) => return Some(Control::Stop.now()),
             Err(TryRecvError::Empty) => return None,
             _ => {}
         }
@@ -69,14 +69,17 @@ fn segment(
     mut read: impl FnMut() -> Result<Option<RgbaImage>>,
     mut sound: Option<audio::Session<'_>>,
     pool: &FrameBufferPool,
-    commands: &Receiver<Control>,
+    commands: &Receiver<Command>,
     notify: &mut impl FnMut(Phase, u64),
 ) -> Result<Control> {
     let mut current = loop {
-        if let Some(control) = instruction(commands) {
+        if let Some(Command(control, _)) = instruction(commands) {
             return Ok(control);
         }
         if let Some(image) = read()? {
+            if let Some(Command(control, _)) = instruction(commands) {
+                return Ok(control);
+            }
             break image;
         }
     };
@@ -93,15 +96,18 @@ fn segment(
     }
     loop {
         let next = read();
-        let mut end = (base + start.elapsed()).max(movie.elapsed + Duration::from_millis(1));
+        let pending = instruction(commands);
+        let now = pending.map_or_else(Instant::now, |command| command.1);
+        let mut end =
+            (base + now.saturating_duration_since(start)).max(movie.elapsed + Duration::from_millis(1));
         // 保存する動画の長さで判定する。カウントダウンや一時停止、再開の準備は含めない。
         let control = if let Some(limit) = movie.limit.filter(|&limit| end >= limit) {
             end = limit;
             Some(Control::Stop)
         } else {
-            instruction(commands)
+            pending.map(|command| command.0)
         };
-        let audio_result = sound.as_mut().map_or(Ok(()), audio::Session::receive);
+        let mut audio_result = sound.as_mut().map_or(Ok(()), audio::Session::receive);
         let last = control.is_some() || next.is_err() || audio_result.is_err();
         // 画面が静止していても音声は毎回取り込む。映像はシーク用に最低 1 秒に 1 枚送る。
         let since = end.saturating_sub(movie.elapsed);
@@ -113,6 +119,9 @@ fn segment(
             movie.write(&mut current, end)?;
         }
         if let Some(audio) = &mut sound {
+            if last && audio_result.is_ok() {
+                audio_result = audio.drain_until(movie.elapsed);
+            }
             audio.write(&mut movie.encoder, movie.elapsed, last)?;
         }
         audio_result?;
@@ -133,11 +142,14 @@ fn segment(
 pub fn record(
     spec: Spec,
     store: &Store,
-    commands: &Receiver<Control>,
+    commands: &Receiver<Command>,
     mut notify: impl FnMut(Phase, u64),
     mut levels: impl FnMut([u8; 2]),
 ) -> Result<Option<Saved>> {
     notify(Phase::Starting, 0);
+    if instruction(commands).is_some() {
+        return Ok(None);
+    }
     #[cfg(target_os = "macos")]
     if !audio::authorize(spec.audio, commands)? {
         return Ok(None);
@@ -164,12 +176,12 @@ pub fn record(
         movie.encoder.enable_cursor(spec);
     }
     'record: loop {
-        if instruction(commands) == Some(Control::Stop) {
+        if instruction(commands).is_some() {
             break;
         }
         let pool = spec.output_pool();
         let result = audio::Session::open(spec.audio, spec.display.id, &mut levels).and_then(|sound| {
-            if instruction(commands) == Some(Control::Stop) {
+            if instruction(commands).is_some() {
                 return Ok(Control::Stop);
             }
             let mut source = Source::open(spec, pool.clone())?;
@@ -188,8 +200,8 @@ pub fn record(
                 notify(Phase::Paused, movie.elapsed.as_secs());
                 loop {
                     match commands.recv() {
-                        Ok(Control::Resume) => break,
-                        Ok(Control::Stop) | Err(_) => break 'record,
+                        Ok(Command(Control::Resume, _)) => break,
+                        Ok(Command(Control::Stop, _)) | Err(_) => break 'record,
                         _ => {}
                     }
                 }
@@ -238,12 +250,13 @@ mod tests {
     #[test]
     fn 最初の映像を待つ間も停止できる() {
         let (tx, rx) = mpsc::channel();
-        tx.send(Control::Ready).unwrap();
+        tx.send(Control::Ready.now()).unwrap();
         assert_eq!(instruction(&rx), None);
-        tx.send(Control::Stop).unwrap();
-        assert_eq!(instruction(&rx), Some(Control::Stop));
+        let stop = Control::Stop.now();
+        tx.send(stop).unwrap();
+        assert_eq!(instruction(&rx), Some(stop));
         drop(tx);
-        assert_eq!(instruction(&rx), Some(Control::Stop));
+        assert!(matches!(instruction(&rx), Some(Command(Control::Stop, _))));
     }
 
     #[test]
@@ -273,7 +286,7 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(80));
                 if i == 0 {
-                    tx.send(Control::Pause)?;
+                    tx.send(Control::Pause.now())?;
                     Ok(None)
                 } else {
                     Err("切断".into())
@@ -294,6 +307,77 @@ mod tests {
         assert!((Duration::from_millis(80)..Duration::from_millis(300)).contains(&(times[1] - times[0])));
         movie.encoder.finish()?;
         assert!(path.metadata()?.len() > 100);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "OS の AAC で停止操作の前後に遅れて届いた音声を検証する"]
+    fn 操作の直前までの音を残し画面の取得待ちに入った音を除く() -> Result<()> {
+        use crate::recording::reader::AudioReader;
+        use std::{cell::Cell, rc::Rc};
+
+        struct LatePacket(Rc<Cell<Option<i64>>>, bool);
+        impl audio::Input for LatePacket {
+            fn next(&mut self, pcm: &mut [[i16; 2]]) -> Result<Option<(i64, usize)>> {
+                let Some(stop) = self.0.get() else { return Ok(None) };
+                // 停止の処理を始めた時点では未着で、最終フレームを圧縮してから届く。
+                if !std::mem::replace(&mut self.1, true) {
+                    return Ok(None);
+                }
+                self.0.set(None);
+                pcm[..4800].fill([0; 2]);
+                pcm[960] = [30_000, 0]; // 30 ms 前
+                pcm[3840] = [0, 30_000]; // 30 ms 後
+                Ok(Some((stop - 2400, 4800)))
+            }
+        }
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("stop.mp4");
+        let mut movie = Movie {
+            encoder: Encoder::open_tracks(&path, 320, 180, 15, true)?,
+            ring: None,
+            elapsed: Duration::ZERO,
+            limit: None,
+            preview: None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let stop = Rc::new(Cell::new(None));
+        let mut ignore = |_| {};
+        let packet = Box::new(LatePacket(stop.clone(), false));
+        let session = audio::Session::new([Some(packet), None], &mut ignore);
+        let mut first = true;
+        let mut requested = None;
+        let read = || {
+            if std::mem::take(&mut first) {
+                return Ok(Some(RgbaImage::new(320, 180)));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let action = Control::Stop.now();
+            stop.set(Some(audio::clock()));
+            requested = Some(action.1);
+            tx.send(action)?;
+            std::thread::sleep(Duration::from_millis(70));
+            Ok(None)
+        };
+        let before = Instant::now();
+        let result = segment(
+            &mut movie,
+            read,
+            Some(session),
+            &FrameBufferPool::new(0),
+            &rx,
+            &mut |_, _| {},
+        )?;
+        assert_eq!(result, Control::Stop);
+        assert!(movie.elapsed <= requested.unwrap().duration_since(before));
+        movie.encoder.finish()?;
+        let mut reader = AudioReader::open(&path, 0)?;
+        let end = audio::frames(movie.elapsed);
+        let mut tail = vec![[0; 2]; 2880];
+        reader.read(end - 2880, &mut tail)?;
+        assert!(tail[1200..1680].iter().any(|v| v[0].unsigned_abs() > 1_000));
+        assert!(tail.iter().all(|v| v[1].unsigned_abs() < 500));
         Ok(())
     }
 
@@ -333,13 +417,13 @@ mod tests {
             |phase, seconds| {
                 println!("{phase:?}: {seconds} at {:?}", started.elapsed());
                 match phase {
-                    Phase::Recording if !paused && seconds >= 1 => tx.send(Control::Pause).unwrap(),
+                    Phase::Recording if !paused && seconds >= 1 => tx.send(Control::Pause.now()).unwrap(),
                     Phase::Paused => {
                         paused = true;
                         std::thread::sleep(Duration::from_millis(450));
-                        tx.send(Control::Resume).unwrap();
+                        tx.send(Control::Resume.now()).unwrap();
                     }
-                    Phase::Recording if seconds >= 3 => tx.send(Control::Stop).unwrap(),
+                    Phase::Recording if seconds >= 3 => tx.send(Control::Stop.now()).unwrap(),
                     _ => {}
                 }
             },

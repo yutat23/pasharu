@@ -57,8 +57,13 @@ fn failure(source: Audio, code: i32) -> Error {
     }
 }
 
+pub(super) fn clock() -> i64 {
+    unsafe { pasharu_input_clock() }
+}
+
 #[cfg(target_os = "macos")]
-pub fn authorize(mode: Audio, commands: &std::sync::mpsc::Receiver<super::Control>) -> Result<bool> {
+pub fn authorize(mode: Audio, commands: &std::sync::mpsc::Receiver<super::Command>) -> Result<bool> {
+    use super::{Command, Control};
     use std::sync::mpsc::RecvTimeoutError;
     if !matches!(mode, Audio::Microphone | Audio::Both) {
         return Ok(true);
@@ -72,7 +77,7 @@ pub fn authorize(mode: Audio, commands: &std::sync::mpsc::Receiver<super::Contro
             code => return Err(failure(Audio::Microphone, code)),
         }
         match commands.recv_timeout(Duration::from_millis(100)) {
-            Ok(super::Control::Stop) | Err(RecvTimeoutError::Disconnected) => return Ok(false),
+            Ok(Command(Control::Stop, _)) | Err(RecvTimeoutError::Disconnected) => return Ok(false),
             _ => {}
         }
     }
@@ -98,7 +103,7 @@ impl Device {
     }
 }
 
-trait Input {
+pub(super) trait Input {
     fn next(&mut self, pcm: &mut [Frame]) -> Result<Option<(i64, usize)>>;
 }
 
@@ -207,7 +212,7 @@ impl<'a> Session<'a> {
         Ok(Some(Self::new(inputs, report)))
     }
 
-    fn new(inputs: Inputs, report: &'a mut dyn FnMut([u8; 2])) -> Self {
+    pub(super) fn new(inputs: Inputs, report: &'a mut dyn FnMut([u8; 2])) -> Self {
         Self {
             inputs,
             tracks: Default::default(),
@@ -223,7 +228,7 @@ impl<'a> Session<'a> {
     /// 初回も再開時も、最初の画面が届いた時刻より前の音を含めない。
     pub fn begin(&mut self, base: Duration) {
         self.cursor = frames(base);
-        self.origin = unsafe { pasharu_input_clock() } - self.cursor;
+        self.origin = clock() - self.cursor;
         self.last_mic = Instant::now();
         self.last_report = self.last_mic;
     }
@@ -247,6 +252,26 @@ impl<'a> Session<'a> {
         if self.last_report.elapsed() >= Duration::from_millis(125) {
             (self.report)([self.tracks[0].level(), self.tracks[1].level()]);
             self.last_report = Instant::now();
+        }
+        Ok(())
+    }
+
+    /// 末尾を含むパケットは停止操作より遅れて届くことがある。
+    /// 再生が止まった出力機器を待ち続けず、保存は write で停止時刻までに限る。
+    pub fn drain_until(&mut self, until: Duration) -> Result<()> {
+        let end = frames(until);
+        let deadline = Instant::now() + Duration::from_millis(80);
+        while self
+            .inputs
+            .iter()
+            .zip(&self.tracks)
+            .any(|(input, track)| input.is_some() && self.cursor + (track.data.len() as i64) < end)
+        {
+            self.receive()?;
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(3));
         }
         Ok(())
     }

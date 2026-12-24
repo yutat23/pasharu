@@ -19,7 +19,7 @@ mod worker;
 
 use serde::{Deserialize, Serialize};
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
@@ -97,9 +97,19 @@ pub enum Control {
     Stop,
 }
 
+/// 画面の取得や圧縮を待っている途中でも、操作を受け付けた時点で音声と映像を区切る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Command(Control, Instant);
+
+impl Control {
+    fn now(self) -> Command {
+        Command(self, Instant::now())
+    }
+}
+
 struct Active {
     state: Status,
-    sender: mpsc::Sender<Control>,
+    sender: mpsc::Sender<Command>,
     quit: bool,
 }
 
@@ -117,7 +127,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    fn reserve(&self, id: u64, options: Options) -> Result<mpsc::Receiver<Control>> {
+    fn reserve(&self, id: u64, options: Options) -> Result<mpsc::Receiver<Command>> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.export.is_some() || inner.leaving {
             return Err("書き出しや終了処理が進行中です".into());
@@ -172,7 +182,7 @@ impl Recorder {
             Control::Stop => active.state.phase != Phase::Saving,
         };
         if valid {
-            let _ = active.sender.send(control);
+            let _ = active.sender.send(control.now());
         }
         true
     }
@@ -186,7 +196,7 @@ impl Recorder {
         }
         if let Some(active) = &mut inner.active {
             active.quit = true;
-            let _ = active.sender.send(Control::Stop);
+            let _ = active.sender.send(Control::Stop.now());
             return false;
         }
         !std::mem::replace(&mut inner.leaving, true)
@@ -235,9 +245,9 @@ fn pause_menu(app: &AppHandle, phase: Phase) {
 }
 
 /// 操作パネルが開けなければ、画面取得は開始しない。
-fn countdown(commands: &mpsc::Receiver<Control>, mut notify: impl FnMut(Phase, u64)) -> Result<bool> {
+fn countdown(commands: &mpsc::Receiver<Command>, mut notify: impl FnMut(Phase, u64)) -> Result<bool> {
     match commands.recv_timeout(Duration::from_secs(10)) {
-        Ok(Control::Ready) => {}
+        Ok(Command(Control::Ready, _)) => {}
         Ok(_) => return Ok(false),
         Err(_) => return Err("録画の操作パネルを開けませんでした".into()),
     }
@@ -402,7 +412,7 @@ mod tests {
                 Phase::Paused => Some(Control::Resume),
                 _ => None,
             };
-            assert_eq!(rx.try_recv().ok(), expected);
+            assert_eq!(rx.try_recv().ok().map(|v| v.0), expected);
         }
     }
 
@@ -417,7 +427,7 @@ mod tests {
         assert_eq!(recorder.current().unwrap().id, 7);
         assert!(rx.try_recv().is_err());
         assert!(!recorder.request_quit());
-        assert_eq!(rx.recv().unwrap(), Control::Stop);
+        assert_eq!(rx.recv().unwrap().0, Control::Stop);
         assert!(recorder.clear(7));
         assert!(recorder.request_quit());
         assert!(recorder.reserve(9, Options::default()).is_err());
