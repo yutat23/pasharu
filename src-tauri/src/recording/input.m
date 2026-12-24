@@ -32,8 +32,10 @@ int32_t pasharu_mic_permission(int32_t request) {
 // ScreenCaptureKit は通常チャンネル別の float、マイクは 16 ビットのモノラル。
 // 機器のバッファはコールバックから戻る前に解放する。
 static NSData *copyPCM(CMSampleBufferRef sample) {
+    CMFormatDescriptionRef description = CMSampleBufferGetFormatDescription(sample);
+    if (!description || CMFormatDescriptionGetMediaType(description) != kCMMediaType_Audio) return nil;
     const AudioStreamBasicDescription *format =
-        CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
+        CMAudioFormatDescriptionGetStreamBasicDescription(description);
     CMItemCount count = CMSampleBufferGetNumSamples(sample);
     if (!format || format->mFormatID != kAudioFormatLinearPCM || format->mSampleRate != 48000 ||
         (format->mFormatFlags & kAudioFormatFlagIsBigEndian) ||
@@ -49,13 +51,16 @@ static NSData *copyPCM(CMSampleBufferRef sample) {
 
     struct { AudioBufferList list; AudioBuffer extra; } buffers = {};
     AudioBufferList *list = &buffers.list;
+    // 1 バッファのときに 2 個分のサイズを渡すと、モノラルでも ArrayTooSmall になる環境がある。
+    UInt32 planes = separate ? channels : 1;
+    size_t listSize = planes == 2 ? sizeof(buffers) : sizeof(AudioBufferList);
     CMBlockBufferRef retained = NULL;
     OSStatus status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-        sample, NULL, list, sizeof(buffers), NULL, NULL,
+        sample, NULL, list, listSize, NULL, NULL,
         kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, &retained);
     if (status) return nil;
     @try {
-        if (list->mNumberBuffers != (separate ? channels : 1)) return nil;
+        if (list->mNumberBuffers != planes) return nil;
         NSMutableData *data = [NSMutableData dataWithLength:(size_t)count * 4];
         int16_t *out = data.mutableBytes;
         for (UInt32 c = 0; c < 2; ++c) {
