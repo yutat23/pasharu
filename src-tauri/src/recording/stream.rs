@@ -16,6 +16,7 @@ pub struct Spec {
     pub fps: u32,
     pub cursor: bool,
     pub highlight: bool,
+    pub audio: super::Audio,
     pub limit: Option<Duration>,
 }
 
@@ -25,6 +26,7 @@ impl Spec {
             fps,
             cursor,
             highlight,
+            audio,
             max_height,
             limit_seconds,
         } = options;
@@ -66,6 +68,7 @@ impl Spec {
             fps,
             cursor,
             highlight: cursor && highlight,
+            audio,
             limit: limit_seconds.map(Duration::from_secs),
         })
     }

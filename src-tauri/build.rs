@@ -1,22 +1,30 @@
 fn main() {
     println!("cargo:rerun-if-changed=src/recording/encoder.h");
     println!("cargo:rerun-if-changed=src/recording/reader.h");
+    println!("cargo:rerun-if-changed=src/recording/input.h");
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {
+            println!("cargo:rerun-if-changed=Info.plist");
+            println!("cargo:rerun-if-changed=Entitlements.plist");
+            println!("cargo:rerun-if-changed=src/recording/input.m");
             println!("cargo:rerun-if-changed=src/recording/macos.m");
             println!("cargo:rerun-if-changed=src/recording/reader.m");
             println!("cargo:rerun-if-changed=src/ocr/macos.m");
             cc::Build::new()
                 .file("src/recording/macos.m")
                 .file("src/recording/reader.m")
+                .file("src/recording/input.m")
                 .file("src/ocr/macos.m")
                 .flags(["-fobjc-arc", "-fblocks", "-Wno-deprecated-declarations"])
                 .compile("pasharu_native");
-            for framework in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "Vision"] {
+            for framework in [
+                "Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "ScreenCaptureKit", "Vision",
+            ] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }
         Ok("windows") => {
+            println!("cargo:rerun-if-changed=src/recording/input.cpp");
             println!("cargo:rerun-if-changed=src/recording/windows.cpp");
             println!("cargo:rerun-if-changed=src/recording/mf.h");
             println!("cargo:rerun-if-changed=src/recording/reader.cpp");
@@ -24,6 +32,7 @@ fn main() {
                 .cpp(true)
                 .file("src/recording/windows.cpp")
                 .file("src/recording/reader.cpp")
+                .file("src/recording/input.cpp")
                 .flag_if_supported("/utf-8")
                 .compile("pasharu_video");
             println!("cargo:rustc-link-lib=mfuuid");

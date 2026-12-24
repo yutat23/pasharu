@@ -99,7 +99,7 @@ pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<Option<i64>> 
 }
 
 pub enum Controls {
-    Recorder(Region),
+    Recorder(Region, crate::recording::Audio),
     Scroll(Region),
     Countdown,
 }
@@ -136,7 +136,10 @@ fn panel_position(
 /// 撮影中だけ表示する操作パネル。ほかのアプリの操作を妨げない。
 pub fn open_controls(app: &AppHandle, id: u64, display: Display, controls: Controls) -> Result<()> {
     let (page, title, size, region) = match controls {
-        Controls::Recorder(r) => ("recorder", "録画", (260., 48.), Some(r)),
+        Controls::Recorder(r, audio) => {
+            let width = if audio == crate::recording::Audio::None { 260. } else { 354. };
+            ("recorder", "録画", (width, 48.), Some(r))
+        }
         Controls::Scroll(r) => ("scroll", "スクロール撮影", (408., 140.), Some(r)),
         Controls::Countdown => ("countdown", "撮影タイマー", (222., 48.), None),
     };

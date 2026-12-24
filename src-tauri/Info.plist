@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>録画でマイクを選んだときに、声や周囲の音を映像と一緒に保存します。</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>録画でPCの音を選んだときに、Macで再生中の音を映像と一緒に保存します。</string>
+</dict>
+</plist>

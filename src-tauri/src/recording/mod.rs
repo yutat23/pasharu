@@ -3,6 +3,8 @@
 pub mod clip;
 pub mod export;
 #[cfg(any(target_os = "macos", windows))]
+mod audio;
+#[cfg(any(target_os = "macos", windows))]
 pub(super) mod encoder;
 #[cfg(any(target_os = "macos", windows))]
 mod highlight;
@@ -56,6 +58,7 @@ pub struct Status {
     /// カウントダウン中は残り秒数、以降は録画時間。
     pub seconds: u64,
     pub limit_seconds: Option<u64>,
+    pub audio: Audio,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -65,6 +68,8 @@ pub struct Options {
     cursor: bool,
     #[serde(default)]
     highlight: bool,
+    #[serde(default)]
+    audio: Audio,
     max_height: u32,
     limit_seconds: Option<u64>,
 }
@@ -76,6 +81,7 @@ impl Default for Options {
             fps: 30,
             cursor: true,
             highlight: false,
+            audio: Audio::None,
             max_height: 1080,
             limit_seconds: None,
         }
@@ -111,7 +117,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    fn reserve(&self, id: u64, limit_seconds: Option<u64>) -> Result<mpsc::Receiver<Control>> {
+    fn reserve(&self, id: u64, options: Options) -> Result<mpsc::Receiver<Control>> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.export.is_some() || inner.leaving {
             return Err("書き出しや終了処理が進行中です".into());
@@ -121,7 +127,8 @@ impl Recorder {
             id,
             phase: Phase::Countdown,
             seconds: 3,
-            limit_seconds,
+            limit_seconds: options.limit_seconds,
+            audio: options.audio,
         };
         inner.active = Some(Active {
             state,
@@ -254,10 +261,7 @@ pub fn start(
     from_library: bool,
 ) -> Result<()> {
     let spec = stream::Spec::new(display, region, options)?;
-    let commands = app
-        .state::<AppState>()
-        .recorder
-        .reserve(id, options.limit_seconds)?;
+    let commands = app.state::<AppState>().recorder.reserve(id, options)?;
     let handle = app.clone();
     let spawn = std::thread::Builder::new()
         .name("recording".into())
@@ -270,6 +274,7 @@ pub fn start(
                     phase,
                     seconds,
                     limit_seconds: options.limit_seconds,
+                    audio: options.audio,
                 };
                 let changed = lock(&state.recorder.inner).active.as_mut().is_some_and(|active| {
                     let previous = active.state.phase;
@@ -284,12 +289,14 @@ pub fn start(
             menu(app, "録画を中止");
             let _ = app.emit("status-changed", ());
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
-                windows::open_controls(app, id, display, windows::Controls::Recorder(region))?;
+                windows::open_controls(app, id, display, windows::Controls::Recorder(region, options.audio))?;
                 if !countdown(&commands, notify)? {
                     return Ok(None);
                 }
                 menu(app, "録画を停止して保存");
-                worker::record(spec, &state.store, &commands, notify)
+                worker::record(spec, &state.store, &commands, notify, |levels| {
+                    let _ = app.emit_to(label(id), "recording-levels", levels);
+                })
             }))
             .unwrap_or_else(|_| Err("録画処理が中断されました".into()));
 
@@ -346,9 +353,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 未指定なら音声なしで登録し不明な音源は拒否する() {
+        let mut json = serde_json::json!({"fps": 30, "cursor": true, "maxHeight": 1080});
+        let options: Options = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(options.audio, Audio::None);
+        for audio in [Audio::None, Audio::Microphone, Audio::System, Audio::Both] {
+            let recorder = Recorder::default();
+            json["audio"] = serde_json::to_value(audio).unwrap();
+            let options = serde_json::from_value(json.clone()).unwrap();
+            let _rx = recorder.reserve(7, options).unwrap();
+            assert_eq!(recorder.current().unwrap().audio, audio);
+        }
+        json["audio"] = serde_json::json!("invalid");
+        assert!(serde_json::from_value::<Options>(json).is_err());
+    }
+
+    #[test]
     fn 操作パネルを待つ間とカウントダウン中に取り消せる() {
         let recorder = Recorder::default();
-        let rx = recorder.reserve(1, None).unwrap();
+        let rx = recorder.reserve(1, Options::default()).unwrap();
         recorder.control(None, Control::Stop);
         assert!(!countdown(&rx, |_, _| unreachable!()).unwrap());
         recorder.control(Some(1), Control::Ready);
@@ -363,7 +386,7 @@ mod tests {
     fn 一時停止キーは録画中と一時停止中だけ操作を送る() {
         let recorder = Recorder::default();
         recorder.toggle_pause();
-        let rx = recorder.reserve(5, None).unwrap();
+        let rx = recorder.reserve(5, Options::default()).unwrap();
         for phase in [
             Phase::Countdown,
             Phase::Starting,
@@ -386,9 +409,9 @@ mod tests {
     #[test]
     fn 二重起動と古い操作を拒否し保存が済むまで終了を保留する() {
         let recorder = Recorder::default();
-        let rx = recorder.reserve(7, Some(10)).unwrap();
+        let rx = recorder.reserve(7, Options { limit_seconds: Some(10), ..Options::default() }).unwrap();
         assert_eq!(recorder.current().unwrap().limit_seconds, Some(10));
-        assert!(recorder.reserve(8, None).is_err());
+        assert!(recorder.reserve(8, Options::default()).is_err());
         assert!(recorder.before_restart().is_err());
         assert!(!recorder.control(Some(6), Control::Stop));
         assert_eq!(recorder.current().unwrap().id, 7);
@@ -397,9 +420,9 @@ mod tests {
         assert_eq!(rx.recv().unwrap(), Control::Stop);
         assert!(recorder.clear(7));
         assert!(recorder.request_quit());
-        assert!(recorder.reserve(9, None).is_err());
+        assert!(recorder.reserve(9, Options::default()).is_err());
         recorder.cancel_exit();
-        assert!(recorder.reserve(10, None).is_ok());
+        assert!(recorder.reserve(10, Options::default()).is_ok());
         assert!(recorder.current().unwrap().limit_seconds.is_none());
     }
 }

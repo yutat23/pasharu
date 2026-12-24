@@ -156,7 +156,7 @@ impl Soundtrack {
             ));
         }
         let (_, reader) = self.input.as_mut().unwrap();
-        let end = i64::try_from(until.as_nanos() * 48_000 / 1_000_000_000)?;
+        let end = super::audio::frames(until);
         let mut pcm = [[0; 2]; 2048];
         while self.cursor < end {
             if cancel.load(Ordering::Relaxed) {

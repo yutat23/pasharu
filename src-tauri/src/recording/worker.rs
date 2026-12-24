@@ -7,10 +7,11 @@ use image::RgbaImage;
 use xcap::FrameBufferPool;
 
 use super::{
+    audio,
     encoder::Encoder,
     highlight::Ring,
     stream::{Source, Spec},
-    Control, Phase,
+    Audio, Control, Phase,
 };
 use crate::{
     store::{self, Store},
@@ -66,6 +67,7 @@ fn instruction(commands: &Receiver<Control>) -> Option<Control> {
 fn segment(
     movie: &mut Movie,
     mut read: impl FnMut() -> Result<Option<RgbaImage>>,
+    mut sound: Option<audio::Session<'_>>,
     pool: &FrameBufferPool,
     commands: &Receiver<Control>,
     notify: &mut impl FnMut(Phase, u64),
@@ -79,8 +81,11 @@ fn segment(
         }
     };
     let start = Instant::now();
-    movie.sample_cursor();
     let base = movie.elapsed;
+    if let Some(audio) = &mut sound {
+        audio.begin(base);
+    }
+    movie.sample_cursor();
     let mut seconds = base.as_secs();
     notify(Phase::Recording, seconds);
     if movie.preview.is_none() {
@@ -88,37 +93,39 @@ fn segment(
     }
     loop {
         let next = read();
-        let end = (base + start.elapsed()).max(movie.elapsed + Duration::from_millis(1));
+        let mut end = (base + start.elapsed()).max(movie.elapsed + Duration::from_millis(1));
         // 保存する動画の長さで判定する。カウントダウンや一時停止、再開の準備は含めない。
-        if let Some(limit) = movie.limit.filter(|&limit| end >= limit) {
-            movie.write(&mut current, limit)?;
-            return Ok(Control::Stop);
-        }
-        if let Some(control) = instruction(commands) {
+        let control = if let Some(limit) = movie.limit.filter(|&limit| end >= limit) {
+            end = limit;
+            Some(Control::Stop)
+        } else {
+            instruction(commands)
+        };
+        let audio_result = sound.as_mut().map_or(Ok(()), audio::Session::receive);
+        let last = control.is_some() || next.is_err() || audio_result.is_err();
+        // 画面が静止していても音声は毎回取り込む。映像はシーク用に最低 1 秒に 1 枚送る。
+        let since = end.saturating_sub(movie.elapsed);
+        if last
+            || matches!(&next, Ok(Some(_)))
+            || since >= Duration::from_secs(1)
+            || movie.encoder.cursor_moved(since)
+        {
             movie.write(&mut current, end)?;
+        }
+        if let Some(audio) = &mut sound {
+            audio.write(&mut movie.encoder, movie.elapsed, last)?;
+        }
+        audio_result?;
+        if let Some(control) = control {
             return Ok(control);
         }
         if end.as_secs() != seconds {
             seconds = end.as_secs();
             notify(Phase::Recording, seconds);
         }
-        match next {
-            Ok(Some(image)) => {
-                movie.write(&mut current, end)?;
-                pool.recycle(current.into_raw());
-                current = image;
-            }
-            Ok(None) => {
-                // 画面が静止しているときは、シークのために 1 秒ごとに 1 枚だけ送る。
-                let since = end.saturating_sub(movie.elapsed);
-                if since >= Duration::from_secs(1) || movie.encoder.cursor_moved(since) {
-                    movie.write(&mut current, end)?;
-                }
-            }
-            Err(e) => {
-                movie.write(&mut current, end)?;
-                return Err(e);
-            }
+        if let Some(image) = next? {
+            pool.recycle(current.into_raw());
+            current = image;
         }
     }
 }
@@ -128,13 +135,24 @@ pub fn record(
     store: &Store,
     commands: &Receiver<Control>,
     mut notify: impl FnMut(Phase, u64),
+    mut levels: impl FnMut([u8; 2]),
 ) -> Result<Option<Saved>> {
     notify(Phase::Starting, 0);
+    #[cfg(target_os = "macos")]
+    if !audio::authorize(spec.audio, commands)? {
+        return Ok(None);
+    }
     let dir = store.recording_dir()?;
     let path = dir.path().join("recording.mp4");
     let created = chrono::Local::now();
     let mut movie = Movie {
-        encoder: Encoder::open(&path, spec.size.0, spec.size.1, spec.fps)?,
+        encoder: Encoder::open_tracks(
+            &path,
+            spec.size.0,
+            spec.size.1,
+            spec.fps,
+            spec.audio != Audio::None,
+        )?,
         ring: spec.highlight.then(|| Ring::new(spec)),
         elapsed: Duration::ZERO,
         limit: spec.limit,
@@ -150,8 +168,20 @@ pub fn record(
             break;
         }
         let pool = spec.output_pool();
-        let result = Source::open(spec, pool.clone())
-            .and_then(|mut source| segment(&mut movie, || source.next_frame(), &pool, commands, &mut notify));
+        let result = audio::Session::open(spec.audio, spec.display.id, &mut levels).and_then(|sound| {
+            if instruction(commands) == Some(Control::Stop) {
+                return Ok(Control::Stop);
+            }
+            let mut source = Source::open(spec, pool.clone())?;
+            segment(
+                &mut movie,
+                || source.next_frame(),
+                sound,
+                &pool,
+                commands,
+                &mut notify,
+            )
+        });
         drop(pool);
         match result {
             Ok(Control::Pause) => {
@@ -181,7 +211,14 @@ pub fn record(
     movie.encoder.finish()?;
     let duration = i64::try_from(movie.elapsed.as_millis())?;
     let id = store
-        .insert_video(&path, &preview, spec.size, created, duration, (spec.fps, super::Audio::None))
+        .insert_video(
+            &path,
+            &preview,
+            spec.size,
+            created,
+            duration,
+            (spec.fps, spec.audio),
+        )
         .map_err(|e| {
             // 変換は完了したので、DB への登録に失敗しても動画を捨てない。
             let _ = dir.keep();
@@ -242,7 +279,7 @@ mod tests {
                     Err("切断".into())
                 }
             };
-            let result = segment(&mut movie, read, &pool, &rx, &mut |phase, _| {
+            let result = segment(&mut movie, read, None, &pool, &rx, &mut |phase, _| {
                 assert_eq!(phase, Phase::Recording)
             });
             if i == 0 {
@@ -289,19 +326,25 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut paused = false;
         let started = Instant::now();
-        let result = record(spec, &store, &rx, |phase, seconds| {
-            println!("{phase:?}: {seconds} at {:?}", started.elapsed());
-            match phase {
-                Phase::Recording if !paused && seconds >= 1 => tx.send(Control::Pause).unwrap(),
-                Phase::Paused => {
-                    paused = true;
-                    std::thread::sleep(Duration::from_millis(450));
-                    tx.send(Control::Resume).unwrap();
+        let result = record(
+            spec,
+            &store,
+            &rx,
+            |phase, seconds| {
+                println!("{phase:?}: {seconds} at {:?}", started.elapsed());
+                match phase {
+                    Phase::Recording if !paused && seconds >= 1 => tx.send(Control::Pause).unwrap(),
+                    Phase::Paused => {
+                        paused = true;
+                        std::thread::sleep(Duration::from_millis(450));
+                        tx.send(Control::Resume).unwrap();
+                    }
+                    Phase::Recording if seconds >= 3 => tx.send(Control::Stop).unwrap(),
+                    _ => {}
                 }
-                Phase::Recording if seconds >= 3 => tx.send(Control::Stop).unwrap(),
-                _ => {}
-            }
-        })?
+            },
+            |_| unreachable!(),
+        )?
         .ok_or("録画結果がありません")?;
         if let Some(error) = result.interruption {
             return Err(error);

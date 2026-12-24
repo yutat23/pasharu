@@ -46,6 +46,7 @@ fn check(code: i32, operation: &str) -> Result<()> {
 }
 
 impl Encoder {
+    #[cfg(test)]
     pub fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
         Self::open_tracks(path, width, height, fps, false)
     }

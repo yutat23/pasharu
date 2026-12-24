@@ -60,7 +60,7 @@ mod tests {
     fn 操作を取り違えず動画の確定までアプリを終了しない() {
         let recorder = Recorder::default();
         let cancel = recorder.begin_export(17).unwrap();
-        assert!(recorder.reserve(3, None).is_err());
+        assert!(recorder.reserve(3, Default::default()).is_err());
         assert!(recorder.begin_export(19).is_err());
         assert!(recorder.before_restart().is_err());
         recorder.stop_export(16);
