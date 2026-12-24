@@ -36,7 +36,9 @@ public sealed class PasharuPattern : Form {
     static Thread thread;
     System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     int count;
+    bool signalled;
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
     protected override bool ShowWithoutActivation { get { return true; } }
     public PasharuPattern() {
         Text = ScrollTest ? "Pasharu Scroll Fixture" : "Pasharu Recording Fixture";
@@ -57,10 +59,17 @@ public sealed class PasharuPattern : Form {
         timer.Tick += delegate { count++; if (count > (ScrollTest ? 40 : 900)) Close(); else Invalidate(); };
         timer.Start();
     }
+    void SignalAfterPaint() {
+        if (signalled) return;
+        signalled = true;
+        // OnPaint still draws into a back buffer. Wait until composition has
+        // completed before allowing the test to inspect the visible pixels.
+        BeginInvoke(new Action(() => { DwmFlush(); ready.Set(); }));
+    }
     protected override void OnPaint(PaintEventArgs e) {
         if (ScrollTest) {
             e.Graphics.DrawImageUnscaled(rows, 0, -48 * count);
-            if (count >= 1) ready.Set();
+            if (count >= 1) SignalAfterPaint();
             return;
         }
         e.Graphics.Clear(Color.FromArgb(225, 35, 25));
@@ -68,7 +77,7 @@ public sealed class PasharuPattern : Form {
             e.Graphics.FillRectangle(blue, 0, ClientSize.Height / 2, ClientSize.Width, ClientSize.Height);
         }
         e.Graphics.FillRectangle(Brushes.LimeGreen, ClientSize.Width / 2 - 10 + (int)(130*Math.Sin(count / 7.0)), ClientSize.Height / 2 - 80, 20, 160);
-        if (count >= 4) ready.Set();
+        if (count >= 4) SignalAfterPaint();
     }
     public static void StartPattern() {
         thread = new Thread((ThreadStart)delegate {
