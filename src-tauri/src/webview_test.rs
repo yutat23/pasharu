@@ -75,6 +75,13 @@ const MAKE_CLIP: &str = r#"
     await wait(() => query('#trim-video:not(:disabled)'));
     query('#trim-video').click();
     await wait(() => query('#clip-startMs'));
+    const audio = query('#clip-audio');
+    if (!audio.checked || audio.parentElement.hidden || query('video').muted || !query('#clip-save').disabled)
+      throw Error('音声付き録画の初期設定が不正です');
+    audio.click();
+    if (!query('video').muted || query('#clip-save').disabled) throw Error('音声だけを外せません');
+    audio.click();
+    if (query('video').muted || !query('#clip-save').disabled) throw Error('音声を戻せません');
     for (const [selector, value] of [['#clip-startMs','1.1'], ['#clip-endMs','1.6']]) {
       const input = query(selector);
       input.value = value;
@@ -105,6 +112,7 @@ const MAKE_CLIP: &str = r#"
       input.dispatchEvent(new Event('change'));
     }
     if (!query('.clip-fields .summary').value.includes('00:00.800')) throw Error('中抜き後の長さが不正です');
+    query('#clip-audio').click();
     query('#clip-save').click();
     await wait(() => !query('#player') && document.querySelectorAll('.card em').length === 3);
     await report('clip');
@@ -119,10 +127,11 @@ fn clip(store: &store::Store) -> Result<i64> {
     let path = dir.path().join("clip.mp4");
     let preview = image::RgbaImage::from_pixel(320, 180, image::Rgba([224, 60, 10, 255]));
     let blue = image::RgbaImage::from_pixel(320, 180, image::Rgba([16, 52, 220, 255]));
-    let mut encoder = crate::recording::encoder::Encoder::open(&path, 320, 180, 30)?;
+    let mut encoder = crate::recording::encoder::Encoder::open_tracks(&path, 320, 180, 30, true)?;
     for frame in 1..=60 {
         let pixels = if frame > 30 { &blue } else { &preview };
         encoder.write(pixels.as_raw(), Duration::from_secs_f64(f64::from(frame) / 30.0))?;
+        encoder.write_audio(&[[0; 2]; 1600])?;
     }
     encoder.finish()?;
     let mut file = std::fs::OpenOptions::new().append(true).open(&path)?;
@@ -131,7 +140,7 @@ fn clip(store: &store::Store) -> Result<i64> {
     file.write_all(b"free")?;
     std::io::copy(&mut std::io::repeat(0).take(u64::from(padding - 8)), &mut file)?;
     drop(file);
-    store.insert_video(&path, &preview, (320, 180), chrono::Local::now(), 2000, 30)
+    store.insert_video(&path, &preview, (320, 180), chrono::Local::now(), 2000, (30, crate::recording::Audio::Both))
 }
 
 const EDIT: &str = r#"
@@ -677,13 +686,13 @@ pub fn run() -> Result<()> {
                         .into_iter()
                         .find(|s| s.name.ends_with("（切り出し）"))
                         .ok_or("切り出した動画がありません")?;
-                    if clip.video.as_ref().map(|v| v.duration_ms) != Some(500)
+                    if clip.video.as_ref().map(|v| (v.duration_ms, v.audio)) != Some((500, crate::recording::Audio::Both))
                         || image::open(state.store.thumb_path(clip.id))?
                             .to_rgba8()
                             .get_pixel(80, 80)[2]
                             < 150
                     {
-                        return Err("編集後の動画の長さまたは色が一致しません".into());
+                        return Err("編集後の動画の長さ、音声または色が一致しません".into());
                     }
                     if !state.store.get(recording)?.favorite || !state.store.get(clip.id)?.favorite {
                         return Err("選択した 2 件がお気に入りに追加されませんでした".into());
@@ -694,10 +703,10 @@ pub fn run() -> Result<()> {
                         .into_iter()
                         .find(|s| s.video.is_some() && s.name.ends_with("（中抜き）"))
                         .ok_or("中抜きした動画がありません")?;
-                    if joined.video.as_ref().map(|v| v.duration_ms) != Some(800) {
-                        return Err("中抜き後の録画時間が一致しません".into());
+                    if joined.video.as_ref().map(|v| (v.duration_ms, v.audio)) != Some((800, crate::recording::Audio::None)) {
+                        return Err("中抜き後の録画時間または音声が一致しません".into());
                     }
-                    println!("WebView: 挿入画像の再編集、500 ミリ秒の切り出し、録画の複数選択と中抜きに成功");
+                    println!("WebView: 挿入画像の再編集、音声付きの切り出し、録画の複数選択と無音での中抜きに成功");
                     check_drop(&handle, cut.id)?;
                     // 「中抜き」で表示が切り替わっており、最初に開いた ID とは異なる。
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], true)?;

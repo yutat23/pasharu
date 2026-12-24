@@ -3,7 +3,7 @@ import { between, move, resize, type Rect, type Point, type Handle } from './sel
 export type Boundary = 'startMs' | 'endMs';
 export interface Interval { startMs: number; endMs: number }
 export interface Regions { crop: Rect | null; masks: Rect[] }
-export type Clip = Interval & Regions & { exclude: boolean };
+export type Clip = Interval & Regions & { exclude: boolean; mute: boolean };
 
 /** 残す区間を元の録画内の時刻で表す。境界は開始を含み終了を含まない。 */
 export function retained(range: Interval, total: number, exclude: boolean): Interval[] {

@@ -48,6 +48,8 @@
 #player .clip-fields button { font-size: 12px; padding: 0 12px; }
 #player .summary { margin-left: auto; white-space: nowrap; }
 #player .clip-footer { border-top: 1px solid var(--line); padding-top: 12px; }
+#player .clip-footer label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#clip-audio { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 #player .clip-footer progress { flex: 2; margin-right: 18px; accent-color: var(--accent); }
 #player #clip-cancel { color: var(--danger); }
 @media (max-height: 600px) {

@@ -49,6 +49,8 @@ pub struct Edit {
     end_ms: i64,
     #[serde(default)]
     exclude: bool,
+    #[serde(default)]
+    mute: bool,
     crop: Option<Rect>,
     masks: Vec<Rect>,
 }
@@ -111,19 +113,62 @@ fn frames(
     size: (u32, u32),
     plan: &Plan<'_>,
     cancel: &AtomicBool,
-    mut write: impl FnMut(&image::RgbaImage, std::time::Duration) -> Result<()>,
+    mut write: impl FnMut(&image::RgbaImage, std::time::Duration, i64) -> Result<()>,
 ) -> Result<()> {
     let mut offset = std::time::Duration::ZERO;
     for range in plan.ranges.iter().filter(|r| !r.is_empty()) {
         if cancel.load(Ordering::Relaxed) {
             return Err("書き出しを中止しました".into());
         }
+        // 出力時刻にこの差分を加えると、切り出し・中抜きのどちらでも元の録画の時刻になる。
+        let skipped_ms = range.start - i64::try_from(offset.as_millis())?;
         segment(path, size, plan, range, cancel, |image, until| {
-            write(image, offset + until)
+            write(image, offset + until, skipped_ms)
         })?;
         offset += std::time::Duration::from_millis((range.end - range.start).try_into()?);
     }
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[derive(Default)]
+struct Soundtrack {
+    cursor: i64,
+    input: Option<(i64, super::reader::AudioReader)>,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl Soundtrack {
+    fn append(
+        &mut self,
+        encoder: &mut super::encoder::Encoder,
+        path: &std::path::Path,
+        until: std::time::Duration,
+        skipped_ms: i64,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let offset = skipped_ms.checked_mul(48).ok_or("録画の時間が不正です")?;
+        if self.input.as_ref().is_none_or(|(prev, _)| *prev != offset) {
+            // 中抜きの継ぎ目でのみシークする。各フレームでは復号済みの続きを使う。
+            self.input = Some((
+                offset,
+                super::reader::AudioReader::open(path, self.cursor + offset)?,
+            ));
+        }
+        let (_, reader) = self.input.as_mut().unwrap();
+        let end = i64::try_from(until.as_nanos() * 48_000 / 1_000_000_000)?;
+        let mut pcm = [[0; 2]; 2048];
+        while self.cursor < end {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("書き出しを中止しました".into());
+            }
+            let count = (end - self.cursor).min(pcm.len() as i64) as usize;
+            reader.read(self.cursor + offset, &mut pcm[..count])?;
+            encoder.write_audio(&pcm[..count])?;
+            self.cursor += count as i64;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -208,17 +253,27 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     let duration = plan.duration;
     let tmp = store.recording_dir()?;
     let path = tmp.path().join("clip.mp4");
-    let mut encoder = Encoder::open(&path, size.0, size.1, video.fps)?;
+    let audio = if edit.mute {
+        super::Audio::None
+    } else {
+        video.audio
+    };
+    let mut soundtrack = (audio != super::Audio::None).then(Soundtrack::default);
+    let mut encoder = Encoder::open_tracks(&path, size.0, size.1, video.fps, soundtrack.is_some())?;
+    let source = store.video_path(id);
     let mut preview = None;
     let mut last = 0;
     progress(0);
     frames(
-        &store.video_path(id),
+        &source,
         (shot.width, shot.height),
         &plan,
         cancel,
-        |frame, until| {
+        |frame, until, skipped_ms| {
             encoder.write(frame.as_raw(), until)?;
+            if let Some(track) = &mut soundtrack {
+                track.append(&mut encoder, &source, until, skipped_ms, cancel)?;
+            }
             preview.get_or_insert_with(|| crate::store::thumbnail(frame));
             let percent = ((until.as_millis() * 98) / duration as u128) as u8;
             if percent > last {
@@ -235,7 +290,13 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     let name = format!(
         "{}（{}）",
         shot.name,
-        if edit.exclude { "中抜き" } else { "切り出し" }
+        if edit.mute && duration == video.duration_ms {
+            "音声なし"
+        } else if edit.exclude {
+            "中抜き"
+        } else {
+            "切り出し"
+        }
     );
     let created = chrono::Local::now().timestamp_millis();
     let id = store.insert_movie(
@@ -244,7 +305,7 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
         size,
         (&name, created),
         duration,
-        video.fps,
+        (video.fps, audio),
     )?;
     progress(100);
     Ok(id)
@@ -314,6 +375,7 @@ pub(super) fn check_pattern(store: &Store, id: i64) -> Result<()> {
         start_ms: 0,
         end_ms: 2000,
         exclude: false,
+        mute: false,
         crop: None,
         masks: vec![],
     };
@@ -345,6 +407,7 @@ mod tests {
             start_ms: 1840,
             end_ms: 2940,
             exclude: false,
+            mute: false,
             crop: Some(Rect {
                 x: 40,
                 y: 30,
@@ -420,6 +483,89 @@ mod tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
+    #[ignore = "OS 標準の H.264 / AAC の圧縮と復号を使用する"]
+    fn 音声は映像と同じ区間を残し無音のコピーではトラック自体を除く() -> Result<()> {
+        use super::super::{encoder::Encoder, reader::AudioReader, Audio};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let path = dir.path().join("original.mp4");
+        let frame = image::RgbaImage::new(320, 180);
+        let mut writer = Encoder::open_tracks(&path, 320, 180, 30, true)?;
+        // 各秒の左右別の位置に 1 サンプルだけ目印を入れる。再生や機器の使用はしない。
+        for i in 0..30 {
+            writer.write(frame.as_raw(), Duration::from_millis((i + 1) * 100))?;
+            let mut data = [[0; 2]; 4800];
+            match i {
+                2 => data[2400][0] = 30_000,
+                13 => data[2400][1] = 30_000,
+                26 => data[2400][0] = 30_000,
+                _ => {}
+            }
+            writer.write_audio(&data)?;
+        }
+        writer.finish()?;
+        let id = store.insert_video(
+            &path,
+            &frame,
+            frame.dimensions(),
+            chrono::Local::now(),
+            3000,
+            (30, Audio::Both),
+        )?;
+        let cancel = AtomicBool::new(false);
+        let make = |start_ms, end_ms, exclude, mute| {
+            let edit = Edit {
+                start_ms,
+                end_ms,
+                exclude,
+                mute,
+                crop: None,
+                masks: vec![],
+            };
+            export(&store, id, edit, &cancel, |_| {})
+        };
+        let check = |video_id, ms: i64, markers: &[(usize, usize)]| -> Result<()> {
+            let video = store.get(video_id)?.video.unwrap();
+            assert_eq!((video.duration_ms, video.audio), (ms, Audio::Both));
+            let mut reader = AudioReader::open(&store.video_path(video_id), 0)?;
+            let mut pcm = vec![[0; 2]; ms as usize * 48];
+            reader.read(0, &mut pcm)?;
+            for &(time, channel) in markers {
+                let start = (time - 80) * 48;
+                let end = (time + 80) * 48;
+                let (index, value) = pcm[start..end]
+                    .iter()
+                    .map(|p| p[channel].unsigned_abs())
+                    .enumerate()
+                    .max_by_key(|(_, v)| *v)
+                    .unwrap();
+                let found = start + index;
+                println!(
+                    "{ms} ms / {channel} ch: {time} ms → {} ms, peak {value}",
+                    found as f64 / 48.
+                );
+                assert!(value > 500 && found.abs_diff(time * 48) <= 48 * 45);
+                for p in &mut pcm[start..end] {
+                    p[channel] = 0;
+                }
+            }
+            assert!(pcm.iter().flatten().all(|s| s.unsigned_abs() < 500));
+            Ok(())
+        };
+        check(id, 3000, &[(250, 0), (1350, 1), (2650, 0)])?;
+        check(make(1007, 1832, false, false)?, 825, &[(343, 1)])?;
+        check(make(603, 2108, true, false)?, 1495, &[(250, 0), (1145, 0)])?;
+        let silent = make(0, 3000, false, true)?;
+        assert_eq!(store.get(silent)?.video.unwrap().audio, Audio::None);
+        assert!(AudioReader::open(&store.video_path(silent), 0).is_err());
+        assert_eq!(std::fs::read(store.video_path(id))?, std::fs::read(path)?);
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
     #[ignore = "OS 標準の H.264 エンコーダとデコーダを使用する"]
     fn 可変間隔の途中を切り出し全フレームとサムネイルで塗りと色と寸法を確かめる() -> Result<()> {
         use super::super::{encoder::Encoder, reader::Reader};
@@ -445,7 +591,14 @@ mod tests {
         }
         encoder.finish()?;
         let raw = std::fs::read(&path)?;
-        let id = store.insert_video(&path, &red, size, chrono::Local::now(), 3000, 30)?;
+        let id = store.insert_video(
+            &path,
+            &red,
+            size,
+            chrono::Local::now(),
+            3000,
+            (30, super::super::Audio::None),
+        )?;
         let cancel = AtomicBool::new(false);
         let last = Cell::new(0);
         let now = std::time::Instant::now();

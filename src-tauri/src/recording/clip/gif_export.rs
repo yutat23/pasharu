@@ -162,7 +162,7 @@ pub(super) fn save(
         (shot.width, shot.height),
         &plan,
         cancel,
-        |image, until| {
+        |image, until, _| {
             animation.write(image, until)?;
             let percent = ((until.as_millis() * 98) / duration as u128) as u8;
             if percent > last {

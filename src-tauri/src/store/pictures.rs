@@ -131,7 +131,7 @@ mod tests {
             assert_eq!(
                 s.conn()
                     .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
-                3
+                4
             );
         }
         Ok(())

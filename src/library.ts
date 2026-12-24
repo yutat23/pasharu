@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, keyLabel, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
+import { api, audioLabel, find, imageUrl, keyLabel, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
@@ -366,6 +366,7 @@ function renderDetail() {
       ...(shot.video ? [
         row('長さ', durationLabel(Math.ceil(shot.video.durationMs / 1000))),
         row('形式', `MP4 · 最大 ${shot.video.fps} fps`),
+        row('音声', audioLabel[shot.video.audio] ?? audioLabel.none),
         row('容量', shot.video.bytes < 1_000_000 ? `${Math.ceil(shot.video.bytes / 1000)} KB` : `${(shot.video.bytes / 1_000_000).toFixed(1)} MB`),
       ] : []),
     ),

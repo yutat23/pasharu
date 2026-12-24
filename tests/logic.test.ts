@@ -66,7 +66,7 @@ test('履歴選択は表示順に伸縮し、絞り込みで見えなくなっ�
   assert.equal(choice.ids.size, 0);
 });
 test('録画の絞り込みと経過時間の表示', () => {
-  const video = { durationMs: 3602000, fps: 30, bytes: 2345 };
+  const video = { durationMs: 3602000, fps: 30, bytes: 2345, audio: 'none' as const };
   const list = [shot(1, now), shot(2, now, { video, trashed: true }), shot(3, now, { video })];
   assert.deepEqual(filterShots(list, 'videos', '').map((s) => s.id), [3]);
   assert.deepEqual(filterShots(list, 'videos', '別名'), []);

@@ -1,6 +1,12 @@
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { Clip } from './clip-model';
 
+export type RecordingAudio = 'none' | 'microphone' | 'system' | 'both';
+
+export const audioLabel: Record<RecordingAudio, string> = {
+  none: '音声なし', microphone: 'マイク', system: 'PCの音', both: 'PCの音＋マイク',
+};
+
 export interface Shot {
   id: number;
   name: string;
@@ -11,7 +17,7 @@ export interface Shot {
   trashed: boolean;
   /** 最後に編集した時刻。編集していなければ null */
   editedAt: number | null;
-  video: { durationMs: number; fps: number; bytes: number } | null;
+  video: { durationMs: number; fps: number; bytes: number; audio: RecordingAudio } | null;
 }
 
 export interface Font {

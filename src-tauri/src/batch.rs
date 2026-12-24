@@ -149,7 +149,7 @@ mod tests {
         let path = dir.path().join("source.mp4");
         let bytes = vec![5; 1024 * 1024 + 3];
         std::fs::write(&path, &bytes)?;
-        let video = store.insert_movie(&path, &red, (80, 64), ("CON", 8), 2000, 15)?;
+        let video = store.insert_movie(&path, &red, (80, 64), ("CON", 8), 2000, (15, crate::recording::Audio::None))?;
         let cancel = AtomicBool::new(false);
         assert_eq!(save(&store, &target, &[id, video], false, &cancel, |_| {})?, 2);
         assert_eq!(std::fs::read(old)?, b"old");

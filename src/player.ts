@@ -7,7 +7,9 @@ import './player.css';
 export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   if (!shot.video || document.querySelector('dialog[open]')) return;
   const { durationMs } = shot.video;
-  const video = el('video', { controls: true, crossOrigin: 'anonymous', muted: true, playsInline: true });
+  const video = el('video', {
+    controls: true, crossOrigin: 'anonymous', muted: shot.video.audio === 'none', playsInline: true,
+  });
   video.setAttribute('aria-label', shot.name);
   const frame = el('button', { className: 'primary', id: 'extract-frame', disabled: true }, icon('edited'), 'この場面を編集');
   const time = el('output');

@@ -162,7 +162,7 @@ mod tests {
         let path = dir.path().join("clip.mp4");
         std::fs::write(&path, b"mp4")?;
         let frame = image::RgbaImage::from_pixel(80, 64, image::Rgba([240, 12, 66, 255]));
-        let id = store.insert_video(&path, &frame, frame.dimensions(), chrono::Local::now(), 1200, 30)?;
+        let id = store.insert_video(&path, &frame, frame.dimensions(), chrono::Local::now(), 1200, (30, crate::recording::Audio::None))?;
         let pack = |ms: u64| {
             [
                 id.to_le_bytes().as_slice(),

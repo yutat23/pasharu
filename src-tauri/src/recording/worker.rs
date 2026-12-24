@@ -181,7 +181,7 @@ pub fn record(
     movie.encoder.finish()?;
     let duration = i64::try_from(movie.elapsed.as_millis())?;
     let id = store
-        .insert_video(&path, &preview, spec.size, created, duration, spec.fps)
+        .insert_video(&path, &preview, spec.size, created, duration, (spec.fps, super::Audio::None))
         .map_err(|e| {
             // 変換は完了したので、DB への登録に失敗しても動画を捨てない。
             let _ = dir.keep();

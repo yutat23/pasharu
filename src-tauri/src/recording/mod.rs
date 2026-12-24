@@ -25,6 +25,18 @@ use crate::{
     lock, windows, AppState, Result,
 };
 
+/// 数値は履歴にも保存する。旧版の録画と指定のないリクエストは音声なし。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[repr(u8)]
+pub enum Audio {
+    #[default]
+    None = 0,
+    Microphone = 1,
+    System = 2,
+    Both = 3,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Phase {

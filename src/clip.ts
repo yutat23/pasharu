@@ -17,6 +17,15 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   let raf = 0;
   let scrubbing: { id: number; edge?: Boundary } | null = null;
   const speed = video.playbackRate;
+  const muted = video.muted;
+  const hasAudio = !!shot.video!.audio && shot.video!.audio !== 'none';
+  const keep = el('input', { type: 'checkbox', id: 'clip-audio', checked: hasAudio });
+  const sound = el('label', { hidden: !hasAudio, title: 'チェックを外すと音声のない MP4 を作ります。GIF は常に無音です。' },
+    keep, '音声を残す');
+  keep.onchange = () => {
+    video.muted = muted || !keep.checked;
+    render();
+  };
   video.playbackRate = 1;
   video.controls = false;
   dialog.classList.add('cutting');
@@ -79,7 +88,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const panel = el('div', { className: 'clip-panel' },
     el('div', { className: 'clip-timeline' }, play, now, timeline, mode, reset),
     el('div', { className: 'clip-fields' }, start.field, end.field, label),
-    el('div', { className: 'clip-footer' }, warning, progress, cancel, done, gif, save));
+    el('div', { className: 'clip-footer' }, sound, warning, progress, cancel, done, gif, save));
   dialog.append(panel);
   const regions = clipRegions(screen, size, render);
 
@@ -150,10 +159,12 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     const { crop, masks } = regions.value;
     label.value = '仕上がり ' + clock(duration) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
     play.disabled = tooShort;
-    save.disabled = tooShort || (!crop && !masks.length && duration === total);
+    const mute = hasAudio && !keep.checked;
+    save.disabled = tooShort || (!mute && !crop && !masks.length && duration === total);
+    save.textContent = mute ? '無音の MP4 を作成' : '新しい MP4 を作成';
     gif.disabled = tooShort || duration > 30_000;
     gif.textContent = duration > 30_000 ? 'GIF（30 秒以内）' : 'GIF で保存…';
-    gif.title = duration > 30_000 ? '仕上がり時間を 30 秒以内にしてください' : 'ループ GIF として保存（長辺 800 px まで・最大 10 fps）';
+    gif.title = duration > 30_000 ? '仕上がり時間を 30 秒以内にしてください' : 'ループ GIF として保存（音声なし・長辺 800 px まで・最大 10 fps）';
     warning.textContent = tooShort ? '映像を 0.1 秒以上残してください'
       : exclude ? '斜線の区間を除きます。元の録画は残ります' : '元の録画も履歴に残ります';
     showTime();
@@ -184,6 +195,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     dialog.classList.add('writing');
     const close = dialog.querySelector<HTMLButtonElement>('.close')!;
     close.disabled = true;
+    sound.hidden = true;
     regions.controls.inert = true;
     timeline.parentElement!.inert = true;
     panel.querySelector<HTMLElement>('.clip-fields')!.inert = true;
@@ -194,7 +206,8 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     progress.value = 0;
     warning.textContent = '書き出しを準備しています…';
     try {
-      const saved = await api.makeClip(shot.id, { ...range, ...regions.value, exclude: mode.value === 'exclude' }, ticket, asGif, (n) => {
+      const edit = { ...range, ...regions.value, exclude: mode.value === 'exclude', mute: asGif || (hasAudio && !keep.checked) };
+      const saved = await api.makeClip(shot.id, edit, ticket, asGif, (n) => {
         if (!ticket || cancel.disabled) return;
         progress.value = n;
         warning.textContent = n >= 98 ? '保存しています…' : '書き出し中　' + n + '%';
@@ -208,6 +221,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
       ticket = 0;
       dialog.classList.remove('writing');
       close.disabled = false;
+      sound.hidden = !hasAudio;
       regions.controls.inert = screen.inert = false;
       timeline.parentElement!.inert = false;
       panel.querySelector<HTMLElement>('.clip-fields')!.inert = false;
@@ -247,6 +261,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     dialog.removeEventListener('keydown', keys);
     video.pause();
     video.playbackRate = speed;
+    video.muted = muted;
     video.controls = true;
     dialog.oncancel = null;
     dialog.classList.remove('cutting');

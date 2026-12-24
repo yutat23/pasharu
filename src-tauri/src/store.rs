@@ -13,12 +13,12 @@ use image::{ImageEncoder, RgbaImage};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 
-use crate::Result;
+use crate::{recording::Audio, Result};
 
 const THUMB_MAX: u32 = 520;
 const COLUMNS: &str =
     "id, name, created_at, width, height, favorite, deleted_at IS NOT NULL, edited_at,
-     duration_ms, fps, video_bytes";
+     duration_ms, fps, video_bytes, audio";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +26,7 @@ pub struct Video {
     pub duration_ms: i64,
     pub fps: u32,
     pub bytes: i64,
+    pub audio: Audio,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -134,10 +135,10 @@ impl Store {
         size: (u32, u32),
         created: chrono::DateTime<chrono::Local>,
         duration_ms: i64,
-        fps: u32,
+        format: (u32, Audio),
     ) -> Result<i64> {
         let name = created.format("録画 %Y-%m-%d %H.%M.%S").to_string();
-        self.insert_movie(source, preview, size, (&name, created.timestamp_millis()), duration_ms, fps)
+        self.insert_movie(source, preview, size, (&name, created.timestamp_millis()), duration_ms, format)
     }
 
     pub fn insert_movie(
@@ -147,7 +148,7 @@ impl Store {
         (width, height): (u32, u32),
         (name, created): (&str, i64),
         duration_ms: i64,
-        fps: u32,
+        (fps, audio): (u32, Audio),
     ) -> Result<i64> {
         let thumb = encode_png(&thumbnail(preview))?;
         let bytes = i64::try_from(source.metadata()?.len())?;
@@ -157,9 +158,9 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO shots (name, created_at, width, height, duration_ms, fps, video_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![name, created, width, height, duration_ms, fps, bytes],
+            "INSERT INTO shots (name, created_at, width, height, duration_ms, fps, video_bytes, audio)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![name, created, width, height, duration_ms, fps, bytes, audio as u8],
         )?;
         let id = tx.last_insert_rowid();
         files::commit(tx, &self.dir, [
@@ -370,6 +371,14 @@ fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 4 {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE shots ADD COLUMN audio INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 4;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -385,7 +394,18 @@ fn to_shot(row: &Row) -> rusqlite::Result<Shot> {
         edited_at: row.get(7)?,
         video: match row.get(8)? {
             None => None,
-            Some(duration_ms) => Some(Video { duration_ms, fps: row.get(9)?, bytes: row.get(10)? }),
+            Some(duration_ms) => Some(Video {
+                duration_ms,
+                fps: row.get(9)?,
+                bytes: row.get(10)?,
+                audio: match row.get::<_, i64>(11)? {
+                    0 => Audio::None,
+                    1 => Audio::Microphone,
+                    2 => Audio::System,
+                    3 => Audio::Both,
+                    n => return Err(rusqlite::Error::IntegralValueOutOfRange(11, n)),
+                },
+            }),
         },
     })
 }
@@ -460,6 +480,30 @@ mod tests {
     }
 
     #[test]
+    fn 前の版の録画は音声なしで開き新しい録画の音源だけを記録する() -> Result<()> {
+        let (dir, s) = store();
+        s.conn().execute_batch(
+            "ALTER TABLE shots DROP COLUMN audio;
+             INSERT INTO shots(name, created_at, width, height, duration_ms, fps, video_bytes)
+             VALUES ('旧版', 100, 320, 180, 2000, 15, 222);
+             PRAGMA user_version = 3;",
+        )?;
+        drop(s);
+        let s = Store::open(dir.path())?;
+        assert_eq!(s.get(1)?.video.unwrap().audio, Audio::None);
+        let path = dir.path().join("test.mp4");
+        std::fs::write(&path, b"test")?;
+        let preview = RgbaImage::new(80, 64);
+        for audio in [Audio::None, Audio::Microphone, Audio::System, Audio::Both] {
+            let id = s.insert_movie(&path, &preview, (80, 64), ("録画", 1), 2000, (30, audio))?;
+            assert_eq!(s.get(id)?.video.unwrap().audio, audio);
+        }
+        drop(s);
+        assert_eq!(Store::open(dir.path())?.list()?.len(), 5);
+        Ok(())
+    }
+
+    #[test]
     fn 録画は履歴とごみ箱に残り静止画の編集対象には入らない() {
         let (dir, s) = store();
         let preview = RgbaImage::new(320, 180);
@@ -467,13 +511,13 @@ mod tests {
         let temp = s.recording_dir().unwrap();
         let path = temp.path().join("recording.mp4");
         std::fs::write(&path, b"mp4").unwrap();
-        let id = s.insert_video(&path, &preview, (1280, 720), chrono::Local::now(), 1234, 30).unwrap();
+        let id = s.insert_video(&path, &preview, (1280, 720), chrono::Local::now(), 1234, (30, Audio::Both)).unwrap();
         drop(temp);
         drop(s);
         let s = Store::open(dir.path()).unwrap();
         let shot = s.list().unwrap().remove(0);
         assert_eq!(shot.id, id);
-        assert_eq!(shot.video, Some(Video { duration_ms: 1234, fps: 30, bytes: 3 }));
+        assert_eq!(shot.video, Some(Video { duration_ms: 1234, fps: 30, bytes: 3, audio: Audio::Both }));
         assert_eq!(std::fs::read(s.video_path(id)).unwrap(), b"mp4");
         assert_eq!(s.recent(id).unwrap(), [s.get(image_id).unwrap()]);
         assert!(s.output_path(id).is_err());
