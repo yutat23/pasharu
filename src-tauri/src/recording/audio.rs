@@ -11,6 +11,9 @@ use std::{
 use super::{encoder::Encoder, Audio};
 use crate::{Error, Result};
 
+#[cfg(all(windows, feature = "webview-test"))]
+mod fixture;
+
 type Frame = [i16; 2];
 pub const RATE: i64 = 48_000;
 
@@ -202,11 +205,14 @@ impl<'a> Session<'a> {
             return Ok(None);
         }
         let device = |kind| -> Result<Option<Box<dyn Input>>> {
-            Ok(if mode == kind || mode == Audio::Both {
-                Some(Box::new(Device::open(kind, display)?))
-            } else {
-                None
-            })
+            if mode != kind && mode != Audio::Both {
+                return Ok(None);
+            }
+            #[cfg(all(windows, feature = "webview-test"))]
+            if crate::webview_test::panel_fixture() {
+                return Ok(Some(Box::new(fixture::Packet::new(kind))));
+            }
+            Ok(Some(Box::new(Device::open(kind, display)?)))
         };
         let inputs = [device(Audio::Microphone)?, device(Audio::System)?];
         Ok(Some(Self::new(inputs, report)))
@@ -400,6 +406,106 @@ mod tests {
         let mut track = Track::default();
         assert!(track.push(0, 48_000 * 500, &[[1; 2]; 16]).is_err());
         assert_eq!(track.data.capacity(), 0);
+    }
+
+    #[test]
+    #[ignore = "OS の AAC で 1 分の静止画面と少しずつずれる入力時計を検証する"]
+    fn 静止画面でも入力のずれを補正して未処理の音声をため込まない() -> Result<()> {
+        use crate::recording::reader::AudioReader;
+        use std::{cell::Cell, rc::Rc};
+
+        struct Packets {
+            available: Rc<Cell<i64>>,
+            next: i64,
+            channel: usize,
+        }
+        impl Input for Packets {
+            fn next(&mut self, pcm: &mut [Frame]) -> Result<Option<(i64, usize)>> {
+                // PC で何も再生していない 35 秒間はパケット自体が届かない。
+                if self.channel == 1 && self.next == 7 * RATE {
+                    self.next = 42 * RATE;
+                }
+                if self.next + 480 > self.available.get() {
+                    return Ok(None);
+                }
+                let pos = self.next;
+                self.next += 480;
+                pcm[..480].fill([0; 2]);
+                if pos % RATE == [14_400, 38_400][self.channel] {
+                    pcm[0][self.channel] = 30_000;
+                }
+                // 1 分で約 6 ms ずれる時計を左右反対の方向に進める。
+                let drift = pos / 9_600;
+                let pts = if self.channel == 0 {
+                    pos + drift
+                } else {
+                    pos - drift
+                };
+                Ok(Some((pts, 480)))
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("still.mp4");
+        let available = Rc::new(Cell::new(0));
+        let inputs: Inputs = std::array::from_fn(|channel| {
+            let source = Packets {
+                available: available.clone(),
+                next: 0,
+                channel,
+            };
+            Some(Box::new(source) as Box<dyn Input>)
+        });
+        let mut report = |_| {};
+        let mut session = Session::new(inputs, &mut report);
+        let mut encoder = Encoder::open_tracks(&path, 320, 180, 30, true)?;
+        let pixels = vec![0; 320 * 180 * 4];
+        let mut peak = 0;
+        // 40 ms ごとに音声を受け取り、画面は 1 秒間に 1 枚だけ送る。
+        for tick in 1..=1500 {
+            available.set(tick * 1920);
+            session.receive()?;
+            let capacity = session.tracks.iter().map(|t| t.data.capacity()).sum::<usize>();
+            peak = peak.max(capacity + session.scratch.capacity());
+            if tick % 25 == 0 {
+                let end = Duration::from_secs((tick / 25) as u64);
+                encoder.write(&pixels, end)?;
+                session.write(&mut encoder, end, tick == 1500)?;
+            }
+        }
+        encoder.finish()?;
+        assert_eq!(session.cursor, 60 * RATE);
+        let bytes = peak * size_of::<Frame>();
+        println!("ミキサーのバッファー容量の最大値 {bytes} B");
+        assert!(bytes <= 1024 * 1024);
+
+        let mut reader = AudioReader::open(&path, 0)?;
+        let mut second = vec![[0; 2]; RATE as usize];
+        let mut worst = 0;
+        for n in 0..60 {
+            reader.read(n * RATE, &mut second)?;
+            for (ch, expected) in [(0, 14_400), (1, 38_400)] {
+                let (idx, sample) = second
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, v)| v[ch].unsigned_abs())
+                    .unwrap();
+                if ch == 1 && (7..42).contains(&n) {
+                    assert!(sample[ch].unsigned_abs() < 500);
+                } else {
+                    assert!(sample[ch].unsigned_abs() > 1000);
+                    let offset = (n * RATE + expected) / 9_600;
+                    let expected = if ch == 0 {
+                        expected + offset
+                    } else {
+                        expected - offset
+                    };
+                    worst = worst.max(idx.abs_diff(expected as usize));
+                }
+            }
+        }
+        println!("入力時刻と復号後の目印の最大差 {} ms", worst as f64 / 48.);
+        assert!(worst <= 48 * 3);
+        Ok(())
     }
 
     #[test]

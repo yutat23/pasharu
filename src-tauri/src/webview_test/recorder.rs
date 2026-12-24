@@ -1,5 +1,5 @@
 //! scripts/recording/check.ps1 -Panel 専用。色見本の内部だけを撮影する。
-//! 操作パネルのボタンから実際に一時停止し、メニューと同じ経路で再開する。
+//! 音声には固定値だけを使う。操作パネルから一時停止し、メニューと同じ経路で再開する。
 
 use std::{
     sync::mpsc,
@@ -18,6 +18,7 @@ use crate::{
 const SESSION: u64 = 41;
 
 fn check(handle: &AppHandle) -> Result<()> {
+    assert!(super::panel_fixture());
     let (_, display, region) = capture::fixture("Pasharu Recording Fixture")?;
     let x = (region.x * f64::from(display.width)).round() as u32;
     let y = (region.y * f64::from(display.height)).round() as u32;
@@ -46,7 +47,9 @@ fn check(handle: &AppHandle) -> Result<()> {
     library.once("recording-finished", move |event| {
         let _ = sent.send(event.payload().to_owned());
     });
-    let options = serde_json::from_str(r#"{"fps":30,"cursor":false,"maxHeight":1080,"limitSeconds":2}"#)?;
+    let options = serde_json::from_str(
+        r#"{"fps":30,"cursor":false,"maxHeight":1080,"limitSeconds":2,"audio":"both"}"#,
+    )?;
     let start = Instant::now();
     recording::start(handle, SESSION, display, region, options, false)?;
     let mut paused = None;
@@ -77,7 +80,16 @@ fn check(handle: &AppHandle) -> Result<()> {
                 let window = handle
                     .get_webview_window(&recording::label(SESSION))
                     .ok_or("操作パネルがありません")?;
-                window.eval("document.querySelector('#pause').click()")?;
+                // 2 本のメーターが実際に動いたら、操作パネルのボタンを押す。
+                window.eval(r#"(() => {
+                    const click = () => {
+                        const rows = [...document.querySelectorAll('#levels [role=meter]')];
+                        if (rows.length === 2 && rows.every(r => r.offsetWidth && Number(r.getAttribute('aria-valuenow')) > 0))
+                            document.querySelector('#pause').click();
+                        else setTimeout(click, 30);
+                    };
+                    click();
+                })()"#)?;
                 clicked = true;
             }
             Phase::Paused if !resumed => {
@@ -101,11 +113,20 @@ fn check(handle: &AppHandle) -> Result<()> {
         || !panel_over_image
         || !confirmed
         || start.elapsed() < Duration::from_millis(5450)
-        || shot.video.as_ref().map(|v| v.duration_ms) != Some(2000)
+        || shot.video.as_ref().map(|v| (v.duration_ms, v.audio)) != Some((2000, recording::Audio::Both))
         || (shot.width, shot.height) != (400, 220)
     {
         return Err(format!("一時停止・再開または自動停止が不正です {shot:?}").into());
     }
+    let mut audio = recording::reader::AudioReader::open(&state.store.video_path(id), 0)?;
+    let mut samples = vec![[0; 2]; 9600];
+    for i in 0..10 {
+        audio.read(i * 9600, &mut samples)?;
+        if (0..2).any(|ch| !samples.iter().any(|frame| frame[ch].unsigned_abs() > 500)) {
+            return Err(format!("一時停止前後で入力の目印が欠けています（{} ms）", i * 200).into());
+        }
+    }
+    drop(audio);
     let mut reader =
         recording::reader::Reader::open(&state.store.video_path(id), (400, 220), Duration::ZERO)?;
     let mut image = image::RgbaImage::new(400, 220);
@@ -122,7 +143,7 @@ fn check(handle: &AppHandle) -> Result<()> {
         if red[0] < 150 || red[2] > 90 || blue[0] > 90 || blue[2] < 140 {
             return Err("録画の色が一致しません".into());
         }
-        for x in (36..260).step_by(8) {
+        for x in (36..365).step_by(8) {
             let sample = image.get_pixel(x, 20);
             if sample[0] < 160 || sample[1] > 85 || sample[2] > 85 {
                 return Err(
@@ -136,7 +157,7 @@ fn check(handle: &AppHandle) -> Result<()> {
         return Err("色見本が動いていません".into());
     }
     println!(
-        "操作パネルの除外・一時停止・再開・自動停止、履歴表示に成功 400×220 / 2秒 / {count} 枚 / 移動 {}px",
+        "操作パネルの除外・2 音源のメーターと AAC・一時停止・再開・自動停止、履歴表示に成功 400×220 / 2秒 / {count} 枚 / 移動 {}px",
         max - min
     );
     Ok(())

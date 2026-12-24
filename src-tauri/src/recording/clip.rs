@@ -546,7 +546,7 @@ mod tests {
                     "{ms} ms / {channel} ch: {time} ms → {} ms, peak {value}",
                     found as f64 / 48.
                 );
-                assert!(value > 500 && found.abs_diff(time * 48) <= 48 * 45);
+                assert!(value > 500 && found.abs_diff(time * 48) <= 48 * 5);
                 for p in &mut pcm[start..end] {
                     p[channel] = 0;
                 }

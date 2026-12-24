@@ -536,9 +536,16 @@ fn benchmark_transfer(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) 
     Ok(())
 }
 
+/// パネルを起動する判断とテスト用の入力への切り替えには、必ず同じ値を使う。
+#[cfg(windows)]
+pub(crate) fn panel_fixture() -> bool {
+    static PANEL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PANEL.get_or_init(|| std::env::var_os("PASHARU_TEST_PANEL").is_some())
+}
+
 pub fn run() -> Result<()> {
     #[cfg(windows)]
-    if std::env::var_os("PASHARU_TEST_PANEL").is_some() {
+    if panel_fixture() {
         return recorder::run();
     }
     if std::env::var_os("PASHARU_TEST_RESIDENT").is_some() {
