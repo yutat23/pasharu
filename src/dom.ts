@@ -36,6 +36,8 @@ export const ICONS = {
   screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
   repeat: 'M4 5v5h5M4 10a8 8 0 118 10',
   videos: 'M3 6h12v12H3zM15 10l6-4v12l-6-4',
+  microphone: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3',
+  speaker: 'M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14',
   play: 'M7 4l12 8-12 8z',
   scroll: 'M5 3h14v18H5zM12 7v10M8 13l4 4 4-4',
   record: 'M12 3a9 9 0 100 18 9 9 0 000-18 M12 8a4 4 0 100 8 4 4 0 000-8',

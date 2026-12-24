@@ -26,6 +26,12 @@
         <option value="ring">黄色の輪で強調</option>
         <option value="off">ポインターなし</option>
       </select>
+      <select id="audio" title="録画する音声（今回の録画のみ）" aria-label="録画する音声" aria-describedby="hint" hidden>
+        <option value="none">音声なし</option>
+        <option value="microphone">マイクのみ</option>
+        <option value="system">PCの音のみ</option>
+        <option value="both">PCの音＋マイク</option>
+      </select>
       <select id="limit" title="自動停止（一時停止の時間を除く）" aria-label="録画の自動停止" hidden>
         <option value="0">自動停止なし</option>
         <option value="10">10 秒で停止</option>
@@ -36,10 +42,13 @@
         <option value="1800">30 分で停止</option>
         <option value="3600">60 分で停止</option>
       </select>
-      <button id="shoot" class="primary" disabled>撮影</button>
-      <button id="edit" title="コピーせずに編集（E）" disabled>撮影して編集</button>
-      <button id="ocr" title="画像を保存せずに文字を抽出（T）" disabled>文字を抽出</button>
-      <button id="cancel">中止</button><span></span>
+      <div class="actions">
+        <button id="shoot" class="primary" disabled>撮影</button>
+        <button id="edit" title="コピーせずに編集（E）" disabled>撮影して編集</button>
+        <button id="ocr" title="画像を保存せずに文字を抽出（T）" disabled>文字を抽出</button>
+        <button id="cancel">中止</button>
+      </div>
+      <span id="hint"></span>
     </div>
     <script type="module" src="/src/overlay.ts"></script>
   </body>

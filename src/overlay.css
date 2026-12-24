@@ -52,19 +52,26 @@ body.windows #selection i { display: none; }
   cursor: default;
 }
 #bar span { padding: 0 10px 0 4px; color: var(--sub); white-space: nowrap; }
+#bar .actions { display: contents; }
 #bar button { flex: none; white-space: nowrap; }
 #bar select { flex: none; color: inherit; font: inherit; font-weight: 500; height: 32px; padding: 0 9px; border: 0; border-radius: 16px; background-color: var(--fill); }
 #bar select option { background: var(--panel); color: var(--ink); }
 #bar button[aria-pressed='true'] { color: white; background: #245889; }
 #bar.above { bottom: auto; top: 40px; }
 body.video #selection { border-color: #ff4b50; }
+body.video #bar { width: max-content; max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; }
+body.video #bar .actions { display: flex; gap: inherit; }
+body.video #audio.enabled { background-color: #245889; color: white; }
 body.video #shoot { background: #c82832; }
 body:not(.video) #video::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #e83c41; }
+@media (max-width: 1300px) {
+  body.video #bar { width: min(1000px, 96vw); gap: 6px; }
+  body.video #bar button { padding-inline: 9px; }
+  body.video #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; white-space: normal; }
+}
 @media (max-width: 1140px) {
   body:not(.scroll, .video) #bar span { display: none; }
-  body:is(.scroll, .video) #bar { flex-wrap: wrap; width: min(800px, 96vw); justify-content: center; }
-  body.video #bar { gap: 6px; }
-  body.video #bar button { padding-inline: 9px; }
-  body:is(.scroll, .video) #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; }
+  body.scroll #bar { flex-wrap: wrap; width: min(800px, 96vw); justify-content: center; }
+  body.scroll #bar span { flex: 1 0 100%; text-align: center; font-size: 12px; }
 }
 @media (max-width: 850px) { #bar { flex-wrap: wrap; width: calc(100% - 24px); justify-content: center; } }

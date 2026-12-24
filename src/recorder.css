@@ -2,10 +2,17 @@ body { display: flex; align-items: center; gap: 8px; padding: 0 9px 0 15px; back
 #timer { display: flex; align-items: center; flex: 1; gap: 9px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: grab; }
 #timer span, #timer i { pointer-events: none; }
 #timer span { white-space: nowrap; }
-#timer i { width: 10px; height: 10px; border-radius: 50%; background: #ff555d; }
+#timer i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #ff555d; }
 [data-phase='paused'] #timer i { background: #ffc155; }
 [data-phase='recording'] #timer span, [data-phase='paused'] #timer span { font-size: 15px; }
-button { display: flex; gap: 5px; align-items: center; justify-content: center; background: #424550; padding: 0 12px; }
+#levels { display: grid; gap: 3px; width: 80px; margin-right: 4px; }
+#levels [role=meter] { display: flex; align-items: center; gap: 6px; }
+#levels svg { width: 15px; height: 15px; color: #e1e5f3; }
+#levels [role=meter] div { flex: 1; height: 7px; border-radius: 2px; background: #4b5060; overflow: hidden;
+  mask-image: repeating-linear-gradient(to right, black 0 4px, transparent 4px 5px); }
+#levels i { display: block; height: 100%; background: #64e2a6; transform-origin: left; transition: transform 90ms linear; }
+[data-phase='paused'] #levels { opacity: .55; }
+button { display: flex; flex: none; gap: 5px; align-items: center; justify-content: center; background: #424550; padding: 0 12px; white-space: nowrap; }
 button:hover:not(:disabled) { filter: brightness(1.15); }
 #pause { width: 34px; padding: 0; }
 #pause svg { stroke-width: 3.5; }

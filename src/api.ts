@@ -76,6 +76,7 @@ export interface Overlay {
 
 export interface Recording {
   id: number;
+  audio: RecordingAudio;
   phase: 'countdown' | 'starting' | 'recording' | 'paused' | 'resuming' | 'saving';
   seconds: number;
   limitSeconds: number | null;
@@ -83,6 +84,7 @@ export interface Recording {
 
 export interface RecordingOptions {
   fps: 15 | 30;
+  audio: RecordingAudio;
   cursor: boolean;
   highlight: boolean;
   maxHeight: 720 | 1080;

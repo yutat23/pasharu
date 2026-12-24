@@ -1,5 +1,5 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type Region } from './api';
+import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region } from './api';
 import { showOcr } from './ocr';
 import { HANDLES, between, isUsable, move, recordingSize, rescaleRect, resize, type Handle, type Point, type Rect } from './selection';
 
@@ -25,6 +25,7 @@ const fps = find<HTMLButtonElement>('#fps');
 const quality = find<HTMLButtonElement>('#quality');
 const limit = find<HTMLSelectElement>('#limit');
 const cursor = find<HTMLSelectElement>('#cursor');
+const audio = find<HTMLSelectElement>('#audio');
 const full = find<HTMLButtonElement>('#full');
 const hint = find('span', bar);
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
@@ -77,7 +78,7 @@ function renderBar() {
   mode.hidden = recording || scrolling;
   precise.hidden = picking;
   edit.hidden = recording || scrolling || photo.output === 'edit';
-  fps.hidden = full.hidden = cursor.hidden = quality.hidden = limit.hidden = !recording;
+  fps.hidden = full.hidden = cursor.hidden = audio.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
@@ -93,7 +94,11 @@ function renderBar() {
   if (!picking && !isUsable(rect) && photo.quick) hint.textContent = 'ドラッグで撮影　Shift で調整';
   if (scrolling) hint.textContent = '固定の見出しを除いて、縦に動く範囲を選択';
   if (recording) {
-    hint.textContent = isUsable(rect) ? '3 秒後に開始 · 音声なし' : 'ドラッグで選択 · 音声なし';
+    const start = isUsable(rect) ? '3 秒後に開始' : 'ドラッグで選択';
+    const source = audio.value === 'microphone' ? '既定のマイクを使用'
+      : audio.value === 'both' || audio.value === 'system' ? '範囲外のアプリの音も含みます' : '';
+    audio.classList.toggle('enabled', audio.value !== 'none');
+    hint.textContent = source ? start + ' · ' + source : start;
   }
 }
 
@@ -203,7 +208,7 @@ async function finish(output: PhotoOutput | null = null) {
   if (scrolling) await api.startScroll(session, index, normalized(rect));
   else if (recording) await api.startRecording(session, index, normalized(rect), {
     fps: rate, cursor: cursor.value !== 'off', highlight: cursor.value === 'ring',
-    maxHeight, limitSeconds: Number(limit.value) || null,
+    maxHeight, limitSeconds: Number(limit.value) || null, audio: audio.value as RecordingAudio,
   });
   else await api.finishRegion(session, index, normalized(rect), target, output);
 }
@@ -311,7 +316,7 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (e) => {
-  if (done || modal?.open || e.target === limit || e.target === cursor) return;
+  if (done || modal?.open || e.target instanceof HTMLSelectElement) return;
   const arrow = ARROWS[e.key];
   if (e.key === 'Escape') cancel();
   else if (e.key.toLowerCase() === 'w' && !e.altKey && !e.metaKey && !e.ctrlKey) void specifySize();
@@ -356,6 +361,17 @@ video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); }
 scrollMode.addEventListener('click', () => { scrollMode.blur(); toggleSpecial('scroll'); });
 full.addEventListener('click', () => { full.blur(); selectDisplay(); });
 limit.onchange = () => limit.blur();
+audio.onchange = () => {
+  audio.blur();
+  render();
+  void emit('overlay-audio', { session, index, value: audio.value });
+};
+void listen<{ session: number; index: number; value: RecordingAudio }>('overlay-audio', ({ payload }) => {
+  if (payload.session !== session || payload.index === index || done) return;
+  audio.value = payload.value;
+  if (!audio.value) audio.value = 'none';
+  render();
+});
 quality.addEventListener('click', () => {
   quality.blur();
   maxHeight = maxHeight === 1080 ? 720 : 1080;
@@ -418,7 +434,8 @@ async function begin({ id, mode, mac: isMac, photo: settings }: Overlay) {
   photo = settings ?? defaultPhoto;
   rate = localStorage.getItem('record-fps') === '15' ? 15 : 30;
   maxHeight = localStorage.getItem('record-quality') === '720' ? 720 : 1080;
-  // 前の録画の設定で意図せず止まらないよう、時間指定は毎回リセットする。
+  // 録音は毎回明示的に選んだときだけ行う。前の録画の停止時間も持ち越さない。
+  audio.value = 'none';
   limit.value = '0';
   const pointerMode = localStorage.getItem('record-cursor');
   cursor.value = pointerMode === 'off' || pointerMode === 'ring' ? pointerMode : 'on';
