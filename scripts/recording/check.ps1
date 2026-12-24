@@ -6,8 +6,19 @@ if ($Panel -and $Scroll) { throw 'Select one test at a time.' }
 $target = @('--lib')
 if ($Panel) { $target = @('--features', 'webview-test', '--test', 'webview') }
 if ($Release) { $target += '--release' }
-& cargo test @target --locked --manifest-path $manifest --no-run
+# Capture the exact artifact before showing the pattern. A second Cargo invocation
+# can spend the lifetime of the window waiting on a build lock or rebuilding.
+$name = if ($Panel) { 'webview' } else { 'pasharu_lib' }
+$executables = @(& cargo test @target --locked --manifest-path $manifest --no-run --message-format=json-render-diagnostics |
+    Where-Object { $_ -match '"executable":"[^"]+' } |
+    ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+    Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq $name } |
+    ForEach-Object { $_.executable })
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($executables.Count -ne 1 -or !(Test-Path -LiteralPath $executables[0] -PathType Leaf)) {
+    throw "Cargo did not build exactly one $name test executable."
+}
+$executable = $executables[0]
 
 $ProgressPreference = 'SilentlyContinue'
 if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) { throw 'Unlock the test desktop first.' }
@@ -86,9 +97,9 @@ try {
     $test = if ($Scroll) { 'scroll::strip::tests::screen_fixture' } else { 'recording::worker::tests::screen_fixture' }
     if ($Panel) {
         $env:PASHARU_TEST_PANEL = '1'
-        & cargo test --manifest-path $manifest @target --locked
+        & $executable
     } else {
-        & cargo test --manifest-path $manifest @target --locked $test -- --exact --ignored --nocapture
+        & $executable $test --exact --ignored --nocapture
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
