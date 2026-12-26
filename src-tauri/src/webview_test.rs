@@ -425,6 +425,7 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
     };
     let restored = crate::settings::Settings::load(&state.store);
     if handle.get_webview_window("settings").is_some()
+        || crate::login::login_status(handle.clone())? != crate::login::Status::On
         || state.settings.photo() != prefs
         || restored.photo() != prefs
         || state.settings.resident() != resident
@@ -491,16 +492,16 @@ fn check_shortcuts(handle: &tauri::AppHandle) -> Result<()> {
     keys[0] = "Ctrl+Alt+Shift+F19".into();
     keys[4] = "Ctrl+Alt+Shift+F20".into();
     let key = keys[0].parse::<Shortcut>()?;
-    settings::set_preferences(window.clone(), prefs, keys.clone(), resident)?;
+    settings::set_preferences(window.clone(), prefs, keys.clone(), resident, None)?;
     if !handle.global_shortcut().is_registered(key) || state.settings.action(&key) != Some(Action::Region) {
         return Err("キーの登録に失敗しました".into());
     }
     keys.swap(0, 4);
-    settings::set_preferences(window.clone(), prefs, keys, resident)?;
+    settings::set_preferences(window.clone(), prefs, keys, resident, None)?;
     if state.settings.action(&key) != Some(Action::Record) {
         return Err("キーの入れ替えに失敗しました".into());
     }
-    settings::set_preferences(window, prefs, Default::default(), resident)?;
+    settings::set_preferences(window, prefs, Default::default(), resident, None)?;
     if handle.global_shortcut().is_registered(key) || state.settings.action(&key).is_some() {
         return Err("キーの解除に失敗しました".into());
     }
@@ -597,6 +598,7 @@ pub fn run() -> Result<()> {
     }
     let app = bridge(builder)
         .manage(Clipboard::default())
+        .manage(crate::login::MockLogin(std::sync::Mutex::new(crate::login::Status::Off)))
         .manage(state)
         .setup(move |app| {
             #[cfg(target_os = "macos")]

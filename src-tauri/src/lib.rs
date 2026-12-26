@@ -6,6 +6,7 @@ mod delay;
 mod drops;
 mod idle;
 mod image_io;
+mod login;
 mod ocr;
 mod photo;
 mod pin;
@@ -505,6 +506,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_flushed,
             commands::start_capture,
             commands::open_preferences,
+            login::login_status,
             settings::set_preferences,
             delay::timer_ready,
             commands::status,

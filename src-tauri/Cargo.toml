@@ -65,4 +65,5 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = "0.3"
 
 [target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 windows = { version = "0.62.2", features = ["Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT"] }

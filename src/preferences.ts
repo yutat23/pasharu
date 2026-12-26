@@ -107,8 +107,30 @@ async function showPreferences() {
   });
   const background = el('input', { type: 'checkbox', checked: status.resident.background });
   const releaseEarly = el('input', { type: 'checkbox', checked: status.resident.releaseEarly });
+  const login = el('input', { id: 'launch-at-login', type: 'checkbox', disabled: true });
+  const loginNote = el('small');
+  let registered = false;
+  async function readLogin() {
+    if (login.checked !== registered || settings.inert) return;
+    try {
+      const state = await api.loginStatus();
+      if (login.checked !== registered) return;
+      login.disabled = false;
+      login.checked = registered = state !== 'off';
+      loginNote.textContent = state === 'approval' ? 'システム設定の「ログイン項目」で許可してください。'
+        : status.mac ? 'この Mac にログインすると pasharu を起動します。'
+        : 'Windows にサインインすると pasharu を起動します。スタートアップの設定も確認してください。';
+    } catch (e) {
+      login.disabled = true;
+      loginNote.textContent = String(e);
+    }
+  }
+  await readLogin();
+  addEventListener('focus', () => void readLogin());
   const resident = el('div', { className: 'resident-page' },
     el('h3', { textContent: '起動と常駐' }),
+    el('label', { className: 'option' }, el('div', {},
+      el('b', { textContent: 'ログイン時に自動起動' }), loginNote), login),
     el('label', { className: 'option' }, el('div', {},
       el('b', { textContent: '起動時に履歴を開かない' }),
       el('small', { textContent: `起動すると${status.mac ? 'メニューバー' : '通知領域'}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。` })), background),
@@ -147,7 +169,8 @@ async function showPreferences() {
     settings.inert = true;
     try {
       await api.setPreferences({ ...prefs, quick: quick.checked }, shortcuts.keys(),
-        { background: background.checked, releaseEarly: releaseEarly.checked });
+        { background: background.checked, releaseEarly: releaseEarly.checked },
+        login.disabled || login.checked === registered ? null : login.checked);
       await preferencesWindow.destroy();
     } catch (e) {
       message.textContent = String(e);

@@ -269,12 +269,17 @@ pub fn set_preferences(
     prefs: Preferences,
     keys: Keys,
     resident: Resident,
+    launch: Option<bool>,
 ) -> std::result::Result<(), String> {
+    if launch.is_some() && window.label() != "settings" {
+        return Err("自動起動は設定画面から変更してください".into());
+    }
     let app = window.app_handle();
     let state = app.state::<AppState>();
     let settings = &state.settings;
     let _editing = settings.editing.try_lock().map_err(|_| "設定の保存中です")?;
     let before = lock(&settings.state).clone();
+    let mut approval = false;
     let new = exchange(
         &before,
         Config {
@@ -290,7 +295,20 @@ pub fn set_preferences(
             }
             Ok(())
         },
-        |cfg| cfg.save(&state.store),
+        |cfg| {
+            cfg.save(&state.store)?;
+            // 明示的に変更した場合だけ登録する。OS が拒否したら設定とキーを元に戻す。
+            if let Some(enabled) = launch {
+                match crate::login::set(app, enabled) {
+                    Ok(result) => approval = result == crate::login::Status::Approval,
+                    Err(e) => {
+                        before.config.save(&state.store)?;
+                        return Err(e);
+                    }
+                }
+            }
+            Ok(())
+        },
     )
     .map_err(|e| e.to_string())?;
     let changed = before.active != new.active;
@@ -305,6 +323,11 @@ pub fn set_preferences(
     }
     if changed {
         settings.refresh_menus();
+    }
+    if approval {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog().message("システム設定の「ログイン項目」で pasharu の起動を許可してください。")
+            .title("pasharu").show(|_| {});
     }
     app.emit("status-changed", ()).map_err(|e| e.to_string())
 }

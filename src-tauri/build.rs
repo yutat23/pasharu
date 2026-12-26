@@ -10,7 +10,9 @@ fn main() {
             println!("cargo:rerun-if-changed=src/recording/macos.m");
             println!("cargo:rerun-if-changed=src/recording/reader.m");
             println!("cargo:rerun-if-changed=src/ocr/macos.m");
+            println!("cargo:rerun-if-changed=src/login.m");
             cc::Build::new()
+                .file("src/login.m")
                 .file("src/recording/macos.m")
                 .file("src/recording/reader.m")
                 .file("src/recording/input.m")
@@ -19,6 +21,7 @@ fn main() {
                 .compile("pasharu_native");
             for framework in [
                 "Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "ScreenCaptureKit", "Vision",
+                "ServiceManagement",
             ] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
