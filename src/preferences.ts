@@ -88,10 +88,10 @@ export function showPreferences(status: Status, keysFirst: boolean,
     choices,
     el('label', { className: 'option' }, el('div', {},
       el('b', { textContent: 'ドラッグを終えたらすぐ撮影' }),
-      el('small', { textContent: 'Shift を押しながら選ぶと、確定前に範囲を調整できます。' })), quick),
+      el('small', { textContent: `${status.mac ? '⌘' : 'Ctrl'} を押しながら離すとコピーのみ、Shift で範囲を調整できます。` })), quick),
     previewRow,
     el('p', { className: 'hint' }, icon('keys'),
-      `範囲選択中は E ですぐに編集、${status.mac ? '⌘C' : 'Ctrl+C'} でコピーのみ。`));
+      `範囲・ウィンドウ・全画面の選択中は E で編集、${status.mac ? '⌘C' : 'Ctrl+C'} でコピーのみ。`));
   const shortcuts = shortcutEditor(status, (issue) => {
     message.textContent = issue;
     message.hidden = !issue;

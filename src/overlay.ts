@@ -220,6 +220,15 @@ function selectDisplay() {
   render();
 }
 
+function copyModifier(e: MouseEvent | KeyboardEvent) {
+  // Windows の撮影開始キー（Ctrl+Alt+数字）を放す前のクリックは通常どおり扱う。
+  return mac ? e.metaKey : e.ctrlKey && !e.altKey;
+}
+
+function confirmSelection(e: MouseEvent | KeyboardEvent) {
+  void finish(copyModifier(e) ? 'copyOnly' : null);
+}
+
 async function finish(output: PhotoOutput | null = null) {
   if (done || drag || !isUsable(rect) || shoot.disabled) return;
   done = true;
@@ -312,14 +321,16 @@ function endDrag(e: PointerEvent) {
   loupe.hidden = true;
   if (!isUsable(rect)) rect = null;
   render();
-  if (quick) void finish();
+  if (quick) confirmSelection(e);
 }
 addEventListener('pointerup', endDrag);
 addEventListener('pointercancel', endDrag);
 document.documentElement.addEventListener('pointerleave', () => (loupe.hidden = true));
-box.addEventListener('dblclick', () => void finish());
+box.addEventListener('dblclick', confirmSelection);
 addEventListener('click', (e) => {
-  if (picking && !bar.contains(e.target as Node)) void finish(e.shiftKey ? 'edit' : null);
+  if (!picking || bar.contains(e.target as Node)) return;
+  if (e.shiftKey) void finish('edit');
+  else confirmSelection(e);
 });
 addEventListener('contextmenu', (e) => {
   if (modal?.open) return;
@@ -348,7 +359,11 @@ addEventListener('keydown', (e) => {
   else if (e.key === ' ' && !recording && !scrolling && !(document.activeElement instanceof HTMLButtonElement)) {
     if (!e.repeat) chooseMode(picking ? 'region' : 'window');
   }
-  else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
+  else if (e.key === 'Enter') {
+    // 通常の Enter はフォーカス中のボタンに渡す。コピーのショートカットは選択全体に適用する。
+    if (document.activeElement instanceof HTMLButtonElement && (recording || scrolling || !copyModifier(e))) return;
+    confirmSelection(e);
+  }
   else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish('edit');
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
     if (!recording && !scrolling) void finish('copyOnly');
@@ -371,7 +386,7 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
-shoot.addEventListener('click', () => void finish());
+shoot.addEventListener('click', confirmSelection);
 for (const b of [precise, size]) b.onclick = () => { b.blur(); void specifySize(); };
 edit.addEventListener('click', () => void finish('edit'));
 ocr.addEventListener('click', extractText);
