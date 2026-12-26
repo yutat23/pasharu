@@ -19,6 +19,7 @@ mod scroll;
 mod settings;
 mod store;
 mod transform;
+mod tray;
 mod update;
 mod windows;
 #[cfg(feature = "webview-test")]
@@ -475,12 +476,8 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         quit: quit_item,
     });
 
-    let tray = TrayIconBuilder::with_id("main").tooltip("pasharu").menu(&menu);
-    #[cfg(target_os = "macos")]
-    let tray = tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true);
-    #[cfg(not(target_os = "macos"))]
-    let tray = tray.icon(tauri::include_image!("icons/32x32.png"));
-    tray.on_menu_event(|app, event| {
+    let tray = TrayIconBuilder::with_id(tray::ID).tooltip("pasharu").menu(&menu);
+    let tray = tray.on_menu_event(|app, event| {
         let id = event.id().as_ref();
         if id == "quit" {
             quit(app);
@@ -499,8 +496,8 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         } else if let Some((action, ..)) = ACTIONS.iter().find(|a| a.1 == id) {
             perform(app, *action);
         }
-    })
-    .build(app)?;
+    });
+    tray::install(app, tray)?;
     app.state::<AppState>().settings.register(app, actions)
 }
 
