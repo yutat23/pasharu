@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="320" viewBox="0 0 20 20">
+  <defs>
+    <path id="open" d="M13.35 8.1V10" stroke-width="2.25"/>
+    <path id="wink" d="M14.6 7.5L11.8 9L14.6 10.65" stroke-width="1.9"/>
+  </defs>
+  <g fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.1 6V4.5Q2.1 2.5 4.1 2.5H6.4M2.1 14V15.5Q2.1 17.5 4.1 17.5H6.4M13.6 17.5H15.9Q17.9 17.5 17.9 15.5V14" stroke-width="2.15"/>
+    <path d="M13 4.2L14.3 1.6M16.35 5.3L18.5 4.35" stroke-width="2.12"/>
+    <path d="M6.65 8.1V10" stroke-width="2.25"/>
+    <path d="M8.45 12.8Q10 14.4 11.55 12.8" stroke-width="1.55"/>
+    <use xlink:href="#open"/>
+  </g>
+</svg>

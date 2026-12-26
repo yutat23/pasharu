@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=icons");
     println!("cargo:rerun-if-changed=src/recording/encoder.h");
     println!("cargo:rerun-if-changed=src/recording/reader.h");
     println!("cargo:rerun-if-changed=src/recording/input.h");

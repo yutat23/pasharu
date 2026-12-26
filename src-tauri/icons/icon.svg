@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sun" x2=".22" y2="1">
+      <stop stop-color="#ffab83"/>
+      <stop offset=".62" stop-color="#fb684e"/>
+      <stop offset="1" stop-color="#ef4e3d"/>
+    </linearGradient>
+    <linearGradient id="lagoon" x2="1" y2=".35">
+      <stop stop-color="#4cc7b2"/>
+      <stop offset="1" stop-color="#139a9b"/>
+    </linearGradient>
+    <linearGradient id="deep" x2=".7" y2="1">
+      <stop stop-color="#126876"/>
+      <stop offset="1" stop-color="#0c4050"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".5"/>
+      <stop offset=".52" stop-color="#fff" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#08283a" stop-opacity=".25"/>
+    </linearGradient>
+    <path id="tile" d="M128 21C178 21 203 21 219 37C235 53 235 78 235 128S235 203 219 219C203 235 178 235 128 235S53 235 37 219C21 203 21 178 21 128S21 53 37 37C53 21 78 21 128 21Z"/>
+    <clipPath id="edge"><use xlink:href="#tile"/></clipPath>
+    <g id="face">
+      <path d="M70 96V82Q70 69 83 69H98M70 150V165Q70 178 83 178H98M158 178H173Q186 178 186 165V150" stroke-width="14.5"/>
+      <path d="M103 110V121" stroke-width="14"/>
+      <path d="M114 140Q128 154 142 140" stroke-width="9.5"/>
+    </g>
+  </defs>
+  <use xlink:href="#tile" fill="url(#sun)"/>
+  <g clip-path="url(#edge)">
+    <path d="M5 180Q48 136 123 167T252 137V243H5Z" fill="url(#lagoon)"/>
+    <path d="M5 213Q49 183 123 197T252 170V248H5Z" fill="url(#deep)"/>
+  </g>
+  <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+  <g fill="none" stroke="#fffcf2" stroke-linecap="round" stroke-linejoin="round">
+    <use xlink:href="#face" stroke="#a83326" opacity=".16" transform="translate(0 3)"/>
+    <use xlink:href="#face"/>
+    <path d="M157 73L168 51M181 86L203 77" stroke="#fff3b9" stroke-width="13"/>
+    <path d="M161 107L145 116L161 124" stroke-width="10.5"/>
+  </g>
+</svg>
