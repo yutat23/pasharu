@@ -608,6 +608,7 @@ export const english = {
   'ドラッグを終えたらすぐ撮影': 'Capture as soon as I finish dragging',
   '{0} を押しながら離すとコピーのみ、Shift で範囲を調整できます。': 'Hold {0} on release to copy only, or Shift to adjust the region.',
   '選択中は E で編集、Shift＋E で編集してコピー、{0} でコピーのみ。': 'E to save and edit · Shift+E to edit and copy · {0} to copy only',
+  'ログイン項目が見つかりません。オンにして保存すると登録を試みます。': 'macOS couldn’t find a login item. Turn this on and save to try registering it.',
   'システム設定の「ログイン項目」で許可してください。': 'Allow pasharu under Login Items in System Settings.',
   'この Mac にログインすると pasharu を起動します。': 'Start pasharu when you log in to this Mac.',
   'Windows にサインインすると pasharu を起動します。スタートアップの設定も確認してください。': 'Start pasharu when you sign in to Windows. Check Startup Apps if it doesn’t open.',

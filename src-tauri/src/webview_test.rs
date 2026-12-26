@@ -405,6 +405,8 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
             if (query('#tab-general').textContent !== (english ? 'General' : '一般') ||
                 query('.binding span').textContent !== (english ? 'Capture region' : '範囲を撮影'))
               throw Error('設定とショートカットの言語が一致しません');
+            const login = query('#launch-at-login');
+            if (login.disabled || login.checked) throw Error('自動起動の初期状態が不正です');
             query('#language').value = english ? 'ja' : 'en';
             for (const checkbox of document.querySelectorAll('#settings .resident-page [type=checkbox]')) checkbox.click();
             await report('prefs');
@@ -640,9 +642,13 @@ pub fn run() -> Result<()> {
     if test_keys {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
+    #[cfg(target_os = "macos")]
+    let login = crate::login::Status::NotFound;
+    #[cfg(not(target_os = "macos"))]
+    let login = crate::login::Status::Off;
     let app = bridge(builder)
         .manage(Clipboard::default())
-        .manage(crate::login::MockLogin(std::sync::Mutex::new(crate::login::Status::Off)))
+        .manage(crate::login::MockLogin(std::sync::Mutex::new(login)))
         .manage(state)
         .setup(move |app| {
             #[cfg(target_os = "macos")]

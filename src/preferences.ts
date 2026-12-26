@@ -117,8 +117,9 @@ async function showPreferences() {
       const state = await api.loginStatus();
       if (login.checked !== registered) return;
       login.disabled = false;
-      login.checked = registered = state !== 'off';
+      login.checked = registered = state === 'on' || state === 'approval';
       loginNote.textContent = state === 'approval' ? tr('システム設定の「ログイン項目」で許可してください。')
+        : state === 'notFound' ? tr('ログイン項目が見つかりません。オンにして保存すると登録を試みます。')
         : status.mac ? tr('この Mac にログインすると pasharu を起動します。')
         : tr('Windows にサインインすると pasharu を起動します。スタートアップの設定も確認してください。');
     } catch (e) {

@@ -10,6 +10,7 @@ int pasharu_login_status(void) {
                 case SMAppServiceStatusNotRegistered: return 0;
                 case SMAppServiceStatusEnabled: return 1;
                 case SMAppServiceStatusRequiresApproval: return 2;
+                case SMAppServiceStatusNotFound: return 3;
                 default: return -1;
             }
         }

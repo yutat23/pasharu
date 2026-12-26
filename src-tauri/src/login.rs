@@ -9,11 +9,13 @@ pub enum Status {
     Off,
     On,
     Approval,
+    #[cfg(target_os = "macos")]
+    NotFound,
 }
 
 impl Status {
     fn registered(self) -> bool {
-        self != Self::Off
+        matches!(self, Self::On | Self::Approval)
     }
 }
 
@@ -31,6 +33,8 @@ mod platform {
             0 => Ok(Status::Off),
             1 => Ok(Status::On),
             2 => Ok(Status::Approval),
+            // 初回登録前にも返る。明示的にオンにしたときだけ登録を試し、結果を再確認する。
+            3 => Ok(Status::NotFound),
             _ => Err(tr!(
                 "アプリケーションフォルダに pasharu.app をインストールしてから設定してください。",
                 "Install pasharu.app in the Applications folder to use this option.",
@@ -147,6 +151,8 @@ mod tests {
     #[test]
     fn 承認待ちは登録済みとして扱い繰り返し登録しない() {
         assert!(!Status::Off.registered());
+        #[cfg(target_os = "macos")]
+        assert!(!Status::NotFound.registered());
         assert!(Status::On.registered() && Status::Approval.registered());
     }
 }

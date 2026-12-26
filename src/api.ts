@@ -179,7 +179,7 @@ export const api = {
     : invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
   openPreferences: (shortcuts = false) => invoke<void>('open_preferences', { shortcuts }),
-  loginStatus: () => invoke<'on' | 'off' | 'approval'>('login_status'),
+  loginStatus: () => invoke<'on' | 'off' | 'approval' | 'notFound'>('login_status'),
   setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences, launch: boolean | null, language: Language) =>
     invoke<void>('set_preferences', { prefs, keys, resident, launch, language }),
   timerReady: () => invoke<void>('timer_ready'),
