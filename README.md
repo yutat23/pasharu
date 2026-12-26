@@ -1,88 +1,97 @@
 # pasharu
 
-Mac と Windows で使えるスクリーンショット・画面録画アプリです。撮った画像に番号や吹き出しを付けて、そのままチャットに貼り付けられます。操作の流れを伝えたいときは、画面を録画して必要な部分だけを動画や GIF にできます。
+[English](README.md) | [日本語](README.ja.md)
 
-**[最新版をダウンロード](https://github.com/yutat23/pasharu/releases/latest)**　·　[最初の撮影](#最初の撮影)　·　[音声付きで録画する](#音声付きで録画する)　·　[使い方ガイド](docs/guide.md)
+Take screenshots and record your screen on Mac and Windows. Copy a window straight into a chat, add numbered steps and callouts, or turn a screen recording into a short MP4 or GIF.
 
-![編集画面で「保存」ボタンを吹き出しで指し、寸法線で幅を示した例](docs/images/editor.png)
+**[Download the latest release](https://github.com/yutat23/pasharu/releases/latest)** · [First screenshot](#first-screenshot) · [Record with audio](#record-with-audio) · [User guide](docs/guide.en.md)
 
-## インストール
+![The Edit & copy window with a callout pointing to the Add comments switch](docs/images/editor-en.png)
 
-[ダウンロードページ](https://github.com/yutat23/pasharu/releases/latest) の **Assets** から、お使いのパソコンに合うファイルを選びます。
+## Install
 
-| お使いのパソコン | ダウンロードするファイル | インストール方法 |
+Open **Assets** on the [releases page](https://github.com/yutat23/pasharu/releases/latest) and choose the file for your computer.
+
+| Platform | Filename ending | Installation |
 |---|---|---|
-| Mac（macOS 13 以降、Apple シリコン・Intel 共通） | 名前が `_universal.dmg` で終わるファイル | 開いて pasharu を「アプリケーション」にドラッグ |
-| Windows（x64） | 名前が `_x64-setup.exe` で終わるファイル | ダブルクリックし、画面の案内に沿ってインストール |
+| Mac with Apple silicon or Intel, macOS 13 or later | `_universal.dmg` | Open the disk image and drag pasharu to Applications. |
+| Windows x64 | `_x64-setup.exe` | Run the installer and follow the prompts. |
 
-起動すると、Mac ではメニューバー、Windows ではタスクバーの通知領域にアイコンが表示されます。ここから撮影や録画を始められます。
+After you launch pasharu, look for its icon in the Mac menu bar or the Windows notification area. You can start a capture or recording from there.
 
-**Mac で初めて撮影するとき**は、履歴画面の「設定を開く」から pasharu の画面収録を許可し、アプリを再起動してください。
+**On your first capture on Mac**, click **Open System Settings** in History, allow pasharu to record your screen, then quit and reopen pasharu.
 
-## 最初の撮影
+## First screenshot
 
-1. Mac は **⌥（option）+ 1**、Windows は **Ctrl + Alt + 1** を押します。
-2. 撮りたいところをドラッグで囲みます。範囲を調整して **Enter** を押すと、画像がコピーされて履歴にも残ります。
-3. チャットや資料を開いて、Mac は **⌘ + V**、Windows は **Ctrl + V** で貼り付けます。
+1. Press **⌥ (Option) + 1** on Mac or **Ctrl + Alt + 1** on Windows.
+2. Drag around the area you want. Adjust the edges and press **Enter**. By default, pasharu copies the screenshot and saves it in History.
+3. Paste it into a chat or document with **⌘ + V** on Mac or **Ctrl + V** on Windows.
 
-**今回だけ履歴に残したくないときは、範囲を囲んで「コピーのみ」を押します。** Mac は **⌘ + C**、Windows は **Ctrl + C** でも同じです。プレビューは開かず、そのまま貼り付けられます。
+**To skip History**, click **Copy only** after selecting an area, or press **⌘ + C** on Mac or **Ctrl + C** on Windows. You can paste immediately. No preview opens.
 
-**いま操作しているウィンドウだけをコピーするには**、Mac は **⌥ + 7**、Windows は **Ctrl + Alt + 7** を押します。履歴には残りません。別のウィンドウを選ぶときは、撮影バーの「ウィンドウ」→「コピーのみ」を選び、青く囲まれた対象をクリックします。
+**To copy the active window**, press **⌥ + 7** on Mac or **Ctrl + Alt + 7** on Windows. This always skips History. To pick a different window, select **Window** and **Copy only** on the capture bar, then click the highlighted window.
 
-**書き込んでから貼りたいときは「編集してコピー」（Shift + E）を選びます。** **N** で番号、**B** で吹き出し、**A** で矢印を入れ、右上の「コピーして閉じる」で完成画像だけをコピーできます。元画像も編集内容も履歴には残りません。あとで編集し直すときは「撮影して編集」（**E**）で履歴に保存してください。
+**To annotate before pasting**, select **Edit & copy** or press **Shift + E**. Press **N** for numbered steps, **B** for a callout, or **A** for an arrow. Click **Copy & close** to copy the finished image. The original and your edits stay out of History. To edit the image again later, choose **Save & edit** (**E**) instead.
 
-### よく使うショートカット
+### Default shortcuts
 
-| 操作 | Mac | Windows |
+| Action | Mac | Windows |
 |---|---|---|
-| 範囲を選んで撮影 | ⌥ + 1 | Ctrl + Alt + 1 |
-| ウィンドウを撮影 | ⌥ + 2 | Ctrl + Alt + 2 |
-| ポインターがある画面全体を撮影 | ⌥ + 3 | Ctrl + Alt + 3 |
-| 前回と同じ範囲を撮影 | ⌥ + 4 | Ctrl + Alt + 4 |
-| 録画範囲を選択・録画を停止 | ⌥ + 5 | Ctrl + Alt + 5 |
-| スクロール撮影を開始・次の画面を追加 | ⌥ + 6 | Ctrl + Alt + 6 |
-| アクティブウィンドウをコピー | ⌥ + 7 | Ctrl + Alt + 7 |
-| 前回のウィンドウを移動・リサイズ後も撮影 | ⌥ + 8 | Ctrl + Alt + 8 |
-| 履歴を開く | ⌥ + H | Ctrl + Alt + H |
+| Capture a region | ⌥ + 1 | Ctrl + Alt + 1 |
+| Choose a window | ⌥ + 2 | Ctrl + Alt + 2 |
+| Capture the screen under the pointer | ⌥ + 3 | Ctrl + Alt + 3 |
+| Capture the last region again | ⌥ + 4 | Ctrl + Alt + 4 |
+| Select a recording area or stop recording | ⌥ + 5 | Ctrl + Alt + 5 |
+| Start a scrolling capture or add the next section | ⌥ + 6 | Ctrl + Alt + 6 |
+| Copy the active window | ⌥ + 7 | Ctrl + Alt + 7 |
+| Recapture the last window, even after moving or resizing it | ⌥ + 8 | Ctrl + Alt + 8 |
+| Open History | ⌥ + H | Ctrl + Alt + H |
 
-ほかのアプリとキーが重なるときは、履歴の「撮影の設定」→「ショートカット」で変更できます。
+If a shortcut conflicts with another app, change it under **Settings → Shortcuts**.
 
-## 音声付きで録画する
+## Language and startup
 
-1. Mac は **⌥ + 5**、Windows は **Ctrl + Alt + 5** で録画したい範囲を囲みます。
-2. 録画バーの「音声なし」を開き、**マイクのみ**、**PCの音のみ**、**PCの音＋マイク** から選びます。音を入れないときはそのままにします。
-3. 「録画を開始」を押すと、3 秒後に録画が始まります。録画中は音量メーターで音が入っているか確認できます。
-4. 「停止」を押すと、履歴に MP4 が保存されます。「動画を編集」で待ち時間を取り除いたり、短い GIF を作ったりできます。
+Open **Settings** from History, the menu bar, or the notification area. In History you can also press **⌘ + ,** on Mac or **Ctrl + ,** on Windows. Choose **General**, make your changes, and click **Save settings**.
 
-<img src="docs/images/recording.png" width="354" alt="マイクとPCの音のメーター、一時停止、停止を表示した録画パネル">
+- **Display language** defaults to **System default**. The app uses Japanese on a Japanese system and English otherwise. You can also select **English** or **日本語**.
+- **Launch at login** is off by default. Turn it on to start pasharu when you sign in. Turn on **Hide History on startup** as well to start quietly in the background.
 
-録画のたびに「音声なし」に戻ります。マイクを初めて使うときは、アクセスの許可を求められることがあります。**PC の音には、録画範囲外のアプリや通知の音も入ります。** マイクと一緒に録ると、両方の音をまとめて保存します。
+## Record with audio
 
-## こんなときは
+1. Press **⌥ + 5** on Mac or **Ctrl + Alt + 5** on Windows and drag to select an area.
+2. Open **No audio** on the recording bar. Choose **Mic only**, **System only**, or **System + mic**. Leave **No audio** selected for a silent recording.
+3. Click **Start recording**. Recording begins after a three-second countdown. Watch the level meters to check the sound.
+4. Click **Stop** to save an MP4 in History. Use **Edit video** to cut out a pause or make a short GIF.
 
-- **[縦に長いページを 1 枚にしたい](docs/guide.md#縦に長いページを撮る)** — 少しずつ下にスクロールして「追加」を押すと、重なった部分を合わせてつなげます。
-- **[画像の文字をコピーしたい](docs/guide.md#すぐ貼る先に編集する履歴を残さない)** — 撮影範囲を囲んで **T** を押すと、パソコン上で文字を読み取ります。
-- **[名前やメールアドレスを隠したい](docs/guide.md#共有前に個人情報を隠す)** — 編集画面で **M** を押し、「文字を選んで隠す…」から対象の行を塗りつぶします。
-- **[変更前と変更後を見比べたい](docs/guide.md#画像を比較する)** — 履歴で静止画を 2 枚選び、「2 枚を比較」を押します。横並び、スライド、赤い差分の表示を切り替え、そのままコピーできます。
-- **[録画から音を消したい](docs/guide.md#録画から画像や短い動画を作る)** — 「動画を編集」で「音声を残す」をオフにし、「無音の MP4 を作成」を押します。
-- **[常駐中のメモリ使用量を抑えたい](docs/guide.md#履歴を整理する)** — 「撮影の設定」→「常駐」で「起動時に履歴を開かない」「非表示の画面を早めに解放」をオンにします。
+<img src="docs/images/recording-en.png" width="354" alt="Recording controls with microphone and system audio meters, Pause, and Stop">
 
-## 画像と録画の扱い
+Each recording starts with **No audio** selected. The first time you use the microphone, your system may ask for permission. **System audio can include notifications and sounds from apps outside the recorded area.** Recording both sources mixes them into one track.
 
-履歴の画像と録画はお使いのパソコンに保存されます。静止画を履歴に残したくないときは「撮影の設定」→「静止画」で「コピーのみ」か「編集してコピー」を選べます。
+## More things to try
 
-**共有する前に、完成した画像や動画を確認してください。** 履歴に保存した場合、塗りつぶす前の画像や音声を消す前の録画も残ります。共有には、編集画面からコピー・保存した画像や、編集後に作成した動画を使ってください。
+- **[Capture a long page](docs/guide.en.md#capture-a-scrolling-page)**. Scroll a little at a time and click **Add**. pasharu matches the overlapping sections.
+- **[Copy text from an image](docs/guide.en.md#choose-what-happens-after-a-capture)**. Select a region and press **T** to recognize text on your computer.
+- **[Hide names and email addresses](docs/guide.en.md#redact-sensitive-information)**. Press **M** in the editor, click **Redact text…**, and select the lines to cover.
+- **[Compare before and after](docs/guide.en.md#compare-two-images)**. Select two screenshots in History and click **Compare images**. Copy the side-by-side view, move the slider, or highlight changes in red.
+- **[Remove audio](docs/guide.en.md#edit-a-recording)**. Open **Edit video**, clear **Keep audio**, and click **Create silent MP4**.
+- **[Reduce background memory use](docs/guide.en.md#change-settings)**. In **Settings → General**, enable **Hide History on startup** and **Free memory sooner**.
+
+## Your images and recordings
+
+History is stored on your computer. If you usually want to skip History, choose **Copy only** or **Edit & copy** under **Settings → Screenshots**.
+
+**Check the finished image or recording before sharing it.** History keeps the original image before redaction and the original recording with its audio. Share the image you copied or saved from the editor, or the new video you exported.
 
 <details>
-<summary>履歴の保存先とバックアップ</summary>
+<summary>Back up History</summary>
 
-アプリを終了してから、次のフォルダー全体をコピーしてください。
+Quit pasharu and copy the entire folder for your platform.
 
 - Mac　`~/Library/Application Support/com.yutat23.pasharu`
 - Windows　`%APPDATA%\com.yutat23.pasharu`
 
 </details>
 
-## アップデート
+## Updates
 
-履歴画面の「更新を確認」から新しいバージョンを確認できます。「更新する」を押すと、更新後に pasharu が再起動します。Mac で更新後に撮影できなくなったときは、画面収録の許可をもう一度確認してください。
+Click **Check for updates** in History. Choose **Update** to install a new version and restart pasharu. If you have trouble capturing on Mac after an update, check the screen recording permission again.
