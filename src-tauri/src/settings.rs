@@ -23,6 +23,13 @@ fn read_keys<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<
         // 一時停止の追加前に保存したスクロールと履歴の割り当てを引き継ぐ。
         keys.insert(5, String::new());
     }
+    if keys.len() == 8 {
+        // 履歴キーの前に追加。使用中の割り当てを優先し、重なった新しいキーだけを無効にする。
+        for (index, key) in [(7, SHORTCUTS[7]), (8, SHORTCUTS[8])] {
+            let value = if keys.iter().any(|k| k == key) { "" } else { key };
+            keys.insert(index, value.to_string());
+        }
+    }
     keys.try_into().map_err(|_: Vec<String>| serde::de::Error::custom("キーの件数が不正です"))
 }
 
@@ -292,6 +299,9 @@ pub fn set_preferences(
         if let Some(last) = lock(&state.last_region).as_mut() {
             last.output = prefs.output;
         }
+        if let Some(last) = lock(&state.last_window).as_mut() {
+            last.output = prefs.output;
+        }
     }
     if changed {
         settings.refresh_menus();
@@ -415,9 +425,25 @@ mod tests {
         assert_eq!(cfg.keys[4], "F16");
         assert_eq!(cfg.keys[5], "");
         assert_eq!(cfg.keys[6], "Ctrl+Alt+S");
-        assert_eq!(cfg.keys[7], "Ctrl+Alt+B");
+        assert_eq!(cfg.keys[9], "Ctrl+Alt+B");
         assert!(parse(&cfg.keys).is_ok());
         assert!(serde_json::from_str::<Config>(r#"{"keys":["F9"]}"#).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ウィンドウ撮影のキーと重なった旧設定と履歴キーを維持する() -> Result<()> {
+        let mut keys = defaults().to_vec();
+        keys.drain(7..9);
+        keys[0] = SHORTCUTS[7].into();
+        keys[7] = "F16".into();
+        let cfg: Config = serde_json::from_value(serde_json::json!({"keys":keys, "output":"copyOnly"}))?;
+        assert_eq!(cfg.keys[0], SHORTCUTS[7]);
+        assert_eq!(cfg.keys[7], "");
+        assert_eq!(cfg.keys[8], SHORTCUTS[8]);
+        assert_eq!(cfg.keys[9], "F16");
+        assert_eq!(cfg.photo.output, crate::photo::Output::CopyOnly);
+        parse(&cfg.keys)?;
         Ok(())
     }
 

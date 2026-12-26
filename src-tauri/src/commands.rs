@@ -29,6 +29,7 @@ pub struct Status {
     resident: crate::settings::Resident,
     shortcuts: Vec<crate::settings::Binding>,
     can_repeat: bool,
+    can_repeat_window: bool,
     recording: Option<recording::Status>,
     scrolling: bool,
     mac: bool,
@@ -316,6 +317,7 @@ pub fn status(state: State<AppState>) -> Status {
         resident: state.settings.resident(),
         shortcuts: state.settings.bindings(),
         can_repeat: lock(&state.last_region).is_some(),
+        can_repeat_window: lock(&state.last_window).is_some(),
         recording: state.recorder.current(),
         scrolling: lock(&state.scroll).is_some(),
         mac: cfg!(target_os = "macos"),
@@ -419,29 +421,25 @@ pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region,
     if let Some(output) = output {
         prefs.output = output;
     }
-    let mut repeat = None;
     let result = (|| -> crate::Result<_> {
         let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
         if let Some(n) = target {
             drop(frame);
             let target = current.targets.get().and_then(|r| r.as_ref().ok())
                 .and_then(|v| v.get(n)).ok_or("選んだウィンドウが見つかりません")?;
-            return target.capture();
+            return crate::capture_window(&app, *target, prefs);
         }
         let last = capture::LastRegion {
             display: frame.display, pixels: frame.image.dimensions(), region, output: prefs.output,
         };
-        let image = capture::take_region(frame, region)?;
-        repeat = Some(last);
-        Ok(image)
+        crate::photo::finish(&app, capture::take_region(frame, region)?, prefs)?;
+        *lock(&app.state::<AppState>().last_region) = Some(last);
+        let _ = app.emit("status-changed", ());
+        Ok(())
     })();
-    let result = result.and_then(|image| crate::photo::finish(&app, image, prefs));
     // 選択画面はもう閉じているので、エラーはダイアログで伝える
     if let Err(e) = result {
         crate::report(&app, &e);
-    } else if let Some(last) = repeat {
-        *lock(&app.state::<AppState>().last_region) = Some(last);
-        let _ = app.emit("status-changed", ());
     }
     Ok(())
 }

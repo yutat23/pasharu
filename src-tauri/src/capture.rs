@@ -195,6 +195,13 @@ impl Region {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct LastWindow {
+    pub target: Target,
+    pub output: crate::photo::Output,
+}
+
+#[derive(Clone, Copy)]
 pub struct Target {
     id: u32,
     pid: u32,
@@ -246,13 +253,27 @@ impl Target {
         })
     }
 
+    /// 選択時の座標は使わない。閉じたときに背後の別のウィンドウを撮らない。
     pub fn capture(&self) -> Result<RgbaImage> {
         let window = Window::all()?
             .into_iter()
             .find(|w| w.id().ok() == Some(self.id) && w.pid().ok() == Some(self.pid))
-            .ok_or("選んだウィンドウが見つかりません")?;
+            .ok_or("対象のウィンドウが見つかりません。表示してから選び直してください")?;
+        #[cfg(not(target_os = "macos"))]
+        if window.is_minimized()? {
+            return Err("最小化したウィンドウを元に戻してください".into());
+        }
         Ok(window.capture_image()?)
     }
+}
+
+/// macOS の is_focused はアプリ単位のため、その中で最前面の対象を選ぶ。
+pub fn active_window() -> Result<Target> {
+    Window::all()?
+        .into_iter()
+        .filter(|w| w.is_focused().unwrap_or(false))
+        .find_map(Target::from_window)
+        .ok_or_else(|| "撮影するアプリのウィンドウを手前に出してから実行してください".into())
 }
 
 /// 手前から順に並ぶ。タイトルやウィンドウの内容は取得しない。

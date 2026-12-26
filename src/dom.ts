@@ -33,6 +33,8 @@ export const ICONS = {
   down: 'M6 9l6 6 6-6',
   region: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 9h8v6H8z',
   window: 'M3 4h18v16H3zM3 9h18M7 6.5h.2',
+  activeWindow: 'M3 17V4h16v4M3 9h7M9 12h12v9H9zM6 6.5h.2',
+  repeatWindow: 'M10 20H3V4h18v6M3 9h18M14 12v4h4M14 16a4 4 0 114 5',
   screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
   repeat: 'M4 5v5h5M4 10a8 8 0 118 10',
   videos: 'M3 6h12v12H3zM15 10l6-4v12l-6-4',

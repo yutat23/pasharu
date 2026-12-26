@@ -72,7 +72,9 @@ function setMenu(open: boolean) {
   delay.value = '0';
   const buttons = (status?.shortcuts ?? []).flatMap(({ action: mode, label }) => mode === 'library' || mode === 'pause' ? [] : [el('button', {
     className: 'mode-' + mode,
-    disabled: mode === 'repeat' && !status?.canRepeat, onclick: () => shoot(mode),
+    disabled: mode === 'repeat' && !status?.canRepeat || mode === 'repeatWindow' && !status?.canRepeatWindow,
+    title: mode === 'activeWindow' ? '手前のウィンドウを履歴に残さずコピーします' : label,
+    onclick: () => shoot(mode),
   }, icon(mode), label, el('kbd', { textContent: shortcut(mode) }))]);
   menu.replaceChildren(el('label', {}, '静止画タイマー', delay), ...buttons);
   menu.querySelector('button')?.focus();

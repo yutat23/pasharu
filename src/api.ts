@@ -49,12 +49,13 @@ export interface Status {
   photo: PhotoPreferences;
   shortcuts: Binding[];
   canRepeat: boolean;
+  canRepeatWindow: boolean;
   recording: Recording | null;
   scrolling: boolean;
   mac: boolean;
 }
 
-export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record' | 'scroll';
+export type CaptureMode = 'region' | 'window' | 'screen' | 'repeat' | 'record' | 'scroll' | 'activeWindow' | 'repeatWindow';
 export interface Binding {
   action: CaptureMode | 'library' | 'pause';
   label: string;

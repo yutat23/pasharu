@@ -38,11 +38,14 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(target_os = "macos")]
-const SHORTCUTS: [&str; 8] = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "", "Alt+6", "Alt+H"];
+const SHORTCUTS: [&str; ACTIONS.len()] = [
+    "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "", "Alt+6", "Alt+7", "Alt+8", "Alt+H",
+];
 // Windows の Alt+英数字はアプリのメニュー操作と重なるので避ける
 #[cfg(not(target_os = "macos"))]
-const SHORTCUTS: [&str; 8] = [
-    "Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "", "Ctrl+Alt+6", "Ctrl+Alt+H",
+const SHORTCUTS: [&str; ACTIONS.len()] = [
+    "Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "", "Ctrl+Alt+6",
+    "Ctrl+Alt+7", "Ctrl+Alt+8", "Ctrl+Alt+H",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -55,10 +58,12 @@ pub enum Action {
     Record,
     Pause,
     Scroll,
+    ActiveWindow,
+    RepeatWindow,
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 8] = [
+const ACTIONS: [(Action, &str, &str); 10] = [
     (Action::Region, "region", "範囲を撮影"),
     (Action::Window, "window", "ウィンドウを撮影"),
     (Action::Screen, "screen", "全画面を撮影"),
@@ -66,6 +71,8 @@ const ACTIONS: [(Action, &str, &str); 8] = [
     (Action::Record, "record", "画面を録画"),
     (Action::Pause, "pause", "録画の一時停止・再開"),
     (Action::Scroll, "scroll", "スクロール撮影"),
+    (Action::ActiveWindow, "activeWindow", "アクティブウィンドウをコピー"),
+    (Action::RepeatWindow, "repeatWindow", "前回のウィンドウを撮影"),
     (Action::Library, "library", "履歴を開く"),
 ];
 
@@ -93,6 +100,7 @@ pub struct AppState {
     timer: Mutex<Option<delay::Timer>>,
     drops: drops::Pending,
     last_region: Mutex<Option<capture::LastRegion>>,
+    last_window: Mutex<Option<capture::LastWindow>>,
     next_session: AtomicU64,
     recorder: recording::Recorder,
     scroll: Mutex<Option<Arc<scroll::Session>>>,
@@ -116,6 +124,7 @@ impl AppState {
             timer: Mutex::default(),
             drops: drops::Pending::default(),
             last_region: Mutex::default(),
+            last_window: Mutex::default(),
             next_session: AtomicU64::new(1),
             recorder: recording::Recorder::default(),
             scroll: Mutex::default(),
@@ -171,7 +180,8 @@ fn launch(app: &AppHandle, action: Action, from_library: bool, seconds: u32) {
             if !ensure_access(&app)? {
                 return Ok(());
             }
-            if seconds > 0 && matches!(action, Action::Region | Action::Window | Action::Screen | Action::Repeat) {
+            if seconds > 0 && matches!(action, Action::Region | Action::Window | Action::Screen | Action::Repeat
+                | Action::ActiveWindow | Action::RepeatWindow) {
                 if !delay::wait(&app, seconds)? {
                     return windows::show_library(&app);
                 }
@@ -180,7 +190,7 @@ fn launch(app: &AppHandle, action: Action, from_library: bool, seconds: u32) {
             }
             match action {
                 Action::Region | Action::Window | Action::Record | Action::Scroll => start_region(&app, action, from_library),
-                Action::Screen | Action::Repeat => capture_screen(&app, action),
+                Action::Screen | Action::Repeat | Action::ActiveWindow | Action::RepeatWindow => capture_screen(&app, action),
                 Action::Library | Action::Pause => unreachable!(),
             }
         })();
@@ -275,6 +285,15 @@ fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
     }
     windows::hide_preview(app);
     let mut prefs = state.settings.photo();
+    if action == Action::ActiveWindow {
+        prefs.output = photo::Output::CopyOnly;
+        return capture_window(app, capture::active_window()?, prefs);
+    }
+    if action == Action::RepeatWindow {
+        let last = lock(&state.last_window).ok_or("先にウィンドウを撮影してください")?;
+        prefs.output = last.output;
+        return capture_window(app, last.target, prefs);
+    }
     if action == Action::Repeat {
         let last = lock(&state.last_region).ok_or("先に撮影する範囲を選んでください")?;
         prefs.output = last.output;
@@ -282,6 +301,13 @@ fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
     }
     let frame = capture::capture_at(platform::cursor(app))?;
     photo::finish(app, frame.image, prefs)
+}
+
+fn capture_window(app: &AppHandle, target: capture::Target, prefs: photo::Preferences) -> Result<()> {
+    photo::finish(app, target.capture()?, prefs)?;
+    *lock(&app.state::<AppState>().last_window) = Some(capture::LastWindow { target, output: prefs.output });
+    let _ = app.emit("status-changed", ());
+    Ok(())
 }
 
 pub(crate) fn copy_image(image: &RgbaImage) -> Result<()> {
