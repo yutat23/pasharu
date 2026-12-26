@@ -4,6 +4,7 @@ import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { gallery } from './gallery';
 import { dropImages } from './drop-images';
+import { comparisonIds } from './compare-layout';
 import { showPlayer } from './player';
 import { durationLabel, filterShots, ShotSelection, timeLabel, type View } from './shots';
 
@@ -379,6 +380,7 @@ function renderDetail() {
 
 function renderMultiple(list: Shot[]) {
   const ids = list.map(s => s.id);
+  const comparison = comparisonIds(list);
   const videos = list.filter(s => s.video).length;
   const allFavorite = list.every(s => s.favorite);
   const jpeg = el('input', { type: 'checkbox' });
@@ -395,6 +397,10 @@ function renderMultiple(list: Shot[]) {
       el('div', { className: 'samples' }, ...pictures),
       el('h2', { textContent: `${list.length} 件を選択中` }),
       el('small', { textContent: [list.length > videos ? `画像 ${list.length - videos} 枚` : '', videos ? `録画 ${videos} 本` : ''].filter(Boolean).join(' ・ ') }),
+      ...(comparison ? [el('button', { id: 'compare-images', onclick: () => run(async () => {
+        const { showComparison } = await import('./compare');
+        await showComparison(comparison);
+      }) }, icon('compare'), '2 枚を比較')] : []),
       save,
       ...(list.length === videos ? [] : [el('label', {}, jpeg, '画像を JPEG で保存')]),
       el('small', { textContent: '表示順に連番を付けます。同名のファイルは上書きしません。' }),

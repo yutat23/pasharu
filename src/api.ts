@@ -163,6 +163,8 @@ export const api = {
   editorTarget: () => invoke<number | null>('editor_target'),
   takeDraft: () => invoke<ArrayBuffer>('take_draft'),
   copyRendered: (png: Uint8Array) => invoke<void>('copy_rendered', png),
+  comparisonShots: (ids: [number, number]) => invoke<[Shot, Shot]>('comparison_shots', { ids }),
+  comparisonDiff: (left: ImageInput, right: ImageInput) => invoke<ArrayBuffer>('comparison_diff', { left, right }),
   editorFlushed: (request: number, saved: boolean, current: number | null) =>
     invoke<void>('editor_flushed', { request, saved, current }),
   updateStatus: () => invoke<UpdateStatus>('update_status'),

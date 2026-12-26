@@ -1,6 +1,7 @@
 mod batch;
 mod capture;
 mod commands;
+mod compare;
 mod delay;
 mod drops;
 mod idle;
@@ -469,6 +470,8 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::copy_shot,
             commands::take_draft,
             commands::copy_rendered,
+            compare::comparison_shots,
+            compare::comparison_diff,
             commands::save_shot,
             batch::save_batch,
             commands::import_image,
