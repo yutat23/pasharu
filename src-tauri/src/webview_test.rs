@@ -4,9 +4,9 @@
 use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
+mod images;
 #[cfg(windows)]
 mod recorder;
-mod images;
 mod resident;
 
 use crate::{
@@ -259,7 +259,7 @@ const MASK: &str = r#"
     }
   };
   try {
-    await wait(() => query('header small').textContent.includes('600 × 172'));
+    await wait(() => query('header small')?.textContent.includes('600 × 172'));
     query('[data-tool="mosaic"]').click();
     query('#hide-text').click();
     await wait(() => query('#redact .results label'));
@@ -298,6 +298,14 @@ fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resul
         return Err("認識した文字が履歴に残っています".into());
     }
     let output = image::open(state.store.output_path(id)?)?.to_rgba8();
+    verify_mask(&input, &output)?;
+    let draft = images::copy_draft(handle, wait, "draft-901", &input, MASK, "masked")?;
+    verify_mask(&input, &draft)?;
+    println!("WebView: 履歴と一時編集の両方で日本語の認識と塗りつぶし、選択しなかった英語の行の画素比較に成功");
+    Ok(())
+}
+
+fn verify_mask(input: &image::RgbaImage, output: &image::RgbaImage) -> Result<()> {
     if output.dimensions() != input.dimensions() {
         return Err("塗りつぶし後の画像サイズが一致しません".into());
     }
@@ -307,7 +315,6 @@ fn check_mask(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resul
             return Err(format!("塗りつぶしの範囲が不正 ({x}, {y}): {result:?}").into());
         }
     }
-    println!("WebView: 日本語の認識と塗りつぶし、選択しなかった英語の行の画素比較に成功");
     Ok(())
 }
 
@@ -733,6 +740,7 @@ pub fn run() -> Result<()> {
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     check_photo(&handle, &wait)?;
                     images::check_draft(&handle, &wait)?;
+                    images::check_comparison(&handle, &wait)?;
                     if test_keys {
                         check_shortcuts(&handle)?;
                     }
@@ -776,11 +784,13 @@ pub fn run() -> Result<()> {
                 let _ = tx.send(result);
                 handle.exit(code);
             });
-            for (label, page, script) in [
-                ("library", format!("index.html?recording={recording}"), PLAY),
-                ("editor", "editor.html".into(), EDIT),
+            // 非表示の既定サイズは OS によって異なる。履歴は製品の最小サイズで検証する。
+            for (label, page, script, size) in [
+                ("library", format!("index.html?recording={recording}"), PLAY, (820., 520.)),
+                ("editor", "editor.html".into(), EDIT, (1120., 740.)),
             ] {
                 let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+                    .inner_size(size.0, size.1)
                     .visible(false)
                     .initialization_script(script);
                 #[cfg(windows)]

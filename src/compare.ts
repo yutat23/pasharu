@@ -217,11 +217,12 @@ export async function showComparison(ids: [number, number]) {
   zoom.onchange = resize;
   close.onclick = () => dialog.close();
   dialog.oncancel = e => { if (copying) e.preventDefault(); };
-  dialog.onkeydown = e => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
-      e.preventDefault();
-      copy.click();
-    }
+  // 差分の計算中にボタンを無効にすると、キー入力の送り先が body に戻ることがある。
+  const onKey = (e: KeyboardEvent) => {
+    if (!dialog.open || e.isComposing || e.shiftKey || e.altKey) return;
+    if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'c') return;
+    e.preventDefault();
+    if (!e.repeat && !copying) copy.click();
   };
   copy.onclick = async () => {
     if (copying || !ready) return;
@@ -249,11 +250,13 @@ export async function showComparison(ids: [number, number]) {
   dialog.onclose = () => {
     ++turn;
     clearTimeout(feedback);
+    window.removeEventListener('keydown', onKey);
     observer.disconnect();
     dialog.remove();
   };
   document.body.append(dialog);
   dialog.showModal();
+  window.addEventListener('keydown', onKey);
   observer.observe(viewport);
   try {
     const [first, second] = await api.comparisonShots(ids);
