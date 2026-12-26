@@ -6,6 +6,7 @@ use tauri::{Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(windows)]
 mod recorder;
+mod images;
 mod resident;
 
 use crate::{
@@ -543,6 +544,10 @@ pub(crate) fn panel_fixture() -> bool {
     *PANEL.get_or_init(|| std::env::var_os("PASHARU_TEST_PANEL").is_some())
 }
 
+/// ユーザーのクリップボードを変更せずに、完成した画素を照合する。
+#[derive(Default)]
+pub(crate) struct Clipboard(pub std::sync::Mutex<Option<image::RgbaImage>>);
+
 pub fn run() -> Result<()> {
     #[cfg(windows)]
     if panel_fixture() {
@@ -573,6 +578,7 @@ pub fn run() -> Result<()> {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
     let app = bridge(builder)
+        .manage(Clipboard::default())
         .manage(state)
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -726,6 +732,7 @@ pub fn run() -> Result<()> {
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![id], true)?;
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     check_photo(&handle, &wait)?;
+                    images::check_draft(&handle, &wait)?;
                     if test_keys {
                         check_shortcuts(&handle)?;
                     }

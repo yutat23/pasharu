@@ -813,7 +813,7 @@ async function encodeInWorker(canvas: HTMLCanvasElement): Promise<ArrayBuffer | 
 }
 
 /** 編集を焼き込んだ PNG を作る */
-export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array> {
+export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array<ArrayBuffer>> {
   const { outer, width, height } = layout(doc, { x: 0, y: 0, width: source.width, height: source.height });
   const canvas = document.createElement('canvas');
   canvas.width = width;

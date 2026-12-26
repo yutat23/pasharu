@@ -7,6 +7,7 @@ const options: [PhotoOutput, keyof typeof ICONS, string, string][] = [
   ['edit', 'edited', 'すぐに編集', '履歴に保存し、コピーせずに編集画面を開きます。'],
   ['historyOnly', 'all', '履歴のみ', 'クリップボードの内容を変えずに保存します。'],
   ['copyOnly', 'paste', 'コピーのみ', '履歴に残しません。クリップボードには画像が残ります。'],
+  ['editCopy', 'pen', '編集してコピー', '元画像も編集内容も履歴に残しません。完成した画像をコピーして閉じます。'],
 ];
 
 function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => void) {
@@ -71,7 +72,7 @@ export function showPreferences(status: Status, keysFirst: boolean,
   preview.onchange = () => { prefs.preview = preview.checked; };
   const previewRow = el('label', { className: 'option' }, el('b', { textContent: '撮影後にプレビューを表示' }), preview);
   const update = () => {
-    preview.disabled = prefs.output === 'edit' || prefs.output === 'copyOnly';
+    preview.disabled = prefs.output !== 'copyAndSave' && prefs.output !== 'historyOnly';
     preview.checked = !preview.disabled && prefs.preview;
     previewRow.classList.toggle('inactive', preview.disabled);
   };
@@ -84,14 +85,14 @@ export function showPreferences(status: Status, keysFirst: boolean,
   const cancel = el('button', { textContent: 'キャンセル' });
   const apply = el('button', { className: 'primary', textContent: '設定を保存' });
   const photos = el('div', { className: 'photo-page' },
-    el('p', { textContent: '範囲・ウィンドウ・全画面・前回の範囲に適用されます。' }),
+    el('p', { textContent: '範囲・ウィンドウ・全画面の撮影に適用されます。「アクティブウィンドウをコピー」は常にコピーのみです。' }),
     choices,
     el('label', { className: 'option' }, el('div', {},
       el('b', { textContent: 'ドラッグを終えたらすぐ撮影' }),
       el('small', { textContent: `${status.mac ? '⌘' : 'Ctrl'} を押しながら離すとコピーのみ、Shift で範囲を調整できます。` })), quick),
     previewRow,
     el('p', { className: 'hint' }, icon('keys'),
-      `範囲・ウィンドウ・全画面の選択中は E で編集、${status.mac ? '⌘C' : 'Ctrl+C'} でコピーのみ。`));
+      `選択中は E で編集、Shift＋E で編集してコピー、${status.mac ? '⌘C' : 'Ctrl+C'} でコピーのみ。`));
   const shortcuts = shortcutEditor(status, (issue) => {
     message.textContent = issue;
     message.hidden = !issue;

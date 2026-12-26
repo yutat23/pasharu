@@ -18,6 +18,7 @@ const colorText = find('span', loupe);
 const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
 const copy = find<HTMLButtonElement>('#copy');
+const editCopy = find<HTMLButtonElement>('#edit-copy');
 const edit = find<HTMLButtonElement>('#edit');
 const ocr = find<HTMLButtonElement>('#ocr');
 const regionMode = find<HTMLButtonElement>('#region');
@@ -57,12 +58,13 @@ let mac = false;
 const defaultPhoto: PhotoPreferences = { output: 'copyAndSave', quick: false, preview: true };
 let photo = defaultPhoto;
 const shootLabel: Record<PhotoOutput, string> = {
-  copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ',
+  copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ', editCopy: '編集してコピー',
 };
 const resultLabel: Record<PhotoOutput, string> = {
-  copyAndSave: 'コピーして履歴に保存', historyOnly: '履歴に保存', edit: '編集', copyOnly: 'コピー（履歴なし）',
+  copyAndSave: 'コピーして履歴に保存', historyOnly: '履歴に保存', edit: '履歴に保存して編集',
+  copyOnly: 'コピー（履歴なし）', editCopy: '編集してコピー（履歴なし）',
 };
-const actions = [[copy, 'copyOnly'], [edit, 'edit'], [shoot, null]] as const;
+const actions = [[copy, 'copyOnly'], [editCopy, 'editCopy'], [edit, 'edit'], [shoot, null]] as const;
 let rate: 15 | 30 = 30;
 let maxHeight: 720 | 1080 = 1080;
 let targets: [number, Region][] | null = null;
@@ -119,9 +121,11 @@ function renderBar() {
     else button.removeAttribute('aria-pressed');
   }
   copy.dataset.key = copyKey;
+  editCopy.dataset.key = mac ? '⇧E' : 'Shift+E';
   const subject = picking ? '次にクリックしたウィンドウを' : '';
   copy.title = `${subject}履歴に残さずコピー（${copyKey}）`;
-  edit.title = `${subject}コピーせずに編集（E）`;
+  editCopy.title = `${subject}履歴に残さず編集してコピー（${editCopy.dataset.key}）`;
+  edit.title = `${subject}履歴に保存して編集（E）`;
   ocr.disabled = !isUsable(rect);
   ocr.hidden = picking || recording || scrolling;
   scrollMode.hidden = picking || recording;
@@ -134,7 +138,7 @@ function renderBar() {
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
   shoot.title = !still ? 'Enter で開始' : picking ? subject + resultLabel[photo.output]
-    : photo.output === 'copyOnly' ? copy.title : `${modifier}＋クリックでコピーのみ`;
+    : photo.output === 'copyOnly' ? copy.title : `${resultLabel[photo.output]}（${modifier}＋クリックでコピーのみ）`;
   document.body.classList.toggle('photo', still);
   document.body.classList.toggle('video', recording);
   document.body.classList.toggle('scroll', scrolling);
@@ -408,7 +412,7 @@ addEventListener('keydown', (e) => {
     if (document.activeElement instanceof HTMLButtonElement && (recording || scrolling || !copyModifier(e))) return;
     confirmSelection(e);
   }
-  else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish('edit');
+  else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish(e.shiftKey ? 'editCopy' : 'edit');
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
     if (!recording && !scrolling) void finish('copyOnly');
   }

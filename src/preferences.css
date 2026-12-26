@@ -15,6 +15,7 @@
 #settings .key-page > button { font-size: 12px; height: 28px; margin: 5px 0 10px; }
 #settings p { margin: 5px 0 14px; color: var(--sub); font-size: 12px; }
 #settings .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 16px; }
+#settings .choices label:last-child:nth-child(odd) { grid-column: 1 / -1; }
 #settings .choices label { border: 1px solid var(--line); padding: 12px 14px; border-radius: 13px; cursor: pointer; }
 #settings .choices label:hover { background: var(--fill); }
 #settings .choices label:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }

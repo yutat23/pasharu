@@ -102,6 +102,33 @@ pub fn copy_shot(window: WebviewWindow, state: State<AppState>, id: i64) -> Comm
     crate::copy_image(&image).map_err(text)
 }
 
+/// 画像の ID を受け付けず、呼び出し元の一時編集画面にだけ一度渡す。
+#[tauri::command]
+pub fn take_draft(window: WebviewWindow, state: State<AppState>) -> CommandResult<tauri::ipc::Response> {
+    lock(&state.drafts)
+        .remove(window.label())
+        .map(tauri::ipc::Response::new)
+        .ok_or_else(|| "一時編集の画像が見つかりません。もう一度撮影してください".to_owned())
+}
+
+/// 編集や比較で合成した PNG を履歴に追加せずにコピーする。
+#[tauri::command(async)]
+pub fn copy_rendered(window: WebviewWindow, request: tauri::ipc::Request) -> CommandResult<()> {
+    if window.label() != "library" && !window.label().starts_with("draft-") {
+        return Err("一時編集または比較画面から実行してください".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("コピーする画像がありません".into());
+    };
+    let image = image_io::rendered_png(bytes).map_err(text)?;
+    #[cfg(feature = "webview-test")]
+    if let Some(copied) = window.try_state::<crate::webview_test::Clipboard>() {
+        *lock(&copied.0) = Some(image);
+        return Ok(());
+    }
+    crate::copy_image(&image).map_err(text)
+}
+
 /// 保存先を選んで書き出す。取り消したときは `false`。
 #[tauri::command(async)]
 pub fn save_shot(window: WebviewWindow, app: AppHandle, state: State<AppState>, id: i64, jpeg: bool) -> CommandResult<bool> {

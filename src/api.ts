@@ -31,7 +31,7 @@ export interface Preview {
   copied: boolean | null;
 }
 
-export type PhotoOutput = 'copyAndSave' | 'edit' | 'historyOnly' | 'copyOnly';
+export type PhotoOutput = 'copyAndSave' | 'edit' | 'editCopy' | 'historyOnly' | 'copyOnly';
 export interface PhotoPreferences {
   output: PhotoOutput;
   quick: boolean;
@@ -115,7 +115,8 @@ export interface Region {
   height: number;
 }
 
-export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region };
+export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region }
+  | { kind: 'draft'; png: Uint8Array };
 export type OcrLanguage = 'auto' | 'japanese' | 'english';
 export interface OcrLine {
   text: string;
@@ -160,6 +161,8 @@ export const api = {
   sizePin: (scale: number | null) => invoke<number>('size_pin', { scale }),
   listFonts: () => invoke<Font[]>('list_fonts'),
   editorTarget: () => invoke<number | null>('editor_target'),
+  takeDraft: () => invoke<ArrayBuffer>('take_draft'),
+  copyRendered: (png: Uint8Array) => invoke<void>('copy_rendered', png),
   editorFlushed: (request: number, saved: boolean, current: number | null) =>
     invoke<void>('editor_flushed', { request, saved, current }),
   updateStatus: () => invoke<UpdateStatus>('update_status'),
@@ -167,7 +170,9 @@ export const api = {
   installUpdate: () => invoke<void>('install_update'),
   setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
-  recognizeText: (source: OcrSource, language: OcrLanguage) => invoke<OcrLine[]>('recognize_text', { source, language }),
+  recognizeText: (source: OcrSource, language: OcrLanguage) => source.kind === 'draft'
+    ? invoke<OcrLine[]>('recognize_rendered', source.png, { headers: { 'x-ocr-language': language } })
+    : invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
   setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences) =>
     invoke<void>('set_preferences', { prefs, keys, resident }),

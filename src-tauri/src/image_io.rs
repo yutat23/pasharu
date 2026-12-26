@@ -31,6 +31,13 @@ pub fn read(path: &Path) -> Result<RgbaImage> {
     Ok(image.into_rgba8())
 }
 
+pub fn rendered_png(bytes: &[u8]) -> Result<RgbaImage> {
+    let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))?;
+    let (width, height) = decoder.dimensions();
+    check_size(width, height)?;
+    Ok(DynamicImage::from_decoder(decoder)?.into_rgba8())
+}
+
 pub fn clipboard() -> Result<RgbaImage> {
     let image = arboard::Clipboard::new()?
         .get_image()

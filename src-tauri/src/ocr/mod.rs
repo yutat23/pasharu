@@ -57,10 +57,6 @@ pub async fn recognize_text(
 }
 
 fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -> Result<Vec<OcrLine>> {
-    static BUSY: Mutex<()> = Mutex::new(());
-    let _guard = BUSY
-        .try_lock()
-        .map_err(|_| "ほかの画像の文字を読み取っています")?;
     let state = window.state::<AppState>();
     let image = match source {
         OcrSource::Shot { id } => {
@@ -84,6 +80,37 @@ fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -
             capture::crop(&frame.image, region)?
         }
     };
+    read_lines(image, language)
+}
+
+/// 一時編集の現在の見た目だけを読み取る。原画も編集結果もファイルにしない。
+#[tauri::command(async)]
+pub fn recognize_rendered(
+    window: WebviewWindow,
+    request: tauri::ipc::Request,
+) -> std::result::Result<Vec<OcrLine>, String> {
+    if !window.label().starts_with("draft-") {
+        return Err("一時編集画面から実行してください".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("読み取る画像がありません".into());
+    };
+    let language = match request.headers().get("x-ocr-language").and_then(|v| v.to_str().ok()) {
+        Some("auto") => OcrLanguage::Auto,
+        Some("japanese") => OcrLanguage::Japanese,
+        Some("english") => OcrLanguage::English,
+        _ => return Err("読み取り言語が不正です".into()),
+    };
+    crate::image_io::rendered_png(bytes)
+        .and_then(|image| read_lines(image, language))
+        .map_err(|e| e.to_string())
+}
+
+fn read_lines(image: RgbaImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
+    static BUSY: Mutex<()> = Mutex::new(());
+    let _guard = BUSY
+        .try_lock()
+        .map_err(|_| "ほかの画像の文字を読み取っています")?;
     let mut lines = read(&prepare(image), language)?;
     for line in &mut lines {
         line.text = clean(&line.text);

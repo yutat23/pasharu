@@ -12,6 +12,7 @@ pub enum Output {
     #[default]
     CopyAndSave,
     Edit,
+    EditCopy,
     HistoryOnly,
     CopyOnly,
 }
@@ -42,6 +43,9 @@ impl Preferences {
         image: &RgbaImage,
         copy: impl FnOnce(&RgbaImage) -> Result<()>,
     ) -> Result<Delivery> {
+        if self.output == Output::EditCopy {
+            return Ok(Delivery::Draft);
+        }
         if self.output == Output::CopyOnly {
             copy(image).map_err(|e| format!("コピーできませんでした。履歴には保存していません。{e}"))?;
             return Ok(Delivery::Copied);
@@ -62,6 +66,7 @@ impl Preferences {
 
 enum Delivery {
     Copied,
+    Draft,
     Saved,
     Edit(i64),
     Show(Preview),
@@ -70,6 +75,9 @@ enum Delivery {
 pub fn finish(app: &AppHandle, image: RgbaImage, prefs: Preferences) -> Result<()> {
     let state = app.state::<AppState>();
     let result = prefs.deliver(&state.store, &image, copy_image)?;
+    if matches!(result, Delivery::Draft) {
+        return windows::show_draft(app, image);
+    }
     drop(image);
     if matches!(result, Delivery::Copied) {
         return Ok(());
@@ -84,13 +92,28 @@ pub fn finish(app: &AppHandle, image: RgbaImage, prefs: Preferences) -> Result<(
             *lock(&state.preview) = Some(preview);
             windows::open_preview(app)
         }
-        Delivery::Copied | Delivery::Saved => Ok(()),
+        Delivery::Copied | Delivery::Draft | Delivery::Saved => Ok(()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 編集してコピーのみでは履歴とクリップボードに原画を送らない() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let prefs = Preferences { output: Output::EditCopy, ..Default::default() };
+        let image = RgbaImage::new(12, 8);
+        let result = prefs.deliver(&store, &image, |_| panic!("原画をコピーしない"))?;
+        assert!(matches!(result, Delivery::Draft));
+        assert!(store.list()?.is_empty());
+        for name in ["images", "thumbs", "edited"] {
+            assert_eq!(std::fs::read_dir(dir.path().join(name))?.count(), 0);
+        }
+        Ok(())
+    }
 
     #[test]
     fn コピーのみでは成功時も失敗時も画像を保存しない() -> Result<()> {

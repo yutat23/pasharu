@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { api, find, imageUrl, type Font, type PictureSource, type Shot } from './api';
+import { api, find, imageUrl, type Font, type OcrSource, type PictureSource, type Shot } from './api';
 import { ICONS, el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
 import { dropImages } from './drop-images';
@@ -18,6 +18,10 @@ import { move, resize, type Point, type Rect } from './selection';
 
 type HeadStyle = m.HeadStyle;
 type Tool = 'select' | 'crop' | 'erase' | Exclude<m.ItemType, 'picture'>;
+
+// 一時編集には履歴の ID がない。通常の編集画面と同時に開いても書き込み先を共有しない。
+const editorWindow = getCurrentWindow();
+const draft = editorWindow.label.startsWith('draft-');
 
 const TOOLS: [Tool, string, string][] = [
   ['select', '選択', 'V'],
@@ -149,12 +153,12 @@ const layers = layerList(recent, toolName, (id, action) => {
   if (action === 'select') select(id);
   else toggleSelection(id);
 });
-const nav = el(
-  'nav',
-  {},
-  layers.tabs, recent, layers.list,
-  el('button', { textContent: 'すべて表示', onclick: () => run(api.openLibrary) }),
-);
+const nav = draft
+  ? el('nav', {}, el('strong', { className: 'draft-heading', textContent: '注釈' }), layers.list,
+    el('p', { className: 'draft-note', textContent: '履歴には残りません。閉じると元画像と編集内容を破棄します。' }))
+  : el('nav', {}, layers.tabs, recent, layers.list,
+    el('button', { textContent: 'すべて表示', onclick: () => run(api.openLibrary) }));
+if (draft) layers.show(true);
 const title = el('h1');
 const size = el('small');
 const undoButton = el('button', { title: '元に戻す', onclick: undo }, icon('undo'));
@@ -175,15 +179,17 @@ const ocrButton = el('button', {
 }, icon('ocr'));
 for (const b of [undoButton, redoButton, saveButton, jpegButton, keysButton, pinButton, ocrButton]) b.setAttribute('aria-label', b.title);
 const zoomButton = el('button', { id: 'zoom', title: '全体表示と 100% を切り替え', onclick: toggleZoom });
+const copyButton = el('button', { className: 'primary', textContent: draft ? 'コピーして閉じる' : 'コピー',
+  disabled: draft, onclick: () => copy() });
 const header = el(
   'header',
   {},
   el('div', {}, title, size),
-  el('div', { className: 'pill' }, keysButton, pinButton, ocrButton),
+  el('div', { className: 'pill' }, keysButton, ...(draft ? [] : [pinButton]), ocrButton),
   zoomButton,
   el('div', { className: 'pill' }, undoButton, redoButton),
-  el('div', { className: 'pill' }, saveButton, jpegButton),
-  el('button', { className: 'primary', textContent: 'コピー', onclick: () => copy() }),
+  ...(draft ? [] : [el('div', { className: 'pill' }, saveButton, jpegButton)]),
+  copyButton,
 );
 const canvas = el('canvas');
 const ctx = canvas.getContext('2d')!;
@@ -370,7 +376,7 @@ function drawCrop(crop: Rect) {
 
 function renderHeader() {
   const r = output();
-  title.textContent = shot ? shot.name + (shot.trashed ? '（ごみ箱）' : '') : '';
+  title.textContent = draft ? '編集してコピー（履歴なし）' : shot ? shot.name + (shot.trashed ? '（ごみ箱）' : '') : '';
   size.textContent = source ? `${r.width} × ${r.height}${m.isEmpty(history.doc) ? '' : '　編集済み'}` : '';
   undoButton.disabled = !history.canUndo;
   redoButton.disabled = !history.canRedo;
@@ -398,6 +404,7 @@ function commit(before: m.Doc) {
 }
 
 function markDirty() {
+  if (draft) return;
   dirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -464,18 +471,53 @@ function withSavedShot(action: (id: number) => Promise<unknown>, message: string
   if (id !== undefined) return run(() => flush().then(() => action(id)), message);
 }
 
-const copy = () => withSavedShot(api.copy, 'コピーしました');
+function copy() {
+  if (!draft) return withSavedShot(api.copy, 'コピーしました');
+  if (!source || copyButton.disabled) return;
+  const from = source;
+  finishDrag();
+  finishText();
+  finishStyling();
+  const app = find('#app');
+  app.inert = copyButton.disabled = true;
+  copyButton.textContent = 'コピー中…';
+  return run(async () => {
+    try {
+      await api.copyRendered(await exportPng(from, history.doc));
+      await editorWindow.destroy();
+    } finally {
+      app.inert = copyButton.disabled = false;
+      copyButton.textContent = 'コピーして閉じる';
+    }
+  });
+}
 
 async function recognize(pickFirst: boolean) {
+  if (!source || document.querySelector('dialog[open]')) return;
+  if (draft) {
+    finishDrag();
+    finishText();
+    finishStyling();
+  } else await flush();
   const id = shot?.id;
-  if (id === undefined) return;
-  await flush();
   const before = history.doc;
-  const [{ showLinePicker }, shots] = await Promise.all([import('./edit/line-picker'), api.listShots(id)]);
-  const current = shots.find((s) => s.id === id);
-  if (!current || shot?.id !== id || history.doc !== before) return;
-  showOcr({ kind: 'shot', id }, undefined, (lines, close) => {
-    showLinePicker(imageUrl('image', id, current.editedAt), lines, (regions) => {
+  const { showLinePicker } = await import('./edit/line-picker');
+  let input: OcrSource;
+  let url: string;
+  if (draft) {
+    const png = await exportPng(source, before);
+    if (history.doc !== before) return say('画像が変更されました。もう一度お試しください');
+    input = { kind: 'draft', png };
+    url = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+  } else {
+    if (id === undefined) return;
+    const current = (await api.listShots(id)).find((s) => s.id === id);
+    if (!current || shot?.id !== id || history.doc !== before) return;
+    input = { kind: 'shot', id };
+    url = imageUrl('image', id, current.editedAt);
+  }
+  const modal = showOcr(input, undefined, (lines, close) => {
+    showLinePicker(url, lines, (regions) => {
       close();
       if (shot?.id !== id || history.doc !== before) return say('画像が変更されました。もう一度お試しください');
       const next = redact(before, fullRect(), regions);
@@ -487,6 +529,10 @@ async function recognize(pickFirst: boolean) {
       say('塗りつぶした範囲を確認してください');
     });
   }, pickFirst);
+  if (draft) {
+    if (modal) modal.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+    else URL.revokeObjectURL(url);
+  }
 }
 
 async function transform() {
@@ -503,7 +549,7 @@ async function transform() {
 }
 
 let inserting = false;
-dropImages(say, async (drop) => {
+if (!draft) dropImages(say, async (drop) => {
   if (!source || inserting) return say('画像の読み込み後にもう一度ドロップしてください');
   const point = toImage(drop);
   const r = region();
@@ -511,7 +557,7 @@ dropImages(say, async (drop) => {
   await insertPicture({ kind: 'dropped', ticket: drop.ticket }, inside ? point : undefined);
 });
 async function insertPicture(from: PictureSource, center?: Point) {
-  if (!source || inserting) return false;
+  if (draft || !source || inserting) return false;
   const target = source;
   inserting = true;
   try {
@@ -642,7 +688,7 @@ function applyStyle(type: m.ItemType, patch: Style, final = true) {
   if (!final) return requestDraw();
   styling = null;
   try {
-    localStorage.setItem(STYLE_KEY, JSON.stringify(styles));
+    if (!draft) localStorage.setItem(STYLE_KEY, JSON.stringify(styles));
   } catch {
     // 設定を覚えられなくても編集は続けられる
   }
@@ -709,9 +755,9 @@ function buildInspector() {
     guideToggle.setAttribute('aria-checked', String(snap));
     aside.append(
       el('div', { className: 'group' },
-        el('button', { id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I またはドロップ）', onclick: () => run(choosePicture) }),
+        el('button', { hidden: draft, id: 'insert-picture', textContent: '画像を重ねる…', title: '画像を重ねる（I またはドロップ）', onclick: () => run(choosePicture) }),
         el('button', { id: 'copy-color', textContent: '色をコピー', title: '色をコピー（Y）', onclick: copyColor }),
-        el('button', { id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) })),
+        el('button', { hidden: draft, id: 'transform-image', textContent: '中抜き・回転・連結', title: '加工して新しい画像を作成（K）', onclick: () => run(transform) })),
       ...frameControls(history.doc, fullRect(), (doc, final) => {
         styling ??= history.doc;
         history.doc = doc;
@@ -720,7 +766,7 @@ function buildInspector() {
         else renderHeader();
       }),
       el('div', { className: 'row' }, '位置合わせガイド', guideToggle),
-      el('p', { textContent: 'Shift ＋ クリック、またはドラッグで囲んで複数選択できます。編集は自動で保存されます。' }),
+      el('p', { textContent: 'Shift ＋ クリック、またはドラッグで囲んで複数選択できます。' + (draft ? '' : '編集は自動で保存されます。') }),
       ...(copiedItems.length ? [el('button', { textContent: '注釈を貼り付け', onclick: () => paste(copiedItems) })] : []),
       el('button', {
         textContent: '編集をすべて取り消す',
@@ -1127,7 +1173,7 @@ function controls(type: m.ItemType, item: m.Item | null, batch?: m.Item[], mixed
           onclick: () => changeSelection(doc => matchBackground(doc, selected)) })] : []),
         el('button', { id: 'hide-text', textContent: '文字を選んで隠す…', onclick: () => run(() => recognize(true)) }),
         details(...areaShape()),
-        note('パスワードなど大事な情報は「塗り」で隠すと確実です。元の画像は、このパソコンの履歴には残ります。'),
+        note('パスワードなど大事な情報は「塗り」で隠してください。' + (draft ? 'コピー前に塗り残しを確認してください。' : '元の画像は、このパソコンの履歴には残ります。')),
       ];
     case 'spot':
       return [
@@ -1384,7 +1430,7 @@ function put(changed: m.Item) {
 
 function toggleGuides() {
   snap = !snap;
-  localStorage.setItem('pasharu.snap', snap ? 'on' : 'off');
+  if (!draft) localStorage.setItem('pasharu.snap', snap ? 'on' : 'off');
   say(snap ? '位置合わせガイドをオンにしました' : '位置合わせガイドをオフにしました');
   renderInspector();
 }
@@ -1663,19 +1709,18 @@ function showKeys() {
       el('h2', { textContent: 'キーボードショートカット' }),
       el('button', { textContent: '閉じる', onclick: () => dialog.close() })),
     el('div', { className: 'shortcuts' },
-      list('道具', [...TOOLS.map(([, name, key]) => [name, key]), ['チェックスタンプ', 'X'], ['画像を重ねる', 'I']]),
+      list('道具', [...TOOLS.map(([, name, key]) => [name, key]), ['チェックスタンプ', 'X'], ...(draft ? [] : [['画像を重ねる', 'I']])]),
       list('編集と表示', [
         ['複数選択', 'Shift + クリック'], ['すべて選択', command + ' A'], ['複製', command + ' D'],
-        ['注釈の一覧', 'Q'], ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
+        ...(draft ? [] : [['注釈の一覧', 'Q']]), ['ロック', command + ' L'], ['奥へ・手前へ', '[ / ]'],
         ['位置合わせガイド', 'G'], ['一時的に自由に移動', command + ' + ドラッグ'],
         ['注釈をコピー', command + ' Shift C'], ['注釈を貼り付け', command + ' V'],
-        ['画像を貼り付け', command + ' Shift V'],
+        ...(draft ? [] : [['画像を貼り付け', command + ' Shift V']]),
         ['元に戻す', command + ' Z'], ['やり直す', command + ' Shift Z'],
         ['キャンバスの移動', 'Space + ドラッグ'], ['全体を表示', command + ' 0'],
-        ['拡大・縮小', command + ' ＋ / −'], ['画像をコピー', command + ' C'],
-        ['PNG で保存', command + ' S'], ['JPEG で保存', command + ' Shift S'],
-        ['最前面にピン留め', command + ' P'],
-        ['中抜き・回転・連結', 'K'],
+        ['拡大・縮小', command + ' ＋ / −'], [copyButton.textContent!, command + ' C'],
+        ...(draft ? [] : [['PNG で保存', command + ' S'], ['JPEG で保存', command + ' Shift S'],
+          ['最前面にピン留め', command + ' P'], ['中抜き・回転・連結', 'K']]),
         ['文字を抽出', command + ' Shift T'],
         ['色をコピー', 'Y'],
       ])),
@@ -1690,7 +1735,7 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 addEventListener('keydown', (e) => {
-  if (e.isComposing || drag || document.querySelector('dialog[open]')) return;
+  if (e.isComposing || drag || (draft && copyButton.disabled) || document.querySelector('dialog[open]')) return;
   // 数値や検索の入力中は、1 文字のショートカットや削除を効かせない
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'color') return;
   const command = e.metaKey || e.ctrlKey;
@@ -1721,7 +1766,7 @@ addEventListener('keydown', (e) => {
     panning = true;
     canvas.style.cursor = 'grab';
   } else if (key === '?') showKeys();
-  else if (key === 'q') layers.toggle();
+  else if (key === 'q' && !draft) layers.toggle();
   else if (key === 'y' && !e.altKey) copyColor();
   else if ((key === 'n' || key === 'x') && !e.altKey) {
     styles.step.stamp = key === 'n' ? 'number' : 'check';
@@ -1830,23 +1875,41 @@ async function openTarget() {
 }
 
 new ResizeObserver(() => (fitted ? fit() : requestDraw())).observe(stage);
-void listen('shots-changed', () => run(refreshRecent));
-void listen('editor-open', () => run(openTarget));
-void listen<[number, number | null]>('editor-flush', async ({ payload: [request, target] }) => {
-  let saved = false;
+if (draft) {
+  title.textContent = '画像を読み込んでいます…';
   await run(async () => {
-    if (target === null || target === shot?.id) await flush();
-    saved = true;
+    const image = new Image();
+    const url = URL.createObjectURL(new Blob([await api.takeDraft()], { type: 'image/png' }));
+    try {
+      image.src = url;
+      await image.decode();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    source = sourceOf(image);
+    fit();
+    render();
+    copyButton.disabled = false;
   });
-  await api.editorFlushed(request, saved, shot?.id ?? null);
-});
-void getCurrentWindow().onCloseRequested(async (e) => {
-  try {
-    await flush();
-  } catch (error) {
-    e.preventDefault();
-    say(String(error));
-  }
-});
-
-await run(openTarget);
+  if (!source) title.textContent = '画像を開けませんでした。もう一度撮影してください';
+} else {
+  void listen('shots-changed', () => run(refreshRecent));
+  void listen('editor-open', () => run(openTarget));
+  void listen<[number, number | null]>('editor-flush', async ({ payload: [request, target] }) => {
+    let saved = false;
+    await run(async () => {
+      if (target === null || target === shot?.id) await flush();
+      saved = true;
+    });
+    await api.editorFlushed(request, saved, shot?.id ?? null);
+  });
+  void editorWindow.onCloseRequested(async (e) => {
+    try {
+      await flush();
+    } catch (error) {
+      e.preventDefault();
+      say(String(error));
+    }
+  });
+  await run(openTarget);
+}

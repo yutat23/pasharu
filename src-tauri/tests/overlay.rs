@@ -78,6 +78,12 @@ fn check(window: WebviewWindow, calls: mpsc::Receiver<(String, Value)>) -> Resul
     };
     let copy = Some("copyOnly");
     let edit = Some("edit");
+    let draft = Some("editCopy");
+    capture("region", "drag(); click('edit-copy')", draft, "region")?;
+    capture("region", "drag(); key('E', {shiftKey:true})", draft, "region")?;
+    capture("region", "click('full'); click('edit-copy')", draft, "screen")?;
+    capture("window", "click('edit-copy'); pick()", draft, "window")?;
+    capture("window", "point('pointermove'); key('E', {shiftKey:true})", draft, "window")?;
     capture("region", "drag(); click('copy')", copy, "region")?;
     capture("region", "drag(); key('Enter', mod)", copy, "region")?;
     capture(

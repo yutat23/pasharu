@@ -63,6 +63,23 @@ pub fn show_editor(app: &AppHandle) -> Result<()> {
     bring_to_front(&window)
 }
 
+/// 一時編集は通常のエディターから独立させる。複数回撮影しても編集中の画像を上書きしない。
+pub fn show_draft(app: &AppHandle, image: image::RgbaImage) -> Result<()> {
+    crate::image_io::check_size(image.width(), image.height())?;
+    let state = app.state::<AppState>();
+    let id = state.next_session.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let label = format!("draft-{id}");
+    let bytes = crate::store::encode_frame(&image)?;
+    drop(image);
+    lock(&state.drafts).insert(label.clone(), bytes);
+    let result = main_window(app, &label, "editor.html", editor_size(app), (900.0, 600.0))
+        .and_then(|window| bring_to_front(&window));
+    if result.is_err() {
+        lock(&state.drafts).remove(&label);
+    }
+    result
+}
+
 /// 画像を大きく見せるため、画面に合わせて広く開く。
 fn editor_size(app: &AppHandle) -> (f64, f64) {
     let Ok(Some(monitor)) = app.primary_monitor() else { return (1240.0, 820.0) };
@@ -178,7 +195,8 @@ fn main_window(
     min: (f64, f64),
 ) -> Result<WebviewWindow> {
     let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title("pasharu")
+        .title(if label.starts_with("draft-") { "pasharu · 編集してコピー（履歴なし）" } else { "pasharu" })
+        .incognito(label.starts_with("draft-"))
         .inner_size(size.0, size.1)
         .min_inner_size(min.0, min.1)
         .center();

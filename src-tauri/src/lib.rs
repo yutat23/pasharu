@@ -109,6 +109,8 @@ pub struct AppState {
     idle: idle::Idle,
     /// 編集画面で開いている画像
     editing: Mutex<Option<i64>>,
+    /// 履歴に残さない編集用の PNG。対応するウィンドウが読み取った時点で破棄する。
+    drafts: Mutex<std::collections::HashMap<String, Vec<u8>>>,
     /// 保存要求の番号と応答先。遅れて届いた応答で次の処理が進むのを防ぐ。
     flush_waiter: Mutex<Option<(u64, mpsc::Sender<windows::EditorReply>)>>,
     updates: update::Updates,
@@ -132,6 +134,7 @@ impl AppState {
             preview_ui: Mutex::default(),
             idle: idle::Idle::default(),
             editing: Mutex::default(),
+            drafts: Mutex::default(),
             flush_waiter: Mutex::default(),
             updates: update::Updates::default(),
         }
@@ -438,7 +441,12 @@ fn quit(app: &AppHandle) {
 
 fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
-        .on_window_event(|window, event| drops::on_event(window.app_handle(), window.label(), event))
+        .on_window_event(|window, event| {
+            drops::on_event(window.app_handle(), window.label(), event);
+            if matches!(event, WindowEvent::Destroyed) && window.label().starts_with("draft-") {
+                lock(&window.state::<AppState>().drafts).remove(window.label());
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("shot", |ctx, request, responder| {
             // 履歴を速くスクロールしても画像ごとに OS スレッドを作らない。
             // 許可待ちはワーカースレッドを占有せず、同期 I/O と PNG 変換は既存のプールで行う。
@@ -459,6 +467,8 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::set_trashed,
             commands::delete_forever,
             commands::copy_shot,
+            commands::take_draft,
+            commands::copy_rendered,
             commands::save_shot,
             batch::save_batch,
             commands::import_image,
@@ -467,6 +477,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             transform::transform_image,
             commands::copy_text,
             ocr::recognize_text,
+            ocr::recognize_rendered,
             commands::load_edits,
             commands::save_edits,
             commands::clear_edits,
