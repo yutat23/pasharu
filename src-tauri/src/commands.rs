@@ -356,6 +356,11 @@ pub fn request_access(app: AppHandle) {
     platform::request_capture_access(&app.config().identifier);
 }
 
+#[tauri::command(async)]
+pub fn open_preferences(app: AppHandle, shortcuts: bool) -> CommandResult<()> {
+    windows::show_settings(&app, shortcuts).map_err(text)
+}
+
 #[tauri::command]
 pub fn update_status(app: AppHandle) -> UpdateStatus {
     update::status(&app)

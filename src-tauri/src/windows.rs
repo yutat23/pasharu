@@ -51,6 +51,22 @@ pub fn hide_library(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// 設定は履歴から独立して開く。開いている場合は未確定の変更を維持する。
+pub fn show_settings(app: &AppHandle, shortcuts: bool) -> Result<()> {
+    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = lock(&OPENING);
+    let window = if let Some(w) = app.get_webview_window("settings") {
+        if shortcuts {
+            app.emit_to("settings", "settings-shortcuts", ())?;
+        }
+        w
+    } else {
+        let page = if shortcuts { "settings.html?tab=keys" } else { "settings.html" };
+        main_window(app, "settings", page, (802., 658.), (690., 510.))?
+    };
+    bring_to_front(&window)
+}
+
 /// 編集画面を開く。対象の画像は `AppState::editing` に入れておく。
 pub fn show_editor(app: &AppHandle) -> Result<()> {
     let window = match app.get_webview_window(EDITOR) {
@@ -195,7 +211,11 @@ fn main_window(
     min: (f64, f64),
 ) -> Result<WebviewWindow> {
     let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title(if label.starts_with("draft-") { "pasharu · 編集してコピー（履歴なし）" } else { "pasharu" })
+        .title(match label {
+            "settings" => "pasharu · 設定",
+            s if s.starts_with("draft-") => "pasharu · 編集してコピー（履歴なし）",
+            _ => "pasharu",
+        })
         .incognito(label.starts_with("draft-"))
         .inner_size(size.0, size.1)
         .min_inner_size(min.0, min.1)

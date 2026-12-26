@@ -114,15 +114,8 @@ find('#app').append(nav, el('main', {}, header, notices, grid), aside);
 const { run, say } = toaster();
 
 async function preferences(keysFirst = false) {
-  const { showPreferences } = await import('./preferences');
-  const current = await api.status();
   if (suspended || document.querySelector('dialog[open]')) return;
-  showPreferences(current, keysFirst, async (prefs, keys, resident) => {
-    await api.setPreferences(prefs, keys, resident);
-    await refreshStatus();
-    if (!shots.length) renderGrid(false, 0);
-    say('撮影の設定を保存しました');
-  });
+  await api.openPreferences(keysFirst);
 }
 
 let filtered: Shot[] = [];
@@ -150,7 +143,7 @@ function renderNav() {
     el('div', { className: 'imports' },
       el('button', { title: 'PNG または JPEG を開く（履歴へのドロップも可能）', onclick: () => importImage(false) }, icon('open'), '画像を開く'),
       el('button', { title: 'クリップボードの画像を開く', onclick: () => importImage(true) }, icon('paste'), 'クリップボードから'),
-      el('button', { id: 'preferences', onclick: () => run(preferences) }, icon('settings'), '撮影の設定')),
+      el('button', { id: 'preferences', onclick: () => run(preferences) }, icon('settings'), '設定')),
     updateFooter(),
   );
 }
@@ -607,7 +600,10 @@ void listen<boolean>('library-visible', ({ payload: visible }) => {
     aside.replaceChildren();
   } else void run(refresh);
 });
-void listen('status-changed', () => run(refreshStatus));
+void listen('status-changed', () => run(async () => {
+  await refreshStatus();
+  if (!suspended && !shots.length) renderGrid(false, 0);
+}));
 void listen('update-changed', () => run(refreshUpdate));
 void listen('update-requested', () => (postponed = ''));
 addEventListener('focus', () => void run(refreshStatus));

@@ -394,6 +394,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         actions.push(item);
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?)?;
     let update = MenuItem::with_id(app, "update", update::MENU_LABEL, true, None::<&str>)?;
     menu.append(&update)?;
     update::attach_menu(app, update);
@@ -408,6 +409,13 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         let id = event.id().as_ref();
         if id == "quit" {
             quit(app);
+        } else if id == "settings" {
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = windows::show_settings(&handle, false) {
+                    report(&handle, &e);
+                }
+            });
         } else if id == "update" {
             perform(app, Action::Library);
             let _ = app.emit("update-requested", ());
@@ -496,6 +504,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_target,
             commands::editor_flushed,
             commands::start_capture,
+            commands::open_preferences,
             settings::set_preferences,
             delay::timer_ready,
             commands::status,

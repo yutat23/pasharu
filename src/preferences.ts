@@ -1,5 +1,7 @@
-import { keyLabel, type PhotoOutput, type PhotoPreferences, type ResidentPreferences, type Status } from './api';
-import { el, icon, type ICONS } from './dom';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { api, find, keyLabel, type PhotoOutput, type Status } from './api';
+import { el, icon, toaster, type ICONS } from './dom';
 import './preferences.css';
 
 const options: [PhotoOutput, keyof typeof ICONS, string, string][] = [
@@ -64,8 +66,13 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
   return { panel, keys };
 }
 
-export function showPreferences(status: Status, keysFirst: boolean,
-  save: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences) => Promise<void>) {
+const settings = find('#settings');
+const preferencesWindow = getCurrentWindow();
+const { run } = toaster();
+
+async function showPreferences() {
+  const [status, version] = await Promise.all([api.status(), api.updateStatus()]);
+  document.body.classList.toggle('mac', status.mac);
   const prefs = { ...status.photo };
   const quick = el('input', { type: 'checkbox', checked: prefs.quick });
   const preview = el('input', { type: 'checkbox', checked: prefs.preview });
@@ -101,51 +108,61 @@ export function showPreferences(status: Status, keysFirst: boolean,
   const background = el('input', { type: 'checkbox', checked: status.resident.background });
   const releaseEarly = el('input', { type: 'checkbox', checked: status.resident.releaseEarly });
   const resident = el('div', { className: 'resident-page' },
+    el('h3', { textContent: '起動と常駐' }),
     el('label', { className: 'option' }, el('div', {},
       el('b', { textContent: '起動時に履歴を開かない' }),
-      el('small', { textContent: `次回の起動時から${status.mac ? 'メニューバー' : '通知領域'}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。` })), background),
+      el('small', { textContent: `起動すると${status.mac ? 'メニューバー' : '通知領域'}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。` })), background),
     el('label', { className: 'option' }, el('div', {},
       el('b', { textContent: '非表示の画面を早めに解放' }),
       el('small', { textContent: '履歴・範囲選択・プレビューを閉じた3秒後にメモリを節約します。次に開くときに少し時間がかかります。' })), releaseEarly));
-  const pages = [
-    { title: '静止画', panel: photos },
-    { title: 'ショートカット', panel: shortcuts.panel },
-    { title: '常駐', panel: resident },
-  ].map(({ title, panel }) => ({
-    panel,
-    tab: el('button', { textContent: title, onclick: () => show(panel) }),
+  const header = el('h2');
+  const content = el('div', { className: 'content' });
+  const pages = ([
+    { title: '一般', symbol: 'settings', panel: resident, id: 'general' },
+    { title: '静止画', symbol: 'screen', panel: photos, id: 'photo' },
+    { title: 'ショートカット', symbol: 'keys', panel: shortcuts.panel, id: 'keys' },
+  ] as const).map(({ title, symbol, panel, id }) => ({
+    title, panel, tab: el('button', { id: 'tab-' + id, onclick: () => show(panel) }, icon(symbol), title),
   }));
-  const dialog = el('dialog', { id: 'settings' },
-    el('div', { className: 'heading' }, el('h2', { textContent: '撮影の設定' }),
-      el('div', { className: 'segments' }, ...pages.map(page => page.tab))),
-    ...pages.map(page => page.panel),
-    message,
-    el('div', { className: 'actions' }, cancel, apply),
-  );
+  const nav = el('nav', {}, el('h1', { textContent: '設定' }), ...pages.map(page => page.tab),
+    el('small', { textContent: 'pasharu ' + version.current }));
+  const banner = el('header', {}, header);
+  for (const region of [nav, nav.firstElementChild!, banner, header]) region.setAttribute('data-tauri-drag-region', '');
+  content.append(...pages.map(page => page.panel));
+  settings.append(nav, el('main', {}, banner, content,
+    el('footer', {}, message, cancel, apply)));
   function show(target: HTMLElement) {
-    pages.forEach(({ tab, panel }) => {
+    for (const { title, tab, panel } of pages) {
       panel.hidden = panel !== target;
-      tab.setAttribute('aria-pressed', String(panel === target));
-    });
+      tab.setAttribute('aria-current', String(panel === target));
+      if (!panel.hidden) header.textContent = title;
+    }
+    content.scrollTop = 0;
   }
-  show(keysFirst ? shortcuts.panel : photos);
-  dialog.setAttribute('aria-label', '撮影の設定');
-  dialog.onclose = () => dialog.remove();
-  cancel.onclick = () => dialog.close();
+  show(new URLSearchParams(location.search).get('tab') === 'keys' ? shortcuts.panel : resident);
+  await listen('settings-shortcuts', () => show(shortcuts.panel));
+  cancel.onclick = () => run(() => preferencesWindow.destroy());
   apply.onclick = async () => {
-    dialog.inert = true;
+    if (settings.inert) return;
+    settings.inert = true;
     try {
-      await save({ ...prefs, quick: quick.checked }, shortcuts.keys(),
+      await api.setPreferences({ ...prefs, quick: quick.checked }, shortcuts.keys(),
         { background: background.checked, releaseEarly: releaseEarly.checked });
-      dialog.close();
+      await preferencesWindow.destroy();
     } catch (e) {
       message.textContent = String(e);
       message.hidden = false;
-      dialog.inert = false;
-      message.scrollIntoView({ block: 'nearest' });
+      settings.inert = false;
     }
   };
+  addEventListener('keydown', (event) => {
+    if (event.isComposing || settings.inert) return;
+    if (event.key === 'Escape') cancel.click();
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') apply.click();
+    else return;
+    event.preventDefault();
+  });
   update();
-  document.body.append(dialog);
-  dialog.showModal();
 }
+
+await run(showPreferences);

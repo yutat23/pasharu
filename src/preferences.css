@@ -1,17 +1,34 @@
-#settings {
-  color: var(--ink); background: var(--panel); width: min(94vw, 530px); max-height: calc(100vh - 24px);
-  border: 0; border-radius: 20px; padding: 22px; box-shadow: 0 16px 54px rgb(0 0 0 / 0.22);
+#settings { height: 100%; display: grid; grid-template-columns: 184px minmax(0, 1fr); }
+#settings nav {
+  display: flex; flex-direction: column; padding: 24px 12px 20px;
+  border-right: 1px solid var(--line); gap: 4px;
 }
-#settings::backdrop { background: rgb(10 18 32 / 0.3); }
-#settings h2 { font-size: 17px; margin: 0; }
-#settings .heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-#settings .segments { display: flex; border-radius: 15px; background: var(--fill); padding: 2px; }
-#settings .segments button { background: none; height: 26px; font-size: 12px; }
-#settings .segments [aria-pressed=true] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px #0002; }
+.mac #settings nav { padding-top: 60px; }
+body:not(.mac) #settings nav { background: var(--side); }
+#settings h1 { font-size: 18px; padding-left: 12px; margin: 0 0 14px; }
+#settings nav button {
+  display: flex; align-items: center; background: none; border-radius: 10px;
+  font-weight: 500; height: 38px; gap: 10px; padding-inline: 12px;
+}
+#settings nav button:hover { background: var(--fill); }
+#settings nav button[aria-current=true] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: light-dark(#095dc4, #91c5ff); font-weight: 600;
+}
+#settings nav small { margin: auto 0 0 12px; font-variant-numeric: tabular-nums; }
+#settings main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+#settings header { padding: 22px 28px 12px; }
+#settings h2 { font-size: 20px; margin: 0; }
+#settings h3 { font-size: 13px; margin: 12px 0 6px; color: var(--sub); }
+#settings .content { min-height: 0; flex: 1; overflow-y: auto; padding: 0 28px 18px; }
+#settings footer { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 16px 28px; }
+#settings footer button { flex: none; }
+#settings footer button:first-of-type { margin-left: auto; }
+#settings [role=alert] { color: var(--danger); overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
 #settings .binding { display: grid; grid-template-columns: minmax(0, 1fr) 145px 108px; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 6px 0; }
 #settings .binding.invalid { color: var(--danger); }
-#settings .binding select { font: inherit; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; padding: 4px; }
-#settings .binding select:disabled { opacity: .4; }
+#settings select { font: inherit; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; padding: 4px; }
+#settings select:disabled { opacity: .4; }
 #settings .key-page > button { font-size: 12px; height: 28px; margin: 5px 0 10px; }
 #settings p { margin: 5px 0 14px; color: var(--sub); font-size: 12px; }
 #settings .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 16px; }
@@ -24,14 +41,27 @@
 #settings small { display: block; margin-top: 5px; font-size: 12px; color: var(--sub); }
 #settings input { margin: 0 0 0 auto; accent-color: var(--accent); }
 #settings .option { display: flex; align-items: center; border-top: 1px solid var(--line); gap: 12px; padding: 11px 2px; }
-#settings .option input { width: 17px; height: 17px; flex-shrink: 0; }
+#settings .option > div { flex: 1; }
+#settings .option input {
+  appearance: none; width: 36px; height: 22px; flex-shrink: 0; padding: 2px; cursor: pointer;
+  border-radius: 11px; background: light-dark(#a0a7b1, #636870);
+}
+#settings .option input::after {
+  display: block; content: ''; width: 18px; height: 18px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 3px #0003;
+}
+#settings .option input:checked { background: var(--accent); }
+#settings .option input:checked::after { transform: translateX(14px); }
+#settings .option input:disabled { cursor: default; }
+@media (forced-colors: active) {
+  #settings .option input { appearance: auto; }
+  #settings .option input::after { display: none; }
+}
 #settings .resident-page small { line-height: 1.65; }
 #settings .option.inactive { opacity: .5; }
 #settings .hint { display: flex; align-items: center; gap: 8px; color: var(--sub); }
-#settings [role=alert] { color: var(--danger); margin-bottom: 10px; }
-#settings .actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-height: 580px) {
-  #settings { padding-block: 16px; }
+  #settings header, #settings footer { padding-block: 12px; }
   #settings .choices label { padding-block: 9px; }
   #settings .option { padding-block: 8px; }
   #settings .binding { padding-block: 4px; }

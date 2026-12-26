@@ -176,6 +176,7 @@ export const api = {
     ? invoke<OcrLine[]>('recognize_rendered', source.png, { headers: { 'x-ocr-language': language } })
     : invoke<OcrLine[]>('recognize_text', { source, language }),
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
+  openPreferences: (shortcuts = false) => invoke<void>('open_preferences', { shortcuts }),
   setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences) =>
     invoke<void>('set_preferences', { prefs, keys, resident }),
   timerReady: () => invoke<void>('timer_ready'),

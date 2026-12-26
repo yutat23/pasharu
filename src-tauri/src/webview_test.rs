@@ -371,8 +371,8 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
     use std::sync::Arc;
     let state = handle.state::<AppState>();
     handle
-        .get_webview_window("library")
-        .ok_or("履歴がありません")?
+        .get_webview_window("settings")
+        .ok_or("設定画面がありません")?
         .eval(
             r#"
         (async () => {
@@ -388,14 +388,14 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
             }
           };
           try {
-            query('#preferences').click();
-            await wait(() => query('#settings[open]'));
+            await wait(() => query('#tab-photo'));
+            query('#tab-keys').click();
+            if (document.querySelectorAll('.binding').length !== 10) throw Error('キー設定が足りません');
+            query('#tab-photo').click();
             query('#settings input[value=historyOnly]').click();
             for (const checkbox of document.querySelectorAll('#settings .photo-page [type=checkbox]')) checkbox.click();
-            query('#settings .segments button:last-child').click();
+            query('#tab-general').click();
             for (const checkbox of document.querySelectorAll('#settings .resident-page [type=checkbox]')) checkbox.click();
-            query('#settings .primary').click();
-            await wait(() => !query('#settings[open]'));
             await report('prefs');
           } catch (e) { await report(String(e)); }
         })();
@@ -403,6 +403,17 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         )?;
     let value = wait.recv_timeout(Duration::from_secs(25))?;
     let message = serde_json::from_str::<String>(&value)?;
+    if message != "prefs" {
+        return Err(format!("設定の変更に失敗: {message}").into());
+    }
+    handle.get_webview_window("settings").ok_or("設定画面がありません")?
+        .eval("document.querySelector('#settings .primary').click()")?;
+    for _ in 0..200 {
+        if handle.get_webview_window("settings").is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let prefs = photo::Preferences {
         output: photo::Output::HistoryOnly,
         quick: true,
@@ -413,7 +424,7 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         release_early: true,
     };
     let restored = crate::settings::Settings::load(&state.store);
-    if message != "prefs"
+    if handle.get_webview_window("settings").is_some()
         || state.settings.photo() != prefs
         || restored.photo() != prefs
         || state.settings.resident() != resident
@@ -788,6 +799,7 @@ pub fn run() -> Result<()> {
             for (label, page, script, size) in [
                 ("library", format!("index.html?recording={recording}"), PLAY, (820., 520.)),
                 ("editor", "editor.html".into(), EDIT, (1120., 740.)),
+                ("settings", "settings.html".into(), "", (690., 510.)),
             ] {
                 let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
                     .inner_size(size.0, size.1)
