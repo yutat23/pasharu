@@ -68,6 +68,7 @@ fn measure(handle: tauri::AppHandle, profile: std::path::PathBuf) -> Result<()> 
           addEventListener('DOMContentLoaded', () => {
             const timer = setInterval(() => {
               if (!document.querySelector('#preferences')) return;
+              if (!document.querySelector('#grid .empty img')?.naturalWidth) return;
               clearInterval(timer);
               window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event: 'resident-ready', payload: null});
             }, 50);

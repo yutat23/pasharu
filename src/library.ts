@@ -8,6 +8,7 @@ import { dropImages } from './drop-images';
 import { comparisonIds } from './compare-layout';
 import { showPlayer } from './player';
 import { durationLabel, filterShots, ShotSelection, timeLabel, type View } from './shots';
+import appIcon from '../src-tauri/icons/icon.svg';
 
 const VIEWS: Record<View, Message> = { all: 'すべて', favorite: 'お気に入り', edited: '編集済み', videos: '録画一覧', trash: 'ごみ箱' };
 
@@ -298,9 +299,11 @@ function renderGrid(seek: boolean, scroll: number) {
       : view === 'trash'
         ? [tr('ごみ箱は空です'), '']
         : [tr('まだ撮影していません'), tr('{0} を押すと、範囲を選んで撮影できます。', key || tr('「撮影」'))];
-  grid.replaceChildren(
-    el('div', { className: 'empty' }, el('strong', { textContent: head }), el('div', { textContent: body })),
-  );
+  const empty = el('div', { className: 'empty' }, el('strong', { textContent: head }), el('div', { textContent: body }));
+  if (view === 'all' && !query) {
+    empty.prepend(el('img', { src: appIcon, alt: '', width: 88, height: 88, draggable: false }));
+  }
+  grid.replaceChildren(empty);
 }
 
 function renderDetail() {
