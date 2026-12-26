@@ -107,7 +107,11 @@ impl Store {
     pub fn output_path(&self, id: i64) -> Result<PathBuf> {
         let shot = self.get(id)?;
         if shot.video.is_some() {
-            return Err("録画は静止画として扱えません".into());
+            return Err(tr!(
+                "録画は静止画として扱えません",
+                "This recording can’t be used as a still image."
+            )
+            .into());
         }
         Ok(match shot.edited_at {
             Some(_) => self.edited_path(id),
@@ -137,8 +141,17 @@ impl Store {
         duration_ms: i64,
         format: (u32, Audio),
     ) -> Result<i64> {
-        let name = created.format("録画 %Y-%m-%d %H.%M.%S").to_string();
-        self.insert_movie(source, preview, size, (&name, created.timestamp_millis()), duration_ms, format)
+        let name = created
+            .format(tr!("録画 %Y-%m-%d %H.%M.%S", "Recording %Y-%m-%d %H.%M.%S"))
+            .to_string();
+        self.insert_movie(
+            source,
+            preview,
+            size,
+            (&name, created.timestamp_millis()),
+            duration_ms,
+            format,
+        )
     }
 
     pub fn insert_movie(
@@ -153,7 +166,7 @@ impl Store {
         let thumb = encode_png(&thumbnail(preview))?;
         let bytes = i64::try_from(source.metadata()?.len())?;
         if bytes == 0 || duration_ms <= 0 {
-            return Err("録画に保存できる映像がありません".into());
+            return Err(tr!("録画に保存できる映像がありません", "No video available to save.").into());
         }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -235,7 +248,7 @@ impl Store {
     pub fn rename(&self, id: i64, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err("名前を入力してください".into());
+            return Err(tr!("名前を入力してください", "Enter a name.").into());
         }
         self.conn().execute("UPDATE shots SET name = ?2 WHERE id = ?1", params![id, name])?;
         Ok(())
@@ -258,7 +271,11 @@ impl Store {
             let mut update = tx.prepare(sql)?;
             for id in ids {
                 if update.execute(params![id, value])? == 0 {
-                    return Err("履歴が変更されました。選び直してください".into());
+                    return Err(tr!(
+                        "履歴が変更されました。選び直してください",
+                        "History changed. Select the items again."
+                    )
+                    .into());
                 }
             }
         }
@@ -275,7 +292,11 @@ impl Store {
             [id], |r| r.get(0),
         ).optional()?;
         let Some(video) = video else {
-            return Err("ごみ箱にない項目は完全に削除できません".into());
+            return Err(tr!(
+                "ごみ箱にない項目は完全に削除できません",
+                "Move items to Trash before deleting them permanently."
+            )
+            .into());
         };
         // Windows で再生中など、ファイルを削除できないときは履歴も残す。
         if video {
@@ -325,7 +346,7 @@ impl Store {
             params![id, edits, image.width(), image.height(), chrono::Utc::now().timestamp_millis()],
         )?;
         if changed != 1 {
-            return Err("編集する画像が見つかりません".into());
+            return Err(tr!("編集する画像が見つかりません", "Couldn’t find the image to edit.").into());
         }
         pictures::link(&tx, id, edits)?;
         files::commit(tx, &self.dir, [

@@ -31,19 +31,35 @@ impl Spec {
             limit_seconds,
         } = options;
         if !matches!(fps, 15 | 30) {
-            return Err("フレームレートは 15 または 30 fps を選んでください".into());
+            return Err(tr!(
+                "フレームレートは 15 または 30 fps を選んでください",
+                "Choose 15 or 30 fps."
+            )
+            .into());
         }
         if !matches!(max_height, 720 | 1080) {
-            return Err("録画サイズの上限は 720p または 1080p を選んでください".into());
+            return Err(tr!(
+                "録画サイズの上限は 720p または 1080p を選んでください",
+                "Choose a resolution limit of 720p or 1080p."
+            )
+            .into());
         }
         if limit_seconds.is_some_and(|n| !(1..=3600).contains(&n)) {
-            return Err("自動停止の時間は 1 秒から 60 分の間で指定してください".into());
+            return Err(tr!(
+                "自動停止の時間は 1 秒から 60 分の間で指定してください",
+                "Choose a time limit from 1 second to 60 minutes."
+            )
+            .into());
         }
         // 選択範囲より外側を映さない。H.264 用の偶数化も内側へ丸める。
         let axis = |start: f64, extent: f64, max: u32| -> Result<(u32, u32)> {
             let end = start + extent;
             if !start.is_finite() || !end.is_finite() || start < 0.0 || end > 1.0 + 1e-9 || extent <= 0.0 {
-                return Err("録画する範囲が画面からはみ出しています".into());
+                return Err(tr!(
+                    "録画する範囲が画面からはみ出しています",
+                    "The recording area extends off screen."
+                )
+                .into());
             }
             let left = (start * f64::from(max) - 1e-7).ceil() as u32;
             let right = (end * f64::from(max) + 1e-7).floor() as u32;
@@ -59,7 +75,11 @@ impl Spec {
         let fit = |v| (f64::from(v) * scale).round() as u32 & !1;
         let size = (fit(width), fit(height));
         if size.0.min(size.1) < 64 {
-            return Err("録画範囲を広げてください。出力の幅・高さは 64 px 以上必要です".into());
+            return Err(tr!(
+                "録画範囲を広げてください。出力の幅・高さは 64 px 以上必要です",
+                "Enlarge the region so the recording is at least 64 px on each side.",
+            )
+            .into());
         }
         Ok(Self {
             display,
@@ -166,22 +186,30 @@ impl Source {
                             self.stream = None;
                         }
                         #[cfg(target_os = "macos")]
-                        return Err(
-                            "画面から映像を受け取れませんでした。画面収録の許可を確認してください".into(),
-                        );
+                        return Err(tr!(
+                            "画面から映像を受け取れませんでした。画面収録の許可を確認してください",
+                            "No frames received. Check Screen Recording permission.",
+                        )
+                        .into());
                     }
                     return Ok(None);
                 }
-                Err(RecvTimeoutError::Disconnected) => return Err("画面との接続が切れました".into()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(tr!("画面との接続が切れました", "The display was disconnected.",).into())
+                }
             }
         } else {
             #[cfg(windows)]
             return self.gdi_frame().map(Some);
             #[cfg(not(windows))]
-            return Err("録画用の画面が見つかりません".into());
+            return Err(tr!(
+                "録画用の画面が見つかりません",
+                "The recording display is unavailable."
+            )
+            .into());
         };
         let image = RgbaImage::from_raw(frame.width, frame.height, frame.raw)
-            .ok_or("録画フレームの形式が不正です")?;
+            .ok_or(tr!("録画フレームの形式が不正です", "Invalid video frame format."))?;
         self.fit(image).map(Some)
     }
 
@@ -202,7 +230,11 @@ impl Source {
     fn fit(&self, image: RgbaImage) -> Result<RgbaImage> {
         // 画面の切り替わりなどで選択範囲と違う映像が届いたら録画を打ち切る。
         if image.dimensions() != (self.spec.area.width, self.spec.area.height) {
-            return Err("録画する画面のサイズが変わりました".into());
+            return Err(tr!(
+                "録画する画面のサイズが変わりました",
+                "The display size changed during recording."
+            )
+            .into());
         }
         if image.dimensions() == self.spec.size {
             return Ok(image);

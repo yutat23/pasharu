@@ -32,7 +32,13 @@ impl Display {
         Monitor::all()?
             .into_iter()
             .find(|m| bounds(m).is_ok_and(|b| b == self))
-            .ok_or_else(|| "画面の構成が変わりました。範囲を選び直してください".into())
+            .ok_or_else(|| {
+                tr!(
+                    "画面の構成が変わりました。範囲を選び直してください",
+                    "The display layout changed. Select the region again."
+                )
+                .into()
+            })
     }
 }
 
@@ -48,7 +54,7 @@ pub struct Region {
 pub fn capture_all() -> Result<Vec<Frame>> {
     let frames = Monitor::all()?.iter().map(grab).collect::<Result<Vec<_>>>()?;
     if frames.is_empty() {
-        return Err("画面が見つかりません".into());
+        return Err(tr!("画面が見つかりません", "Display not found.").into());
     }
     Ok(frames)
 }
@@ -71,7 +77,7 @@ fn monitor_at(point: (f64, f64)) -> Result<Monitor> {
     monitors
         .into_iter()
         .nth(index)
-        .ok_or_else(|| "画面が見つかりません".into())
+        .ok_or_else(|| tr!("画面が見つかりません", "Display not found.").into())
 }
 
 fn bounds(m: &Monitor) -> Result<Display> {
@@ -109,13 +115,21 @@ impl LastRegion {
             // 表示座標と画像の倍率が整数でない場合は、最初と同じ手順で丸める。
             let image = monitor.capture_image()?;
             if image.dimensions() != self.pixels {
-                return Err("画面の解像度が変わりました。範囲を選び直してください".into());
+                return Err(tr!(
+                    "画面の解像度が変わりました。範囲を選び直してください",
+                    "The display resolution changed. Select the region again.",
+                )
+                .into());
             }
             return Ok(area.take(image));
         };
         let image = monitor.capture_region(x, y, width, height)?;
         if image.dimensions() != (width * scale, height * scale) {
-            return Err("画面の解像度が変わりました。範囲を選び直してください".into());
+            return Err(tr!(
+                "画面の解像度が変わりました。範囲を選び直してください",
+                "The display resolution changed. Select the region again."
+            )
+            .into());
         }
         if image.dimensions() == (area.width, area.height) {
             return Ok(image);
@@ -178,13 +192,13 @@ impl Region {
             .into_iter()
             .all(f64::is_finite)
         {
-            return Err("選択範囲が不正です".into());
+            return Err(tr!("選択範囲が不正です", "Invalid selection.").into());
         }
         let edge = |v: f64, max: u32| (v.clamp(0.0, 1.0) * f64::from(max)).round() as u32;
         let (x, right) = (edge(self.x, w), edge(self.x + self.width, w));
         let (y, bottom) = (edge(self.y, h), edge(self.y + self.height, h));
         if right <= x || bottom <= y {
-            return Err("選択範囲が小さすぎます".into());
+            return Err(tr!("選択範囲が小さすぎます", "The selection is too small.").into());
         }
         Ok(PixelArea {
             x,
@@ -258,10 +272,17 @@ impl Target {
         let window = Window::all()?
             .into_iter()
             .find(|w| w.id().ok() == Some(self.id) && w.pid().ok() == Some(self.pid))
-            .ok_or("対象のウィンドウが見つかりません。表示してから選び直してください")?;
+            .ok_or(tr!(
+                "対象のウィンドウが見つかりません。表示してから選び直してください",
+                "Window not found. Show the window and select it again."
+            ))?;
         #[cfg(not(target_os = "macos"))]
         if window.is_minimized()? {
-            return Err("最小化したウィンドウを元に戻してください".into());
+            return Err(tr!(
+                "最小化したウィンドウを元に戻してください",
+                "Restore the minimized window."
+            )
+            .into());
         }
         Ok(window.capture_image()?)
     }
@@ -273,7 +294,13 @@ pub fn active_window() -> Result<Target> {
         .into_iter()
         .filter(|w| w.is_focused().unwrap_or(false))
         .find_map(Target::from_window)
-        .ok_or_else(|| "撮影するアプリのウィンドウを手前に出してから実行してください".into())
+        .ok_or_else(|| {
+            tr!(
+                "撮影するアプリのウィンドウを手前に出してから実行してください",
+                "Bring the window you want to capture to the front and try again.",
+            )
+            .into()
+        })
 }
 
 /// 手前から順に並ぶ。タイトルやウィンドウの内容は取得しない。

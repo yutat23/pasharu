@@ -15,7 +15,7 @@ const DRAFT: &str = r#"
       if (performance.now() - start > 12000) throw Error('読み込み失敗 ' + document.body.innerText.slice(0, 260));
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    if (query('nav img,header .jpeg') || !query('h1').textContent.includes('履歴なし'))
+    if (query('nav img,header .jpeg') || !query('h1').textContent.includes(document.documentElement.lang === 'en' ? 'no history' : '履歴なし'))
       throw Error('一時編集ではありません');
     if (await ipc.invoke('take_draft').then(() => true, () => false)) throw Error('原画が残っています');
     window.dispatchEvent(new KeyboardEvent('keydown', {key:'C', ctrlKey:true, shiftKey:true}));
@@ -150,7 +150,7 @@ pub(super) fn check_comparison(app: &AppHandle, wait: &mpsc::Receiver<String>) -
         Ok(lock(&clipboard.0).take())
     };
     let check = |script: &str| -> Result<RgbaImage> {
-        copy(script, "コピーしました")?.ok_or_else(|| "コピー先が空です".into())
+        copy(script, tr!("コピーしました", "Comparison copied"))?.ok_or_else(|| "コピー先が空です".into())
     };
     let side = check(&format!(
         r#"
@@ -196,7 +196,7 @@ pub(super) fn check_comparison(app: &AppHandle, wait: &mpsc::Receiver<String>) -
         return Err("差分の画素または比較後の履歴が一致しません".into());
     }
     state.store.clear_edits(b)?;
-    if copy("", "開き直してください")?.is_some() {
+    if copy("", tr!("開き直してください", "Reopen the comparison"))?.is_some() {
         return Err("編集の取り消し後に古い比較結果がコピーされました".into());
     }
     library.eval("document.querySelector('#compare .close').click()")?;

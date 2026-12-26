@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 import type { OcrLine, Region } from '../api';
 import { el } from '../dom';
 import './line-picker.css';
@@ -7,27 +8,27 @@ const key = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/
 /** 誤認識された文字を見分けられるよう、画像と行を対応させて選択する。 */
 export function showLinePicker(url: string, lines: OcrLine[], apply: (regions: Region[]) => void) {
   if (document.querySelector('#redact[open]')) return;
-  const image = el('img', { alt: '塗りつぶす行を確認', draggable: false });
+  const image = el('img', { alt: tr('塗りつぶす行を確認'), draggable: false });
   const sheet = el('div', { className: 'sheet' }, image);
   const stage = el('div', { className: 'area' }, sheet);
-  const search = el('input', { type: 'search', placeholder: '読み取った行を検索' });
+  const search = el('input', { type: 'search', placeholder: tr('読み取った行を検索') });
   search.setAttribute('aria-label', search.placeholder);
   const list = el('div', { className: 'results' });
-  const check = el('button', { textContent: '表示中を選択' });
-  const clear = el('button', { textContent: 'すべて解除' });
+  const check = el('button', { textContent: tr('表示中を選択') });
+  const clear = el('button', { textContent: tr('すべて解除') });
   const panel = el('div', { className: 'panel' }, search, el('div', { className: 'pair' }, check, clear), list);
-  const status = el('span', { role: 'status', textContent: '認識漏れや範囲のずれがないか、画像を確認してください。' });
-  const cancel = el('button', { textContent: '戻る' });
+  const status = el('span', { role: 'status', textContent: tr('認識漏れや範囲のずれがないか、画像を確認してください。') });
+  const cancel = el('button', { textContent: tr('戻る') });
   const submit = el('button', { className: 'primary', disabled: true });
-  const dialog = el('dialog', { id: 'redact' }, el('h2', { textContent: '塗りつぶす行を選択' }),
+  const dialog = el('dialog', { id: 'redact' }, el('h2', { textContent: tr('塗りつぶす行を選択') }),
     el('div', { className: 'body' }, stage, panel), el('div', { className: 'actions' }, status, cancel, submit));
-  dialog.setAttribute('aria-label', '塗りつぶす行を選択');
+  dialog.setAttribute('aria-label', tr('塗りつぶす行を選択'));
   const ready = () => image.complete && image.naturalWidth > 0;
   const selected = new Set<number>();
   function update() {
     clear.disabled = !selected.size;
     submit.disabled = !selected.size || !ready();
-    submit.textContent = selected.size ? selected.size + ' 行を塗りつぶす' : '塗りつぶす';
+    submit.textContent = selected.size ? tr('{0} 行を塗りつぶす', selected.size) : tr('塗りつぶす');
   }
   const entries = lines.map(({ region: r, text }, i) => {
     const checkbox = el('input', { type: 'checkbox' });
@@ -56,7 +57,7 @@ export function showLinePicker(url: string, lines: OcrLine[], apply: (regions: R
     list.append(label);
     return { label, box, set, key: key(text) };
   });
-  const empty = el('p', { textContent: '一致する行がありません', hidden: true });
+  const empty = el('p', { textContent: tr('一致する行がありません'), hidden: true });
   list.append(empty);
   search.oninput = () => {
     const value = key(search.value);
@@ -86,7 +87,7 @@ export function showLinePicker(url: string, lines: OcrLine[], apply: (regions: R
   };
   const observer = new ResizeObserver(fit);
   image.onload = fit;
-  image.onerror = () => { if (dialog.open) status.textContent = '画像を読み取れませんでした。'; };
+  image.onerror = () => { if (dialog.open) status.textContent = tr('画像を読み取れませんでした。'); };
   cancel.onclick = () => dialog.close();
   submit.onclick = () => {
     const regions = Array.from(selected, (i) => lines[i]!.region);

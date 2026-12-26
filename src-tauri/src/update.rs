@@ -80,20 +80,24 @@ pub fn attach_menu(app: &AppHandle, item: MenuItem<Wry>) {
 }
 
 fn set_phase(app: &AppHandle, phase: Phase) {
+    *lock(&app.state::<AppState>().updates.phase) = phase;
+    refresh_menu(app);
+    let _ = app.emit("update-changed", ());
+}
+
+pub fn refresh_menu(app: &AppHandle) {
     let updates = &app.state::<AppState>().updates;
-    let label = match phase.ready() {
-        Some(version) => format!("バージョン {version} に更新…"),
-        None => MENU_LABEL.to_owned(),
+    let label = match lock(&updates.phase).ready() {
+        Some(version) => tr_format!("バージョン {version} に更新…", "Update to {version}…"),
+        None => MENU_LABEL.get().to_owned(),
     };
-    *lock(&updates.phase) = phase;
     let menu = lock(&updates.menu).clone();
     if let Some(item) = menu {
         let _ = item.set_text(label);
     }
-    let _ = app.emit("update-changed", ());
 }
 
-pub const MENU_LABEL: &str = "アップデートを確認";
+pub const MENU_LABEL: crate::i18n::Label = crate::i18n::Label("アップデートを確認", "Check for updates");
 
 /// 起動直後と、その後は一定の間隔で確認する。
 pub fn start(app: &AppHandle) {
@@ -162,8 +166,16 @@ pub async fn install(app: &AppHandle) {
 fn explain(error: &crate::Error) -> String {
     use tauri_plugin_updater::Error;
     match error.downcast_ref::<Error>() {
-        Some(Error::Minisign(_)) => "ダウンロードしたファイルの署名を確認できませんでした".into(),
-        Some(Error::Reqwest(_) | Error::Network(_)) => "ダウンロードできませんでした。通信を確認してください".into(),
+        Some(Error::Minisign(_)) => tr!(
+            "ダウンロードしたファイルの署名を確認できませんでした",
+            "Couldn’t verify the downloaded file’s signature.",
+        )
+        .into(),
+        Some(Error::Reqwest(_) | Error::Network(_)) => tr!(
+            "ダウンロードできませんでした。通信を確認してください",
+            "Download failed. Check your connection.",
+        )
+        .into(),
         _ => error.to_string(),
     }
 }

@@ -70,7 +70,11 @@ impl Edit {
             || self.end_ms <= self.start_ms
             || self.end_ms - self.start_ms < duration.min(100)
         {
-            return Err("動画の区間を 0.1 秒以上選んでください".into());
+            return Err(tr!(
+                "動画の区間を 0.1 秒以上選んでください",
+                "Select at least 0.1 seconds of video."
+            )
+            .into());
         }
         let ranges = if self.exclude {
             [0..self.start_ms, self.end_ms..duration]
@@ -79,7 +83,11 @@ impl Edit {
         };
         let length = ranges.iter().map(|r| r.end - r.start).sum::<i64>();
         if length < duration.min(100) {
-            return Err("書き出す映像を 0.1 秒以上残してください".into());
+            return Err(tr!(
+                "書き出す映像を 0.1 秒以上残してください",
+                "Keep at least 0.1 seconds of video for export."
+            )
+            .into());
         }
         let crop = self.crop.unwrap_or(Rect {
             x: 0,
@@ -92,10 +100,18 @@ impl Edit {
                 .iter()
                 .any(|v| *v < 64 || !v.is_multiple_of(2))
         {
-            return Err("切り抜く幅と高さは 64 px 以上の偶数にしてください".into());
+            return Err(tr!(
+                "切り抜く幅と高さは 64 px 以上の偶数にしてください",
+                "Use even crop dimensions of at least 64 px."
+            )
+            .into());
         }
         if self.masks.len() > 32 || self.masks.iter().any(|r| !r.inside(w, h)) {
-            return Err("隠す範囲は録画の内側で 32 か所まで選べます".into());
+            return Err(tr!(
+                "隠す範囲は録画の内側で 32 か所まで選べます",
+                "Select up to 32 areas within the recording."
+            )
+            .into());
         }
         Ok(Plan {
             ranges,
@@ -118,7 +134,7 @@ fn frames(
     let mut offset = std::time::Duration::ZERO;
     for range in plan.ranges.iter().filter(|r| !r.is_empty()) {
         if cancel.load(Ordering::Relaxed) {
-            return Err("書き出しを中止しました".into());
+            return Err(tr!("書き出しを中止しました", "Export canceled.").into());
         }
         // 出力時刻にこの差分を加えると、切り出し・中抜きのどちらでも元の録画の時刻になる。
         let skipped_ms = range.start - i64::try_from(offset.as_millis())?;
@@ -147,7 +163,9 @@ impl Soundtrack {
         skipped_ms: i64,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let offset = skipped_ms.checked_mul(48).ok_or("録画の時間が不正です")?;
+        let offset = skipped_ms
+            .checked_mul(48)
+            .ok_or(tr!("録画の時間が不正です", "Invalid recording duration."))?;
         if self.input.as_ref().is_none_or(|(prev, _)| *prev != offset) {
             // 中抜きの継ぎ目でのみシークする。各フレームでは復号済みの続きを使う。
             self.input = Some((
@@ -160,7 +178,7 @@ impl Soundtrack {
         let mut pcm = [[0; 2]; 2048];
         while self.cursor < end {
             if cancel.load(Ordering::Relaxed) {
-                return Err("書き出しを中止しました".into());
+                return Err(tr!("書き出しを中止しました", "Export canceled.").into());
             }
             let count = (end - self.cursor).min(pcm.len() as i64) as usize;
             reader.read(self.cursor + offset, &mut pcm[..count])?;
@@ -199,17 +217,21 @@ fn segment(
         reader = Reader::open(path, size, Duration::ZERO)?;
         first = reader.next(&mut current)?;
     }
-    let mut pts = first.ok_or("録画に映像がありません")?;
+    let mut pts = first.ok_or(tr!("録画に映像がありません", "This recording contains no video."))?;
     if pts >= end {
-        return Err("選択範囲に映像がありません".into());
+        return Err(tr!("選択範囲に映像がありません", "The selection contains no video.").into());
     }
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("書き出しを中止しました".into());
+            return Err(tr!("書き出しを中止しました", "Export canceled.").into());
         }
         let until = reader.next(&mut next)?.unwrap_or(end);
         if until < pts {
-            return Err("録画のフレームの時刻が正しくありません".into());
+            return Err(tr!(
+                "録画のフレームの時刻が正しくありません",
+                "Invalid video frame timestamp."
+            )
+            .into());
         }
         if until > start && until > pts {
             for mask in plan.masks {
@@ -247,7 +269,7 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     let video = shot
         .video
         .filter(|_| !shot.trashed)
-        .ok_or("録画を開けませんでした")?;
+        .ok_or(tr!("録画を開けませんでした", "Couldn’t open the recording."))?;
     let plan = edit.validate(video.duration_ms, shot.width, shot.height)?;
     let size = (plan.crop.width, plan.crop.height);
     let duration = plan.duration;
@@ -285,23 +307,24 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
     )?;
     encoder.finish()?;
     if cancel.load(Ordering::Relaxed) {
-        return Err("書き出しを中止しました".into());
+        return Err(tr!("書き出しを中止しました", "Export canceled.").into());
     }
-    let name = format!(
+    let name = tr_format!(
         "{}（{}）",
+        "{} ({})",
         shot.name,
         if edit.mute && duration == video.duration_ms {
-            "音声なし"
+            tr!("音声なし", "Silent")
         } else if edit.exclude {
-            "中抜き"
+            tr!("中抜き", "Cut")
         } else {
-            "切り出し"
+            tr!("切り出し", "Trimmed")
         }
     );
     let created = chrono::Local::now().timestamp_millis();
     let id = store.insert_movie(
         &path,
-        &preview.ok_or("映像がありません")?,
+        &preview.ok_or(tr!("映像がありません", "No video available."))?,
         size,
         (&name, created),
         duration,
@@ -313,7 +336,11 @@ fn export(store: &Store, id: i64, edit: Edit, cancel: &AtomicBool, progress: imp
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn export(_: &Store, _: i64, _: Edit, _: &AtomicBool, _: impl Fn(u8)) -> Result<i64> {
-    Err("動画の編集には macOS または Windows が必要です".into())
+    Err(tr!(
+        "動画の編集には macOS または Windows が必要です",
+        "Editing recordings requires macOS or Windows."
+    )
+    .into())
 }
 
 enum Output {
@@ -333,7 +360,7 @@ pub async fn make_clip(
     progress: Channel<u8>,
 ) -> std::result::Result<bool, String> {
     if window.label() != "library" {
-        return Err("履歴から録画を選んでください".into());
+        return Err(tr!("履歴から録画を選んでください", "Select a recording in History.").into());
     }
     let state = app.state::<AppState>();
     let cancel = state.recorder.begin_export(ticket).map_err(|e| e.to_string())?;
@@ -347,7 +374,11 @@ pub async fn make_clip(
             #[cfg(any(target_os = "macos", windows))]
             return gif_export::choose(&worker, &state.store, id, edit, &cancel, report);
             #[cfg(not(any(target_os = "macos", windows)))]
-            return Err("動画の編集には macOS または Windows が必要です".into());
+            return Err(tr!(
+                "動画の編集には macOS または Windows が必要です",
+                "Editing recordings requires macOS or Windows."
+            )
+            .into());
         }
         export(&state.store, id, edit, &cancel, report).map(Output::History)
     })

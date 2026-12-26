@@ -22,7 +22,7 @@ pub fn close(app: &AppHandle, ids: &[i64]) {
 fn image(app: &AppHandle, id: i64) -> Result<Shot> {
     let shot = app.state::<AppState>().store.get(id)?;
     if shot.trashed || shot.video.is_some() {
-        return Err("ピン留めできる画像がありません".into());
+        return Err(tr!("ピン留めできる画像がありません", "There is no image to pin.").into());
     }
     Ok(shot)
 }
@@ -31,7 +31,7 @@ fn pinned(window: &WebviewWindow) -> Result<Shot> {
     let id = window
         .label()
         .strip_prefix("pin-")
-        .ok_or("ピン留め画面ではありません")?
+        .ok_or(tr!("ピン留め画面ではありません", "Use the pinned image window."))?
         .parse()?;
     image(window.app_handle(), id)
 }
@@ -82,7 +82,11 @@ fn dimensions(
 ) -> Result<(PhysicalSize<u32>, f64)> {
     let (w, h) = (f64::from(image.0), f64::from(image.1));
     if w == 0. || h == 0. || screen.width == 0 || screen.height == 0 {
-        return Err("画像または画面の大きさが不正です".into());
+        return Err(tr!(
+            "画像または画面の大きさが不正です",
+            "Invalid image or display size."
+        )
+        .into());
     }
     let limit = (f64::from(screen.width) / w).min(f64::from(screen.height) / h) * 0.94;
     let initial = (limit * 0.68).min(740. * dpi / w.max(h)).min(1.);
@@ -110,7 +114,7 @@ fn resize(window: &WebviewWindow, scale: Option<f64>) -> Result<f64> {
         window.monitor_from_point(cursor.x, cursor.y)?
     }
     .or(window.primary_monitor()?)
-    .ok_or("画面が見つかりません")?;
+    .ok_or(tr!("画面が見つかりません", "Display not found."))?;
     let area = monitor.work_area();
     let (size, factor) = dimensions(
         (shot.width, shot.height),

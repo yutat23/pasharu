@@ -7,7 +7,11 @@ use crate::{image_io, store, transform::Input, windows, AppState, Result};
 fn pair(store: &store::Store, [a, b]: [i64; 2]) -> Result<[store::Shot; 2]> {
     let shots = [store.get(a)?, store.get(b)?];
     if a == b || shots.iter().any(|s| s.trashed || s.video.is_some()) {
-        return Err("ごみ箱以外の履歴から静止画を 2 枚選んでください".into());
+        return Err(tr!(
+            "ごみ箱以外の履歴から静止画を 2 枚選んでください",
+            "Select two still images from History, outside Trash."
+        )
+        .into());
     }
     Ok(shots)
 }

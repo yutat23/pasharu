@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 /** 編集内容のデータと計算。座標はすべて元画像のピクセル。画面には触れない */
 import { HANDLES, between, resize, type Handle, type Point, type Rect } from '../selection.ts';
 import type { Frame } from './layout.ts';
@@ -181,8 +182,8 @@ export function parseDoc(json: string | null): Doc {
   const doc = JSON.parse(json) as { version: number; crop: Rect | null; items: Record<string, unknown>[] };
   if (doc.version === 1) return { version: 4, crop: doc.crop, items: doc.items.map(upgrade) };
   // 新しい版で作られた内容を、気付かずに壊さない
-  if (![2, 3, 4].includes(doc.version)) throw new Error('新しい版の pasharu で編集された画像です');
-  if (!('crop' in doc) || !Array.isArray(doc.items)) throw new Error('編集内容の形式が正しくありません');
+  if (![2, 3, 4].includes(doc.version)) throw new Error(tr('新しい版の pasharu で編集された画像です'));
+  if (!('crop' in doc) || !Array.isArray(doc.items)) throw new Error(tr('編集内容の形式が正しくありません'));
   return { ...doc, version: 4, items: doc.items as unknown as Item[] };
 }
 

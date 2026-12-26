@@ -40,8 +40,16 @@ fn check(code: i32, operation: &str) -> Result<()> {
     match code {
         0 => Ok(()),
         #[cfg(windows)]
-        n if n == 0x8007007e_u32 as i32 => Err("録画には Windows の Media Feature Pack が必要です".into()),
-        _ => Err(format!("動画を{operation}できませんでした（{code:#010X}）").into()),
+        n if n == 0x8007007e_u32 as i32 => Err(tr!(
+            "録画には Windows の Media Feature Pack が必要です",
+            "Recording requires the Windows Media Feature Pack.",
+        )
+        .into()),
+        _ => Err(tr_format!(
+            "動画を{operation}できませんでした（{code:#010X}）",
+            "Couldn’t {operation} the video ({code:#010X})."
+        )
+        .into()),
     }
 }
 
@@ -57,11 +65,18 @@ impl Encoder {
             .all(|n| (64..=4096).contains(n) && n.is_multiple_of(2))
             || !matches!(fps, 15 | 30)
         {
-            return Err("録画サイズまたはフレームレートが不正です".into());
+            return Err(tr!(
+                "録画サイズまたはフレームレートが不正です",
+                "Invalid recording dimensions or frame rate."
+            )
+            .into());
         }
         let mut path: Vec<u16> = path
             .to_str()
-            .ok_or("保存先の文字を変換できません")?
+            .ok_or(tr!(
+                "保存先の文字を変換できません",
+                "Couldn’t encode the destination path."
+            ))?
             .encode_utf16()
             .collect();
         let length = u32::try_from(path.len())?;
@@ -81,9 +96,10 @@ impl Encoder {
                 &mut raw,
             )
         };
-        check(code, "作成")?;
+        check(code, tr!("作成", "create"))?;
         Ok(Self {
-            handle: NonNull::new(raw).ok_or("録画を開始できませんでした")?,
+            handle: NonNull::new(raw)
+                .ok_or(tr!("録画を開始できませんでした", "Couldn’t start recording."))?,
             bytes: width as usize * height as usize * 4,
             pts: 0,
             audio_position: audio.then_some(0),
@@ -129,27 +145,38 @@ impl Encoder {
     pub fn write(&mut self, rgba: &[u8], until: Duration) -> Result<()> {
         let end = i64::try_from(until.as_nanos() / 100)?;
         if rgba.len() != self.bytes || end <= self.pts {
-            return Err("録画フレームの大きさまたは時刻が不正です".into());
+            return Err(tr!(
+                "録画フレームの大きさまたは時刻が不正です",
+                "Invalid frame dimensions or timestamp."
+            )
+            .into());
         }
         // 長さを上で検査した。ネイティブ側はこの呼び出し中に画素をコピーする。
         let code =
             unsafe { pasharu_video_write(self.handle.as_ptr(), rgba.as_ptr(), self.pts, end - self.pts) };
-        check(code, "書き込み")?;
+        check(code, tr!("書き込み", "write"))?;
         self.pts = end;
         Ok(())
     }
 
     /// 1 回分の長さを丸めて足すと長い録画でずれるため、先頭からの正確な位置を渡す。
     pub fn write_audio(&mut self, pcm: &[[i16; 2]]) -> Result<()> {
-        let pos = self.audio_position.as_mut().ok_or("音声トラックがありません")?;
+        let pos = self
+            .audio_position
+            .as_mut()
+            .ok_or(tr!("音声トラックがありません", "No audio track."))?;
         if pcm.is_empty() || pcm.len() > 48_000 {
-            return Err("音声の長さが不正です".into());
+            return Err(tr!("音声の長さが不正です", "Invalid audio duration.").into());
         }
         // 左右を含めた領域は呼び出し中生存し、戻るまでにネイティブ側でコピーされる。
         let code =
             unsafe { pasharu_audio_write(self.handle.as_ptr(), pcm.as_ptr().cast(), *pos, pcm.len() as u32) };
         if code != 0 {
-            return Err(format!("音声を書き込めませんでした（{code:#010X}）").into());
+            return Err(tr_format!(
+                "音声を書き込めませんでした（{code:#010X}）",
+                "Couldn’t write audio ({code:#010X})."
+            )
+            .into());
         }
         *pos += pcm.len() as i64;
         Ok(())
@@ -157,17 +184,21 @@ impl Encoder {
 
     pub fn finish(self) -> Result<()> {
         if self.pts == 0 {
-            return Err("録画できるフレームがありませんでした".into());
+            return Err(tr!("録画できるフレームがありませんでした", "No frames were recorded.").into());
         }
         if let Some(frames) = self.audio_position {
             let expected = self.pts * 48_000 / 10_000_000;
             if frames == 0 || frames.abs_diff(expected) > 1 {
-                return Err("音声と映像の長さが一致しません".into());
+                return Err(tr!(
+                    "音声と映像の長さが一致しません",
+                    "Audio and video durations don’t match."
+                )
+                .into());
             }
         }
         check(
             unsafe { pasharu_video_finish(self.handle.as_ptr(), self.pts) },
-            "保存",
+            tr!("保存", "save"),
         )
     }
 }

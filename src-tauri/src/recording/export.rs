@@ -20,7 +20,11 @@ impl Recorder {
     pub(crate) fn begin_export(&self, ticket: u64) -> Result<Arc<AtomicBool>> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.export.is_some() || inner.leaving {
-            return Err("録画やほかの書き出しが完了してからお試しください".into());
+            return Err(tr!(
+                "録画やほかの書き出しが完了してからお試しください",
+                "Wait for recording or export to finish."
+            )
+            .into());
         }
         let cancel = Arc::new(AtomicBool::new(false));
         inner.export = Some(Job {

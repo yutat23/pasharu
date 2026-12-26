@@ -27,13 +27,17 @@ fn take(slot: &Mutex<Option<Files>>, ticket: u64) -> Result<Vec<PathBuf>> {
         .take_if(|files| files.ticket == ticket)
         .filter(|files| files.dropped.elapsed() <= Duration::from_secs(30))
         .map(|files| files.paths)
-        .ok_or_else(|| "画像をもう一度ドロップしてください".into())
+        .ok_or_else(|| tr!("画像をもう一度ドロップしてください", "Drop the image again.").into())
 }
 
 fn read(path: &Path) -> Result<image::RgbaImage> {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
     if !["png", "jpg", "jpeg"].iter().any(|s| ext.eq_ignore_ascii_case(s)) || !path.is_file() {
-        return Err("PNG または JPEG の画像ファイルを選んでください".into());
+        return Err(tr!(
+            "PNG または JPEG の画像ファイルを選んでください",
+            "Choose a PNG or JPEG file."
+        )
+        .into());
     }
     image_io::read(path)
 }
@@ -42,7 +46,11 @@ impl Pending {
     pub fn picture(&self, ticket: u64) -> Result<image::RgbaImage> {
         let paths = take(&self.editor, ticket)?;
         let [file] = paths.as_slice() else {
-            return Err("編集画面には 1 枚ずつドロップしてください".into());
+            return Err(tr!(
+                "編集画面には 1 枚ずつドロップしてください",
+                "Drop one image at a time in the editor."
+            )
+            .into());
         };
         read(file)
     }
@@ -120,7 +128,7 @@ pub fn import_dropped(
     progress: Channel<usize>,
 ) -> std::result::Result<Imported, String> {
     if window.label() != "library" {
-        return Err("履歴にドロップしてください".into());
+        return Err(tr!("履歴にドロップしてください", "Drop images onto History.").into());
     }
     let state = window.state::<AppState>();
     let paths = take(&state.drops.library, ticket).map_err(|e| e.to_string())?;

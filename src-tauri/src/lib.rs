@@ -1,3 +1,5 @@
+#[macro_use]
+mod i18n;
 mod batch;
 mod capture;
 mod commands;
@@ -65,17 +67,57 @@ pub enum Action {
     Library,
 }
 
-const ACTIONS: [(Action, &str, &str); 10] = [
-    (Action::Region, "region", "範囲を撮影"),
-    (Action::Window, "window", "ウィンドウを撮影"),
-    (Action::Screen, "screen", "全画面を撮影"),
-    (Action::Repeat, "repeat", "前回の範囲を撮影"),
-    (Action::Record, "record", "画面を録画"),
-    (Action::Pause, "pause", "録画の一時停止・再開"),
-    (Action::Scroll, "scroll", "スクロール撮影"),
-    (Action::ActiveWindow, "activeWindow", "アクティブウィンドウをコピー"),
-    (Action::RepeatWindow, "repeatWindow", "前回のウィンドウを撮影"),
-    (Action::Library, "library", "履歴を開く"),
+const ACTIONS: [(Action, &str, i18n::Label); 10] = [
+    (
+        Action::Region,
+        "region",
+        i18n::Label("範囲を撮影", "Capture region"),
+    ),
+    (
+        Action::Window,
+        "window",
+        i18n::Label("ウィンドウを撮影", "Capture window"),
+    ),
+    (
+        Action::Screen,
+        "screen",
+        i18n::Label("全画面を撮影", "Capture screen"),
+    ),
+    (
+        Action::Repeat,
+        "repeat",
+        i18n::Label("前回の範囲を撮影", "Repeat last region"),
+    ),
+    (
+        Action::Record,
+        "record",
+        i18n::Label("画面を録画", "Record screen"),
+    ),
+    (
+        Action::Pause,
+        "pause",
+        i18n::Label("録画の一時停止・再開", "Pause or resume recording"),
+    ),
+    (
+        Action::Scroll,
+        "scroll",
+        i18n::Label("スクロール撮影", "Scrolling capture"),
+    ),
+    (
+        Action::ActiveWindow,
+        "activeWindow",
+        i18n::Label("アクティブウィンドウをコピー", "Copy active window"),
+    ),
+    (
+        Action::RepeatWindow,
+        "repeatWindow",
+        i18n::Label("前回のウィンドウを撮影", "Recapture last window"),
+    ),
+    (
+        Action::Library,
+        "library",
+        i18n::Label("履歴を開く", "Open History"),
+    ),
 ];
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -295,12 +337,14 @@ fn capture_screen(app: &AppHandle, action: Action) -> Result<()> {
         return capture_window(app, capture::active_window()?, prefs);
     }
     if action == Action::RepeatWindow {
-        let last = lock(&state.last_window).ok_or("先にウィンドウを撮影してください")?;
+        let last = lock(&state.last_window)
+            .ok_or(tr!("先にウィンドウを撮影してください", "Capture a window first."))?;
         prefs.output = last.output;
         return capture_window(app, last.target, prefs);
     }
     if action == Action::Repeat {
-        let last = lock(&state.last_region).ok_or("先に撮影する範囲を選んでください")?;
+        let last = lock(&state.last_region)
+            .ok_or(tr!("先に撮影する範囲を選んでください", "Select a region first."))?;
         prefs.output = last.output;
         return photo::finish(app, last.repeat()?, prefs);
     }
@@ -383,6 +427,30 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     response
 }
 
+const SETTINGS_LABEL: i18n::Label = i18n::Label("設定…", "Settings…");
+const QUIT_LABEL: i18n::Label = i18n::Label("pasharu を終了", "Quit pasharu");
+
+struct TrayItems {
+    settings: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn refresh_tray_language(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else {
+        return;
+    };
+    let _ = items.settings.set_text(SETTINGS_LABEL.get());
+    let _ = items.quit.set_text(QUIT_LABEL.get());
+    let state = app.state::<AppState>();
+    for (action, _, label) in ACTIONS {
+        if let Some(item) = state.settings.menu(action) {
+            let _ = item.set_text(label.get());
+        }
+    }
+    recording::refresh_menu(app);
+    update::refresh_menu(app);
+}
+
 fn build_tray(app: &AppHandle) -> Result<()> {
     let menu = Menu::new(app)?;
     let mut actions = Vec::new();
@@ -390,16 +458,22 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         if *id == "library" {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        let item = MenuItem::with_id(app, *id, *label, *id != "pause", None::<&str>)?;
+        let item = MenuItem::with_id(app, *id, label.get(), *id != "pause", None::<&str>)?;
         menu.append(&item)?;
         actions.push(item);
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "settings", "設定…", true, None::<&str>)?)?;
-    let update = MenuItem::with_id(app, "update", update::MENU_LABEL, true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", SETTINGS_LABEL.get(), true, None::<&str>)?;
+    menu.append(&settings)?;
+    let update = MenuItem::with_id(app, "update", update::MENU_LABEL.get(), true, None::<&str>)?;
     menu.append(&update)?;
     update::attach_menu(app, update);
-    menu.append(&MenuItem::with_id(app, "quit", "pasharu を終了", true, None::<&str>)?)?;
+    let quit_item = MenuItem::with_id(app, "quit", QUIT_LABEL.get(), true, None::<&str>)?;
+    menu.append(&quit_item)?;
+    app.manage(TrayItems {
+        settings,
+        quit: quit_item,
+    });
 
     let tray = TrayIconBuilder::with_id("main").tooltip("pasharu").menu(&menu);
     #[cfg(target_os = "macos")]
@@ -506,6 +580,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             commands::editor_flushed,
             commands::start_capture,
             commands::open_preferences,
+            i18n::ui_language,
             login::login_status,
             settings::set_preferences,
             delay::timer_ready,
@@ -584,6 +659,7 @@ pub fn run() {
 
             let store = Store::open(&app.path().app_data_dir()?).map_err(|e| e.to_string())?;
             app.manage(AppState::new(store));
+            app.state::<AppState>().settings.language().apply();
             let handle = app.handle();
             build_tray(handle).map_err(|e| e.to_string())?;
             if !handle.state::<AppState>().settings.resident().background {
@@ -593,7 +669,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("pasharu を起動できませんでした");
+        .expect(tr!("pasharu を起動できませんでした", "Couldn’t start pasharu."));
 
     app.run(|app, event| match event {
         // ウィンドウがなくなっても終了しない。メニューからの終了だけを通す

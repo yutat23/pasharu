@@ -40,23 +40,42 @@ fn failure(source: Audio, code: i32) -> Error {
     if source == Audio::Microphone {
         #[cfg(target_os = "macos")]
         match code {
-            -101 => return "マイクを使うには pasharu.app から起動してください".into(),
-            -102 => return "マイクへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」→「マイク」で pasharu を許可してください".into(),
+            -101 => return tr!("マイクを使うには pasharu.app から起動してください", "Launch pasharu.app to use the microphone.").into(),
+            -102 => return tr!(
+                "マイクへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」→「マイク」で pasharu を許可してください",
+                "Microphone access is off. Allow pasharu in System Settings → Privacy & Security → Microphone.",
+            ).into(),
             _ => {}
         }
         #[cfg(windows)]
         if code == 0x80070005u32 as i32 {
-            return "Windows の設定でマイクへのアクセスと、デスクトップアプリのマイク使用を許可してください"
+            return tr!(
+                "Windows の設定でマイクへのアクセスと、デスクトップアプリのマイク使用を許可してください",
+                "Allow microphone access and desktop app access in Windows Settings.",
+            )
                 .into();
         }
-        format!("マイクを使用できません。既定の入力機器とマイクの許可を確認してください（{code:#010X}）")
+        tr_format!(
+            "マイクを使用できません。既定の入力機器とマイクの許可を確認してください（{code:#010X}）",
+            "Microphone unavailable. Check the default input device and microphone permissions ({code:#010X}).",
+        )
             .into()
     } else {
         #[cfg(target_os = "macos")]
-        let hint = "「システム設定」で画面収録とシステムオーディオの許可を確認してください";
+        let hint = tr!(
+            "「システム設定」で画面収録とシステムオーディオの許可を確認してください",
+            "Check Screen & System Audio Recording in System Settings.",
+        );
         #[cfg(windows)]
-        let hint = "Windows の既定の出力機器と、ほかのアプリによる排他使用を確認してください";
-        format!("PCの音を取得できません。{hint}（{code:#010X}）").into()
+        let hint = tr!(
+            "Windows の既定の出力機器と、ほかのアプリによる排他使用を確認してください",
+            "Check the default output device and whether another app has exclusive access in Windows.",
+        );
+        tr_format!(
+            "PCの音を取得できません。{hint}（{code:#010X}）",
+            "Couldn’t capture system audio. {hint} ({code:#010X})"
+        )
+        .into()
     }
 }
 
@@ -101,7 +120,10 @@ impl Device {
         }
         Ok(Self {
             source,
-            handle: NonNull::new(raw).ok_or("音声入力を開始できませんでした")?,
+            handle: NonNull::new(raw).ok_or(tr!(
+                "音声入力を開始できませんでした",
+                "Couldn’t start audio input."
+            ))?,
         })
     }
 }
@@ -157,7 +179,11 @@ impl Track {
             return Ok(());
         }
         if start.saturating_sub(cursor) + data.len() as i64 > RATE * 2 {
-            return Err("音声の処理が追いつきません。録画サイズかフレームレートを下げてください".into());
+            return Err(tr!(
+                "音声の処理が追いつきません。録画サイズかフレームレートを下げてください",
+                "Audio processing fell behind. Reduce the recording resolution or frame rate.",
+            )
+            .into());
         }
         if start > tail {
             // PC の音は何も再生していない間、パケット自体が届かないことがある。
@@ -253,7 +279,11 @@ impl<'a> Session<'a> {
             }
         }
         if self.inputs[0].is_some() && self.last_mic.elapsed() > Duration::from_secs(2) {
-            return Err("マイクからデータが届きません。入力機器とマイクの許可を確認してください".into());
+            return Err(tr!(
+                "マイクからデータが届きません。入力機器とマイクの許可を確認してください",
+                "No microphone input. Check the input device and microphone permission.",
+            )
+            .into());
         }
         if self.last_report.elapsed() >= Duration::from_millis(125) {
             (self.report)([self.tracks[0].level(), self.tracks[1].level()]);

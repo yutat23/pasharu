@@ -1,3 +1,4 @@
+import { tr, type Language } from './i18n.ts';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, find, keyLabel, type PhotoOutput, type Status } from './api';
@@ -5,11 +6,11 @@ import { el, icon, toaster, type ICONS } from './dom';
 import './preferences.css';
 
 const options: [PhotoOutput, keyof typeof ICONS, string, string][] = [
-  ['copyAndSave', 'copy', 'コピーと履歴', 'すぐに貼り付けて、あとから編集できます。'],
-  ['edit', 'edited', 'すぐに編集', '履歴に保存し、コピーせずに編集画面を開きます。'],
-  ['historyOnly', 'all', '履歴のみ', 'クリップボードの内容を変えずに保存します。'],
-  ['copyOnly', 'paste', 'コピーのみ', '履歴に残しません。クリップボードには画像が残ります。'],
-  ['editCopy', 'pen', '編集してコピー', '元画像も編集内容も履歴に残しません。完成した画像をコピーして閉じます。'],
+  ['copyAndSave', 'copy', tr('コピーと履歴'), tr('すぐに貼り付けて、あとから編集できます。')],
+  ['edit', 'edited', tr('すぐに編集'), tr('履歴に保存し、コピーせずに編集画面を開きます。')],
+  ['historyOnly', 'all', tr('履歴のみ'), tr('クリップボードの内容を変えずに保存します。')],
+  ['copyOnly', 'paste', tr('コピーのみ'), tr('履歴に残しません。クリップボードには画像が残ります。')],
+  ['editCopy', 'pen', tr('編集してコピー'), tr('元画像も編集内容も履歴に残しません。完成した画像をコピーして閉じます。')],
 ];
 
 function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => void) {
@@ -29,8 +30,8 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
   };
   const rows = shortcuts.map((binding) => {
     const { action, label, initial, key, active } = binding;
-    const prefix = select(label + 'の修飾キー', modifiers, '単独');
-    const code = select(label + 'のキー', values, '使わない');
+    const prefix = select(label + tr('の修飾キー'), modifiers, tr('単独'));
+    const code = select(label + tr('のキー'), values, tr('使わない'));
     const controls = el('div', { className: 'binding' }, el('span', { textContent: label }), prefix, code);
     controls.dataset.action = action;
     function set(value: string) {
@@ -44,7 +45,7 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
       prefix.disabled = !code.value;
       const failed = !active && !!key && key === value();
       controls.classList.toggle('invalid', invalid || failed);
-      controls.title = failed ? 'このショートカットは登録できませんでした' : '';
+      controls.title = failed ? tr('このショートカットは登録できませんでした') : '';
       code.setAttribute('aria-invalid', String(invalid || failed));
     };
     return { controls, value, update, reset: () => set(initial) };
@@ -55,12 +56,12 @@ function shortcutEditor({ shortcuts, mac }: Status, changed: (issue: string) => 
     const duplicates = current.map((k) => !!k && current.indexOf(k) !== current.lastIndexOf(k));
     const unmodified = current.map((k) => k.length === 1);
     rows.forEach((r, i) => r.update(!!duplicates[i] || !!unmodified[i]));
-    changed(duplicates.some(Boolean) ? '同じキーが複数の操作に設定されています。'
-      : unmodified.some(Boolean) ? '英数字には修飾キーを組み合わせてください。' : '');
+    changed(duplicates.some(Boolean) ? tr('同じキーが複数の操作に設定されています。')
+      : unmodified.some(Boolean) ? tr('英数字には修飾キーを組み合わせてください。') : '');
   }
-  const reset = el('button', { textContent: '標準に戻す', onclick: () => { rows.forEach((r) => r.reset()); validate(); } });
+  const reset = el('button', { textContent: tr('標準に戻す'), onclick: () => { rows.forEach((r) => r.reset()); validate(); } });
   const panel = el('div', { className: 'key-page' },
-    el('p', { textContent: 'ほかのアプリを使っているときも有効です。解除するには「使わない」を選びます。' }),
+    el('p', { textContent: tr('ほかのアプリを使っているときも有効です。解除するには「使わない」を選びます。') }),
     ...rows.map((r) => r.controls), reset);
   validate();
   return { panel, keys };
@@ -77,7 +78,7 @@ async function showPreferences() {
   const quick = el('input', { type: 'checkbox', checked: prefs.quick });
   const preview = el('input', { type: 'checkbox', checked: prefs.preview });
   preview.onchange = () => { prefs.preview = preview.checked; };
-  const previewRow = el('label', { className: 'option' }, el('b', { textContent: '撮影後にプレビューを表示' }), preview);
+  const previewRow = el('label', { className: 'option' }, el('b', { textContent: tr('撮影後にプレビューを表示') }), preview);
   const update = () => {
     preview.disabled = prefs.output !== 'copyAndSave' && prefs.output !== 'historyOnly';
     preview.checked = !preview.disabled && prefs.preview;
@@ -89,17 +90,17 @@ async function showPreferences() {
     return el('label', {}, el('b', {}, icon(symbol), title, radio), el('small', { textContent: description }));
   }));
   const message = el('div', { role: 'alert', hidden: true });
-  const cancel = el('button', { textContent: 'キャンセル' });
-  const apply = el('button', { className: 'primary', textContent: '設定を保存' });
+  const cancel = el('button', { textContent: tr('キャンセル') });
+  const apply = el('button', { className: 'primary', textContent: tr('設定を保存') });
   const photos = el('div', { className: 'photo-page' },
-    el('p', { textContent: '範囲・ウィンドウ・全画面の撮影に適用されます。「アクティブウィンドウをコピー」は常にコピーのみです。' }),
+    el('p', { textContent: tr('範囲・ウィンドウ・全画面の撮影に適用されます。「アクティブウィンドウをコピー」は常にコピーのみです。') }),
     choices,
     el('label', { className: 'option' }, el('div', {},
-      el('b', { textContent: 'ドラッグを終えたらすぐ撮影' }),
-      el('small', { textContent: `${status.mac ? '⌘' : 'Ctrl'} を押しながら離すとコピーのみ、Shift で範囲を調整できます。` })), quick),
+      el('b', { textContent: tr('ドラッグを終えたらすぐ撮影') }),
+      el('small', { textContent: tr('{0} を押しながら離すとコピーのみ、Shift で範囲を調整できます。', status.mac ? '⌘' : 'Ctrl') })), quick),
     previewRow,
     el('p', { className: 'hint' }, icon('keys'),
-      `選択中は E で編集、Shift＋E で編集してコピー、${status.mac ? '⌘C' : 'Ctrl+C'} でコピーのみ。`));
+      tr('選択中は E で編集、Shift＋E で編集してコピー、{0} でコピーのみ。', status.mac ? '⌘C' : 'Ctrl+C')));
   const shortcuts = shortcutEditor(status, (issue) => {
     message.textContent = issue;
     message.hidden = !issue;
@@ -117,9 +118,9 @@ async function showPreferences() {
       if (login.checked !== registered) return;
       login.disabled = false;
       login.checked = registered = state !== 'off';
-      loginNote.textContent = state === 'approval' ? 'システム設定の「ログイン項目」で許可してください。'
-        : status.mac ? 'この Mac にログインすると pasharu を起動します。'
-        : 'Windows にサインインすると pasharu を起動します。スタートアップの設定も確認してください。';
+      loginNote.textContent = state === 'approval' ? tr('システム設定の「ログイン項目」で許可してください。')
+        : status.mac ? tr('この Mac にログインすると pasharu を起動します。')
+        : tr('Windows にサインインすると pasharu を起動します。スタートアップの設定も確認してください。');
     } catch (e) {
       login.disabled = true;
       loginNote.textContent = String(e);
@@ -127,26 +128,35 @@ async function showPreferences() {
   }
   await readLogin();
   addEventListener('focus', () => void readLogin());
+  const language = el('select', { id: 'language' },
+    el('option', { value: 'system', textContent: tr('システムに合わせる') }),
+    el('option', { value: 'ja', lang: 'ja', textContent: '日本語' }),
+    el('option', { value: 'en', lang: 'en', textContent: 'English' }));
+  language.value = status.language;
   const resident = el('div', { className: 'resident-page' },
-    el('h3', { textContent: '起動と常駐' }),
+    el('h3', { textContent: tr('言語') }),
     el('label', { className: 'option' }, el('div', {},
-      el('b', { textContent: 'ログイン時に自動起動' }), loginNote), login),
+      el('b', { textContent: tr('表示言語') }),
+      el('small', { textContent: tr('開いている編集画面には、次に開いたときに反映されます。') })), language),
+    el('h3', { textContent: tr('起動と常駐') }),
     el('label', { className: 'option' }, el('div', {},
-      el('b', { textContent: '起動時に履歴を開かない' }),
-      el('small', { textContent: `起動すると${status.mac ? 'メニューバー' : '通知領域'}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。` })), background),
+      el('b', { textContent: tr('ログイン時に自動起動') }), loginNote), login),
     el('label', { className: 'option' }, el('div', {},
-      el('b', { textContent: '非表示の画面を早めに解放' }),
-      el('small', { textContent: '履歴・範囲選択・プレビューを閉じた3秒後にメモリを節約します。次に開くときに少し時間がかかります。' })), releaseEarly));
+      el('b', { textContent: tr('起動時に履歴を開かない') }),
+      el('small', { textContent: tr('起動すると{0}に常駐します。アイコンやショートカットから撮影や履歴の表示ができます。', status.mac ? tr('メニューバー') : tr('通知領域')) })), background),
+    el('label', { className: 'option' }, el('div', {},
+      el('b', { textContent: tr('非表示の画面を早めに解放') }),
+      el('small', { textContent: tr('履歴・範囲選択・プレビューを閉じた3秒後にメモリを節約します。次に開くときに少し時間がかかります。') })), releaseEarly));
   const header = el('h2');
   const content = el('div', { className: 'content' });
   const pages = ([
-    { title: '一般', symbol: 'settings', panel: resident, id: 'general' },
-    { title: '静止画', symbol: 'screen', panel: photos, id: 'photo' },
-    { title: 'ショートカット', symbol: 'keys', panel: shortcuts.panel, id: 'keys' },
+    { title: tr('一般'), symbol: 'settings', panel: resident, id: 'general' },
+    { title: tr('静止画'), symbol: 'screen', panel: photos, id: 'photo' },
+    { title: tr('ショートカット'), symbol: 'keys', panel: shortcuts.panel, id: 'keys' },
   ] as const).map(({ title, symbol, panel, id }) => ({
     title, panel, tab: el('button', { id: 'tab-' + id, onclick: () => show(panel) }, icon(symbol), title),
   }));
-  const nav = el('nav', {}, el('h1', { textContent: '設定' }), ...pages.map(page => page.tab),
+  const nav = el('nav', {}, el('h1', { textContent: tr('設定') }), ...pages.map(page => page.tab),
     el('small', { textContent: 'pasharu ' + version.current }));
   const banner = el('header', {}, header);
   for (const region of [nav, nav.firstElementChild!, banner, header]) region.setAttribute('data-tauri-drag-region', '');
@@ -170,7 +180,7 @@ async function showPreferences() {
     try {
       await api.setPreferences({ ...prefs, quick: quick.checked }, shortcuts.keys(),
         { background: background.checked, releaseEarly: releaseEarly.checked },
-        login.disabled || login.checked === registered ? null : login.checked);
+        login.disabled || login.checked === registered ? null : login.checked, language.value as Language);
       await preferencesWindow.destroy();
     } catch (e) {
       message.textContent = String(e);

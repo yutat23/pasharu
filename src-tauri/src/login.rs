@@ -31,15 +31,20 @@ mod platform {
             0 => Ok(Status::Off),
             1 => Ok(Status::On),
             2 => Ok(Status::Approval),
-            _ => Err("アプリケーションフォルダに pasharu.app をインストールしてから設定してください。".into()),
+            _ => Err(tr!(
+                "アプリケーションフォルダに pasharu.app をインストールしてから設定してください。",
+                "Install pasharu.app in the Applications folder to use this option.",
+            )
+            .into()),
         }
     }
 
     pub fn set(enabled: bool) -> Result<()> {
         let code = unsafe { pasharu_set_login(i32::from(enabled)) };
         if code != 0 {
-            return Err(format!(
-                "ログイン項目を変更できませんでした。システム設定を確認してください（{code}）"
+            return Err(tr_format!(
+                "ログイン項目を変更できませんでした。システム設定を確認してください（{code}）",
+                "Couldn’t change Login Items. Check System Settings ({code})."
             )
             .into());
         }
@@ -73,7 +78,11 @@ mod platform {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Status::Off),
             Err(e) => Err(e.into()),
             Ok(value) if value == command()? => Ok(Status::On),
-            Ok(_) => Err("別の場所にある pasharu がスタートアップに登録されています。".into()),
+            Ok(_) => Err(tr!(
+                "別の場所にある pasharu がスタートアップに登録されています。",
+                "Another copy of pasharu is registered for startup.",
+            )
+            .into()),
         }
     }
 
@@ -122,7 +131,11 @@ pub(crate) fn set(app: &AppHandle, enabled: bool) -> Result<Status> {
     platform::set(enabled)?;
     let next = read(app)?;
     if next.registered() != enabled {
-        return Err("自動起動の設定が反映されませんでした。OS の設定を確認してください。".into());
+        return Err(tr!(
+            "自動起動の設定が反映されませんでした。OS の設定を確認してください。",
+            "The startup setting didn’t take effect. Check your system settings.",
+        )
+        .into());
     }
     Ok(next)
 }

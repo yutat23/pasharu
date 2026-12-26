@@ -1,3 +1,4 @@
+import { followLanguage, tr, type Message } from './i18n.ts';
 import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region } from './api';
 import { icon } from './dom';
@@ -57,10 +58,10 @@ let scrolling = false;
 let mac = false;
 const defaultPhoto: PhotoPreferences = { output: 'copyAndSave', quick: false, preview: true };
 let photo = defaultPhoto;
-const shootLabel: Record<PhotoOutput, string> = {
+const shootLabel: Record<PhotoOutput, Message> = {
   copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ', editCopy: '編集してコピー',
 };
-const resultLabel: Record<PhotoOutput, string> = {
+const resultLabel: Record<PhotoOutput, Message> = {
   copyAndSave: 'コピーして履歴に保存', historyOnly: '履歴に保存', edit: '履歴に保存して編集',
   copyOnly: 'コピー（履歴なし）', editCopy: '編集してコピー（履歴なし）',
 };
@@ -85,21 +86,21 @@ const entireDisplay = () => rect?.width === innerWidth && rect.height === innerH
 
 function photoHint(modifier: string) {
   const output = windowOutput ?? photo.output;
-  const label = resultLabel[output];
+  const label = tr(resultLabel[output]);
   if (picking) {
-    if (targets === null) return 'ウィンドウを確認中…';
-    if (!targets.length) return '対象がありません　Space で範囲選択';
-    const copy = output === 'copyOnly' ? '' : `　${modifier}＋クリックでコピーのみ`;
-    const edit = output === 'edit' ? '' : '　Shift＋クリックで編集';
-    return `クリックで${label}${copy}${edit}`;
+    if (targets === null) return tr('ウィンドウを確認中…');
+    if (!targets.length) return tr('対象がありません　Space で範囲選択');
+    const copy = output === 'copyOnly' ? '' : tr('　{0}＋クリックでコピーのみ', modifier);
+    const edit = output === 'edit' ? '' : tr('　Shift＋クリックで編集');
+    return tr('クリックで{0}{1}{2}', label, copy, edit);
   }
   if (isUsable(rect)) {
-    const copy = output === 'copyOnly' ? '' : `　${modifier}＋Enter でコピーのみ`;
-    return `Enter で${label}${copy}　Esc で中止`;
+    const copy = output === 'copyOnly' ? '' : tr('　{0}＋Enter でコピーのみ', modifier);
+    return tr('Enter で{0}{1}　Esc で中止', label, copy);
   }
-  if (!photo.quick) return 'ドラッグで選択　Space でウィンドウ選択　Esc で中止';
-  const quick = output === 'copyOnly' ? '' : `　${modifier}＋ドラッグでコピーのみ`;
-  return `ドラッグで${label}${quick}　Shift で調整`;
+  if (!photo.quick) return tr('ドラッグで選択　Space でウィンドウ選択　Esc で中止');
+  const quick = output === 'copyOnly' ? '' : tr('　{0}＋ドラッグでコピーのみ', modifier);
+  return tr('ドラッグで{0}{1}　Shift で調整', label, quick);
 }
 
 function renderBar() {
@@ -112,7 +113,7 @@ function renderBar() {
   regionMode.setAttribute('aria-pressed', String(!picking && !fullSelected));
   windowMode.setAttribute('aria-pressed', String(picking));
   full.setAttribute('aria-pressed', String(fullSelected));
-  full.title = 'この画面全体を選択（' + (mac ? '⌘A' : 'Ctrl+A') + '）';
+  full.title = tr('この画面全体を選択（{0}）', mac ? '⌘A' : 'Ctrl+A');
   for (const [button, output] of actions) {
     button.hidden = output !== null && (!still || photo.output === output);
     button.disabled = picking ? !targets?.length : !isUsable(rect);
@@ -122,34 +123,34 @@ function renderBar() {
   }
   copy.dataset.key = copyKey;
   editCopy.dataset.key = mac ? '⇧E' : 'Shift+E';
-  const subject = picking ? '次にクリックしたウィンドウを' : '';
-  copy.title = `${subject}履歴に残さずコピー（${copyKey}）`;
-  editCopy.title = `${subject}履歴に残さず編集してコピー（${editCopy.dataset.key}）`;
-  edit.title = `${subject}履歴に保存して編集（E）`;
+  const subject = picking ? tr('次にクリックしたウィンドウを') : '';
+  copy.title = tr('{0}履歴に残さずコピー（{1}）', subject, copyKey);
+  editCopy.title = tr('{0}履歴に残さず編集してコピー（{1}）', subject, editCopy.dataset.key);
+  edit.title = tr('{0}履歴に保存して編集（E）', subject);
   ocr.disabled = !isUsable(rect);
   ocr.hidden = picking || recording || scrolling;
   scrollMode.hidden = picking || recording;
-  scrollMode.textContent = scrolling ? '静止画' : 'スクロール';
+  scrollMode.textContent = scrolling ? tr('静止画') : tr('スクロール');
   video.hidden = scrolling;
-  video.textContent = recording ? '静止画' : '録画';
+  video.textContent = recording ? tr('静止画') : tr('録画');
   precise.hidden = picking;
   fps.hidden = cursor.hidden = audio.hidden = quality.hidden = limit.hidden = !recording;
-  quality.textContent = `最大 ${maxHeight}p`;
+  quality.textContent = tr('最大 {0}p', maxHeight);
   fps.textContent = `${rate} fps`;
-  shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
-  shoot.title = !still ? 'Enter で開始' : picking ? subject + resultLabel[photo.output]
-    : photo.output === 'copyOnly' ? copy.title : `${resultLabel[photo.output]}（${modifier}＋クリックでコピーのみ）`;
+  shoot.textContent = recording ? tr('録画を開始') : scrolling ? tr('スクロール撮影を開始') : tr(shootLabel[photo.output]);
+  shoot.title = !still ? tr('Enter で開始') : picking ? subject + tr(resultLabel[photo.output])
+    : photo.output === 'copyOnly' ? copy.title : tr('{0}（{1}＋クリックでコピーのみ）', tr(resultLabel[photo.output]), modifier);
   document.body.classList.toggle('photo', still);
   document.body.classList.toggle('video', recording);
   document.body.classList.toggle('scroll', scrolling);
   document.body.classList.toggle('windows', picking);
   bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
   if (still) hint.textContent = photoHint(modifier);
-  if (scrolling) hint.textContent = '固定の見出しを除いて、縦に動く範囲を選択';
+  if (scrolling) hint.textContent = tr('固定の見出しを除いて、縦に動く範囲を選択');
   if (recording) {
-    const start = isUsable(rect) ? '3 秒後に開始' : 'ドラッグで選択';
-    const source = audio.value === 'microphone' ? '既定のマイクを使用'
-      : audio.value === 'both' || audio.value === 'system' ? '範囲外のアプリの音も含みます' : '';
+    const start = isUsable(rect) ? tr('3 秒後に開始') : tr('ドラッグで選択');
+    const source = audio.value === 'microphone' ? tr('既定のマイクを使用')
+      : audio.value === 'both' || audio.value === 'system' ? tr('範囲外のアプリの音も含みます') : '';
     audio.classList.toggle('enabled', audio.value !== 'none');
     hint.textContent = source ? start + ' · ' + source : start;
   }
@@ -172,12 +173,12 @@ function render() {
     size.textContent = `${out.x} × ${out.y} · MP4`;
     if (!drag && Math.min(out.x, out.y) < 64) {
       shoot.disabled = true;
-      hint.textContent = '幅・高さは 64 px 以上';
+      hint.textContent = tr('幅・高さは 64 px 以上');
     }
-  } else size.textContent = picking ? 'ウィンドウ全体' : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
+  } else size.textContent = picking ? tr('ウィンドウ全体') : `${w(x + width) - w(x)} × ${h(y + height) - h(y)}`;
   if (scrolling && !drag && (w(x + width) - w(x) < 64 || h(y + height) - h(y) < 96)) {
     shoot.disabled = true;
-    hint.textContent = '幅 64 px、高さ 96 px 以上';
+    hint.textContent = tr('幅 64 px、高さ 96 px 以上');
   }
   size.style.left = `${Math.min(Math.max(x + width / 2, 92), innerWidth - 92)}px`;
   size.style.top = `${y > 44 ? y - 38 : y + 12}px`;
@@ -200,7 +201,7 @@ function renderLoupe({ x, y }: Point) {
   pen.strokeStyle = r * 0.3 + g * 0.6 + b * 0.1 > 140 ? '#000' : '#fff';
   pen.strokeRect(half * cell, half * cell, cell, cell);
   swatch.style.background = color;
-  colorText.textContent = `${color}　C でコピー`;
+  colorText.textContent = tr('{0}　C でコピー', color);
 
   loupe.hidden = false;
   const gap = 24;
@@ -418,7 +419,7 @@ addEventListener('keydown', (e) => {
   }
   else if (e.key.toLowerCase() === 't') extractText();
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
-    void api.copyText(color).then(() => (colorText.textContent = `${color}　コピーしました`));
+    void api.copyText(color).then(() => (colorText.textContent = tr('{0}　コピーしました', color)));
   } else if (!picking && arrow && rect) {
     // Retina や拡大表示でも 1 画素ずつ操作する。録画の幅と高さは偶数にする。
     const step = e.shiftKey ? 10 : recording && (e.metaKey || e.ctrlKey) ? 2 : 1;
@@ -553,6 +554,7 @@ async function begin({ id, mode, mac: isMac, photo: settings }: Overlay) {
 }
 
 shot.crossOrigin = 'anonymous';
+await followLanguage(renderBar);
 await listen<Overlay>('overlay-begin', ({ payload }) => void begin(payload));
 await listen<number>('overlay-end', ({ payload }) => {
   if (session !== payload) return;

@@ -76,7 +76,7 @@ fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -
                 .filter(|s| s.info.id == session)
                 .and_then(|s| s.frames.get(index))
                 .cloned()
-                .ok_or("範囲選択は終了しました")?;
+                .ok_or(tr!("範囲選択は終了しました", "The region selection has ended."))?;
             capture::crop(&frame.image, region)?
         }
     };
@@ -90,16 +90,20 @@ pub fn recognize_rendered(
     request: tauri::ipc::Request,
 ) -> std::result::Result<Vec<OcrLine>, String> {
     if !window.label().starts_with("draft-") {
-        return Err("一時編集画面から実行してください".into());
+        return Err(tr!(
+            "一時編集画面から実行してください",
+            "Use the temporary editor for this action."
+        )
+        .into());
     }
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("読み取る画像がありません".into());
+        return Err(tr!("読み取る画像がありません", "There is no image to recognize.").into());
     };
     let language = match request.headers().get("x-ocr-language").and_then(|v| v.to_str().ok()) {
         Some("auto") => OcrLanguage::Auto,
         Some("japanese") => OcrLanguage::Japanese,
         Some("english") => OcrLanguage::English,
-        _ => return Err("読み取り言語が不正です".into()),
+        _ => return Err(tr!("読み取り言語が不正です", "Invalid recognition language.").into()),
     };
     crate::image_io::rendered_png(bytes)
         .and_then(|image| read_lines(image, language))
@@ -108,9 +112,12 @@ pub fn recognize_rendered(
 
 fn read_lines(image: RgbaImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
     static BUSY: Mutex<()> = Mutex::new(());
-    let _guard = BUSY
-        .try_lock()
-        .map_err(|_| "ほかの画像の文字を読み取っています")?;
+    let _guard = BUSY.try_lock().map_err(|_| {
+        tr!(
+            "ほかの画像の文字を読み取っています",
+            "Text recognition is running on another image."
+        )
+    })?;
     let mut lines = read(&prepare(image), language)?;
     for line in &mut lines {
         line.text = clean(&line.text);
@@ -188,10 +195,17 @@ fn read(gray: &GrayImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
         )
     };
     if status == -5 {
-        return Err("Rosetta での文字認識に失敗しました。Finder で pasharu の「情報を見る」から「Rosetta を使用して開く」をオフにし、アプリを再起動してください。".into());
+        return Err(tr!(
+            "Rosetta での文字認識に失敗しました。Finder で pasharu の「情報を見る」から「Rosetta を使用して開く」をオフにし、アプリを再起動してください。",
+            "Text recognition failed under Rosetta. In Finder, open Get Info for pasharu, turn off Open using Rosetta, then restart the app.",
+        ).into());
     }
     if status != 0 || result.is_null() {
-        return Err(format!("文字を読み取れませんでした（Vision {status}）").into());
+        return Err(tr_format!(
+            "文字を読み取れませんでした（Vision {status}）",
+            "Text recognition failed (Vision {status})."
+        )
+        .into());
     }
     let lines = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes());
     unsafe { pasharu_ocr_free(result) };
@@ -200,7 +214,11 @@ fn read(gray: &GrayImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn read(_: &GrayImage, _: OcrLanguage) -> Result<Vec<OcrLine>> {
-    Err("文字認識には macOS または Windows が必要です".into())
+    Err(tr!(
+        "文字認識には macOS または Windows が必要です",
+        "Text recognition requires macOS or Windows."
+    )
+    .into())
 }
 
 #[cfg(test)]

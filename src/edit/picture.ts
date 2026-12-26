@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 import { imageUrl, type PictureSource, type Shot } from '../api';
 import { el, icon } from '../dom';
 import type { Item, PictureItem } from './model';
@@ -14,7 +15,7 @@ export async function loadPictures(target: Source, items: Item[]) {
   let pixels = 0;
   for (const image of target.pictures.values()) pixels += image.naturalWidth * image.naturalHeight;
   for (const item of missing.values()) pixels += item.naturalWidth * item.naturalHeight;
-  if (pixels > 24_000_000) throw new Error('重ねる画像が大きすぎます。不要な画像を外し、開き直してから追加してください');
+  if (pixels > 24_000_000) throw new Error(tr('重ねる画像が大きすぎます。不要な画像を外し、開き直してから追加してください'));
   const loaded = new Map<number, HTMLImageElement>();
   for (const [id, item] of missing) {
     const image = new Image();
@@ -23,10 +24,10 @@ export async function loadPictures(target: Source, items: Item[]) {
     try {
       await image.decode();
     } catch {
-      throw new Error('重ねた画像を読み込めませんでした');
+      throw new Error(tr('重ねた画像を読み込めませんでした'));
     }
     if (image.naturalWidth !== item.naturalWidth || image.naturalHeight !== item.naturalHeight) {
-      throw new Error('重ねた画像のサイズが変わっています');
+      throw new Error(tr('重ねた画像のサイズが変わっています'));
     }
     loaded.set(id, image);
   }
@@ -37,13 +38,13 @@ export function choosePicture(current: number, shots: Shot[], insert: (from: Pic
   if (document.querySelector('dialog[open]')) return;
   const dialog = el('dialog', { id: 'pictures' });
   const message = el('span', { role: 'status' });
-  const cancel = el('button', { textContent: 'キャンセル', onclick: () => dialog.close() });
+  const cancel = el('button', { textContent: tr('キャンセル'), onclick: () => dialog.close() });
   let busy = false;
   async function pick(from: PictureSource) {
     if (busy) return;
     busy = true;
     for (const b of dialog.querySelectorAll('button')) b.disabled = true;
-    message.textContent = '画像を読み込んでいます…';
+    message.textContent = tr('画像を読み込んでいます…');
     try {
       if (await insert(from)) dialog.close();
       message.textContent = '';
@@ -54,12 +55,12 @@ export function choosePicture(current: number, shots: Shot[], insert: (from: Pic
       for (const b of dialog.querySelectorAll('button')) b.disabled = false;
     }
   }
-  dialog.setAttribute('aria-label', '画像を重ねる');
+  dialog.setAttribute('aria-label', tr('画像を重ねる'));
   dialog.append(
-    el('h2', { textContent: '画像を重ねる' }),
+    el('h2', { textContent: tr('画像を重ねる') }),
     el('div', { className: 'actions' },
-      el('button', { id: 'picture-file', onclick: () => pick({ kind: 'file' }) }, icon('open'), 'PNG・JPEG を開く'),
-      el('button', { id: 'picture-paste', onclick: () => pick({ kind: 'clipboard' }) }, icon('paste'), 'クリップボードから')),
+      el('button', { id: 'picture-file', onclick: () => pick({ kind: 'file' }) }, icon('open'), tr('PNG・JPEG を開く')),
+      el('button', { id: 'picture-paste', onclick: () => pick({ kind: 'clipboard' }) }, icon('paste'), tr('クリップボードから'))),
   );
   const others = shots.filter((s) => s.id !== current && !s.trashed && !s.video);
   if (others.length) {
@@ -71,9 +72,9 @@ export function choosePicture(current: number, shots: Shot[], insert: (from: Pic
       button.dataset.shot = String(id);
       list.append(button);
     }
-    dialog.append(el('h3', { textContent: '最近の画像から選ぶ' }), list);
+    dialog.append(el('h3', { textContent: tr('最近の画像から選ぶ') }), list);
   }
-  dialog.append(el('p', { textContent: '追加した画像は後から移動・拡大できます。元の画像を編集しても、ここでの見た目は変わりません。' }),
+  dialog.append(el('p', { textContent: tr('追加した画像は後から移動・拡大できます。元の画像を編集しても、ここでの見た目は変わりません。') }),
     el('div', { className: 'row' }, message, cancel));
   dialog.oncancel = (e) => { if (busy) e.preventDefault(); };
   dialog.onclose = () => dialog.remove();

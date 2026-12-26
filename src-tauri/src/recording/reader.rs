@@ -29,7 +29,10 @@ extern "C" {
 fn terminated(path: &Path) -> Result<(Vec<u16>, u32)> {
     let mut path: Vec<u16> = path
         .to_str()
-        .ok_or("録画ファイルの場所を確認できません")?
+        .ok_or(tr!(
+            "録画ファイルの場所を確認できません",
+            "Couldn’t locate the recording."
+        ))?
         .encode_utf16()
         .collect();
     let length = u32::try_from(path.len())?;
@@ -46,7 +49,7 @@ impl Reader {
     pub fn open(path: &Path, size: (u32, u32), seek: Duration) -> Result<Self> {
         let (w, h) = size;
         if !(64..=1920).contains(&w) || !(64..=1920).contains(&h) || w.min(h) > 1080 {
-            return Err("録画の大きさが不正です".into());
+            return Err(tr!("録画の大きさが不正です", "Invalid recording size.").into());
         }
         let (path, length) = terminated(path)?;
         let seek = i64::try_from(seek.as_nanos() / 100)?;
@@ -54,17 +57,28 @@ impl Reader {
         // 終端の 0 を含むパスは呼び出し中生存する。成功したときだけハンドルを受け取る。
         let code = unsafe { pasharu_reader_open(path.as_ptr(), length, w, h, seek, &mut raw) };
         if code != 0 {
-            return Err(format!("録画を開けませんでした（{code:#010X}）").into());
+            return Err(tr_format!(
+                "録画を開けませんでした（{code:#010X}）",
+                "Couldn’t open the recording ({code:#010X})."
+            )
+            .into());
         }
         Ok(Self {
-            handle: NonNull::new(raw).ok_or("録画の読み込みを開始できませんでした")?,
+            handle: NonNull::new(raw).ok_or(tr!(
+                "録画の読み込みを開始できませんでした",
+                "Couldn’t start reading the recording."
+            ))?,
             size,
         })
     }
 
     pub fn next(&mut self, image: &mut RgbaImage) -> Result<Option<Duration>> {
         if image.dimensions() != self.size {
-            return Err("録画と読み込み先の大きさが一致しません".into());
+            return Err(tr!(
+                "録画と読み込み先の大きさが一致しません",
+                "The frame size doesn’t match the recording."
+            )
+            .into());
         }
         let mut pts = 0;
         let bytes: &mut [u8] = image.as_mut();
@@ -81,10 +95,14 @@ impl Reader {
             0 => Ok(Some(Duration::from_nanos(
                 u64::try_from(pts.max(0))?
                     .checked_mul(100)
-                    .ok_or("時刻が不正です")?,
+                    .ok_or(tr!("時刻が不正です", "Invalid timestamp."))?,
             ))),
             1 => Ok(None),
-            _ => Err(format!("録画を読み込めませんでした（{code:#010X}）").into()),
+            _ => Err(tr_format!(
+                "録画を読み込めませんでした（{code:#010X}）",
+                "Couldn’t read the recording ({code:#010X})."
+            )
+            .into()),
         }
     }
 }
@@ -112,10 +130,17 @@ impl AudioReader {
         let seek = start.saturating_sub(12_000).max(0);
         let code = unsafe { pasharu_pcm_open(path.as_ptr(), length, seek, &mut raw) };
         if code != 0 {
-            return Err(format!("録画の音声を開けませんでした（{code:#010X}）").into());
+            return Err(tr_format!(
+                "録画の音声を開けませんでした（{code:#010X}）",
+                "Couldn’t open the audio track ({code:#010X})."
+            )
+            .into());
         }
         Ok(Self {
-            handle: NonNull::new(raw).ok_or("音声の読み込みを開始できませんでした")?,
+            handle: NonNull::new(raw).ok_or(tr!(
+                "音声の読み込みを開始できませんでした",
+                "Couldn’t start reading the audio."
+            ))?,
             pcm: vec![[0; 2]; 16_384],
             first: 0,
             count: 0,
@@ -138,13 +163,19 @@ impl AudioReader {
         match code {
             0 if frames > 0 && frames as usize <= self.pcm.len() => {
                 if (self.count > 0 && position <= self.first) || position > i64::MAX - i64::from(frames) {
-                    return Err("録画の音声の時刻が不正です".into());
+                    return Err(tr!("録画の音声の時刻が不正です", "Invalid audio timestamp.").into());
                 }
                 self.first = position;
                 self.count = frames as usize;
             }
             1 => self.end = true,
-            _ => return Err(format!("録画の音声を読み込めませんでした（{code:#010X}）").into()),
+            _ => {
+                return Err(tr_format!(
+                    "録画の音声を読み込めませんでした（{code:#010X}）",
+                    "Couldn’t read the audio track ({code:#010X}).",
+                )
+                .into())
+            }
         }
         Ok(())
     }
@@ -160,7 +191,11 @@ impl AudioReader {
                     self.first - start
                 };
                 if self.count == 0 || gap > 4_800 {
-                    return Err("指定した区間に音声がありません".into());
+                    return Err(tr!(
+                        "指定した区間に音声がありません",
+                        "There is no audio in this section."
+                    )
+                    .into());
                 }
                 let len = if self.end {
                     output.len()

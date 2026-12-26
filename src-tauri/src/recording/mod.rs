@@ -130,7 +130,11 @@ impl Recorder {
     fn reserve(&self, id: u64, options: Options) -> Result<mpsc::Receiver<Command>> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.export.is_some() || inner.leaving {
-            return Err("書き出しや終了処理が進行中です".into());
+            return Err(tr!(
+                "書き出しや終了処理が進行中です",
+                "Export or shutdown is already in progress."
+            )
+            .into());
         }
         let (sender, receiver) = mpsc::channel();
         let state = Status {
@@ -205,7 +209,11 @@ impl Recorder {
     pub fn before_restart(&self) -> Result<()> {
         let mut inner = lock(&self.inner);
         if inner.active.is_some() || inner.export.is_some() || inner.leaving {
-            return Err("録画や書き出しが完了してから再起動してください".into());
+            return Err(tr!(
+                "録画や書き出しが完了してから再起動してください",
+                "Wait for recording or export to finish before restarting."
+            )
+            .into());
         }
         inner.leaving = true;
         Ok(())
@@ -233,12 +241,26 @@ fn menu(app: &AppHandle, text: &str) {
     }
 }
 
+pub fn refresh_menu(app: &AppHandle) {
+    if let Some(status) = app.state::<AppState>().recorder.current() {
+        menu(
+            app,
+            if matches!(status.phase, Phase::Countdown) {
+                tr!("録画を中止", "Cancel recording")
+            } else {
+                tr!("録画を停止して保存", "Stop and save recording")
+            },
+        );
+        pause_menu(app, status.phase);
+    }
+}
+
 fn pause_menu(app: &AppHandle, phase: Phase) {
     if let Some(item) = app.state::<AppState>().settings.menu(crate::Action::Pause) {
         let _ = item.set_text(match phase {
-            Phase::Recording => "録画を一時停止",
-            Phase::Paused => "録画を再開",
-            _ => "録画の一時停止・再開",
+            Phase::Recording => tr!("録画を一時停止", "Pause recording"),
+            Phase::Paused => tr!("録画を再開", "Resume recording"),
+            _ => tr!("録画の一時停止・再開", "Pause or resume recording"),
         });
         let _ = item.set_enabled(matches!(phase, Phase::Recording | Phase::Paused));
     }
@@ -249,7 +271,13 @@ fn countdown(commands: &mpsc::Receiver<Command>, mut notify: impl FnMut(Phase, u
     match commands.recv_timeout(Duration::from_secs(10)) {
         Ok(Command(Control::Ready, _)) => {}
         Ok(_) => return Ok(false),
-        Err(_) => return Err("録画の操作パネルを開けませんでした".into()),
+        Err(_) => {
+            return Err(tr!(
+                "録画の操作パネルを開けませんでした",
+                "Couldn’t open the recording controls."
+            )
+            .into())
+        }
     }
     for seconds in (1..=3).rev() {
         notify(Phase::Countdown, seconds);
@@ -296,24 +324,24 @@ pub fn start(
                 }
                 let _ = app.emit_to(label(id), "recording-changed", status);
             };
-            menu(app, "録画を中止");
+            menu(app, tr!("録画を中止", "Cancel recording"));
             let _ = app.emit("status-changed", ());
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
                 windows::open_controls(app, id, display, windows::Controls::Recorder(region, options.audio))?;
                 if !countdown(&commands, notify)? {
                     return Ok(None);
                 }
-                menu(app, "録画を停止して保存");
+                menu(app, tr!("録画を停止して保存", "Stop and save recording"));
                 worker::record(spec, &state.store, &commands, notify, |levels| {
                     let _ = app.emit_to(label(id), "recording-levels", levels);
                 })
             }))
-            .unwrap_or_else(|_| Err("録画処理が中断されました".into()));
+            .unwrap_or_else(|_| Err(tr!("録画処理が中断されました", "Recording was interrupted.").into()));
 
             if let Some(window) = app.get_webview_window(&label(id)) {
                 let _ = window.destroy();
             }
-            menu(app, "画面を録画");
+            menu(app, tr!("画面を録画", "Record screen"));
             pause_menu(app, Phase::Saving);
             let quit = state.recorder.clear(id);
             let _ = app.emit("status-changed", ());
@@ -332,7 +360,10 @@ pub fn start(
                         if let Some(error) = video.interruption {
                             crate::report(
                                 app,
-                                &format!("録画が中断されました。途中までの映像を保存しました。\n{error}")
+                                &tr_format!(
+                                    "録画が中断されました。途中までの映像を保存しました。\n{error}",
+                                    "Recording was interrupted. The available video was saved.\n{error}",
+                                )
                                     .into(),
                             );
                         }
@@ -355,7 +386,11 @@ pub fn start(
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: Options, _: bool) -> Result<()> {
-    Err("録画には macOS または Windows が必要です".into())
+    Err(tr!(
+        "録画には macOS または Windows が必要です",
+        "Recording requires macOS or Windows."
+    )
+    .into())
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n.ts';
 import { api, imageUrl, type Shot } from './api';
 import { comparisonLayout, type CompareMode } from './compare-layout';
 import { el, icon } from './dom';
@@ -12,7 +13,7 @@ async function read(shot: Shot): Promise<Picture> {
   image.src = imageUrl('image', shot.id, shot.editedAt);
   await image.decode();
   if (image.naturalWidth !== shot.width || image.naturalHeight !== shot.height) {
-    throw Error('画像の大きさが変わりました。比較を開き直してください。');
+    throw Error(tr('画像の大きさが変わりました。比較を開き直してください。'));
   }
   return { shot, image };
 }
@@ -20,7 +21,7 @@ async function read(shot: Shot): Promise<Picture> {
 async function difference(left: Shot, right: Shot): Promise<Difference> {
   const bytes = await api.comparisonDiff(left, right);
   const counts = new DataView(bytes, 0, 8);
-  const image = el('img', { alt: '異なる画素を赤で表示', draggable: false });
+  const image = el('img', { alt: tr('異なる画素を赤で表示'), draggable: false });
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes, 8)], { type: 'image/png' }));
   try {
     image.src = url;
@@ -36,7 +37,7 @@ async function copyView(frame: Layout, left: Picture, right: Picture, diff: Diff
   const canvas = el('canvas', { width: frame.copyWidth, height: frame.copyHeight });
   try {
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw Error('画像を合成できません。');
+    if (!ctx) throw Error(tr('画像を合成できません。'));
     ctx.scale(canvas.width / frame.width, canvas.height / frame.height);
     if (diff) ctx.drawImage(diff.image, 0, 0);
     else {
@@ -52,7 +53,7 @@ async function copyView(frame: Layout, left: Picture, right: Picture, diff: Diff
       }
     }
     const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (!png) throw Error('比較画像を作成できませんでした。');
+    if (!png) throw Error(tr('比較画像を作成できませんでした。'));
     await api.copyRendered(new Uint8Array(await png.arrayBuffer()));
   } finally {
     canvas.width = 0;
@@ -61,38 +62,38 @@ async function copyView(frame: Layout, left: Picture, right: Picture, diff: Diff
 
 export async function showComparison(ids: [number, number]) {
   if (document.querySelector('dialog[open]')) return;
-  const modes = [['side', '並べる', 'compare'], ['wipe', 'スライド', 'wipe'], ['diff', '差分', 'diff']] as const;
+  const modes = [['side', tr('並べる'), 'compare'], ['wipe', tr('スライド'), 'wipe'], ['diff', tr('差分'), 'diff']] as const;
   const buttons = modes.map(([value, name, symbol]) => el('button', {
     id: 'compare-' + value, disabled: true, onclick: () => void show(value),
   }, icon(symbol), name));
-  const close = el('button', { title: '閉じる（Esc）', className: 'close' }, icon('close'));
-  close.setAttribute('aria-label', '閉じる');
-  const swap = el('button', { id: 'compare-swap', title: '左右を入れ替え', disabled: true }, icon('swap'));
+  const close = el('button', { title: tr('閉じる（Esc）'), className: 'close' }, icon('close'));
+  close.setAttribute('aria-label', tr('閉じる'));
+  const swap = el('button', { id: 'compare-swap', title: tr('左右を入れ替え'), disabled: true }, icon('swap'));
   swap.setAttribute('aria-label', swap.title);
   const zoom = el('select', { disabled: true },
-    ...[['fit', '全体表示'], ['1', '100%'], ['2', '200%']].map(([value, name]) =>
+    ...[['fit', tr('全体表示')], ['1', '100%'], ['2', '200%']].map(([value, name]) =>
       el('option', { value, textContent: name })));
-  zoom.setAttribute('aria-label', '表示倍率');
+  zoom.setAttribute('aria-label', tr('表示倍率'));
   const label = (side: string) => el('div', { className: 'name' },
     el('b', { textContent: side }), el('span'), el('small'));
   const a = label('A');
   const b = label('B');
   const line = el('div', { className: 'divider' }, icon('swap'));
   const handle = el('div', { tabIndex: 0, role: 'slider', className: 'wipe-handle', hidden: true }, line);
-  handle.setAttribute('aria-label', '画像 A を表示する範囲');
+  handle.setAttribute('aria-label', tr('画像 A を表示する範囲'));
   handle.setAttribute('aria-valuemin', '0');
   const picture = el('div', { className: 'picture' });
   const separator = el('div', { className: 'gap' });
   const viewport = el('div', { className: 'viewport' }, picture);
-  const message = el('p', { role: 'status', textContent: '画像を読み込んでいます…' });
+  const message = el('p', { role: 'status', textContent: tr('画像を読み込んでいます…') });
   const dimensions = el('small');
-  const copy = el('button', { id: 'compare-copy', className: 'primary', disabled: true }, icon('copy'), '比較結果をコピー');
+  const copy = el('button', { id: 'compare-copy', className: 'primary', disabled: true }, icon('copy'), tr('比較結果をコピー'));
   const dialog = el('dialog', { id: 'compare' },
-    el('div', { className: 'top' }, el('h2', { textContent: '画像を比較' }),
+    el('div', { className: 'top' }, el('h2', { textContent: tr('画像を比較') }),
       el('div', { className: 'modes' }, ...buttons), zoom, close),
     el('div', { className: 'names' }, a, swap, b),
     viewport, el('div', { className: 'bottom' }, message, dimensions, copy));
-  dialog.setAttribute('aria-label', '画像を比較');
+  dialog.setAttribute('aria-label', tr('画像を比較'));
   let left: Picture, right: Picture;
   let mode: CompareMode = 'side';
   let diff: Difference | null = null;
@@ -116,7 +117,7 @@ export async function showComparison(ids: [number, number]) {
     line.style.left = split / width * 100 + '%';
     handle.setAttribute('aria-valuemax', String(width));
     handle.setAttribute('aria-valuenow', String(split));
-    handle.setAttribute('aria-valuetext', `A が ${Math.round(split / width * 100)}%`);
+    handle.setAttribute('aria-valuetext', tr('A が {0}%', Math.round(split / width * 100)));
   }
 
   function resize() {
@@ -148,7 +149,7 @@ export async function showComparison(ids: [number, number]) {
     copy.disabled = true;
     picture.hidden = true;
     dimensions.textContent = '';
-    message.textContent = '差分を調べています…';
+    message.textContent = tr('差分を調べています…');
     try {
       if (mode === 'diff') {
         if (!diff) {
@@ -165,19 +166,19 @@ export async function showComparison(ids: [number, number]) {
         const { changed, total } = diff;
         const ratio = changed / total * 100;
         summary = changed
-          ? `赤い部分が差分です　${changed.toLocaleString('ja-JP')} px（${ratio < 0.01 ? '0.01% 未満' : ratio.toFixed(2) + '%'}）`
-          : '差分はありません';
+          ? tr('赤い部分が差分です　{0} px（{1}）', changed.toLocaleString(locale), ratio < 0.01 ? tr('0.01% 未満') : ratio.toFixed(2) + '%')
+          : tr('差分はありません');
       } else {
         handle.hidden = mode !== 'wipe';
         picture.replaceChildren(left.image, right.image, mode === 'side' ? separator : handle);
         position();
-        summary = mode === 'wipe' ? '境界をドラッグ、または ← → で調整'
+        summary = mode === 'wipe' ? tr('境界をドラッグ、または ← → で調整')
           : left.shot.width !== right.shot.width || left.shot.height !== right.shot.height
-            ? '倍率をそろえて上端を合わせています' : '左右を入れ替えて見比べられます';
+            ? tr('倍率をそろえて上端を合わせています') : tr('左右を入れ替えて見比べられます');
       }
       message.textContent = summary;
       const reduced = frame.copyWidth !== frame.width || frame.copyHeight !== frame.height;
-      dimensions.textContent = `${reduced ? '縮小してコピー　' : ''}${frame.copyWidth} × ${frame.copyHeight} px`;
+      dimensions.textContent = `${reduced ? tr('縮小してコピー　') : ''}${frame.copyWidth} × ${frame.copyHeight} px`;
       ready = true;
       copy.disabled = picture.hidden = false;
       resize();
@@ -230,14 +231,14 @@ export async function showComparison(ids: [number, number]) {
     const focus = document.activeElement;
     copying = true;
     dialog.inert = true;
-    message.textContent = 'コピーしています…';
+    message.textContent = tr('コピーしています…');
     try {
       const current = await api.comparisonShots([left.shot.id, right.shot.id]);
       if (current[0].editedAt !== left.shot.editedAt || current[1].editedAt !== right.shot.editedAt) {
-        throw Error('画像が変更されました。比較を開き直してください。');
+        throw Error(tr('画像が変更されました。比較を開き直してください。'));
       }
       await copyView(layout(), left, right, mode === 'diff' ? diff : null);
-      message.textContent = '比較結果をコピーしました';
+      message.textContent = tr('比較結果をコピーしました');
       feedback = window.setTimeout(() => { message.textContent = summary; }, 2000);
     } catch (error) {
       message.textContent = String(error);

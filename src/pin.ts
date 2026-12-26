@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, find, imageUrl, type Shot } from './api';
@@ -15,26 +16,26 @@ let shot: Shot | undefined;
 let loading = 0;
 let scale = 1;
 let sizing = false;
-const opacity = el('input', { type: 'range', min: '20', max: '100', value: '100', title: '不透明度' });
+const opacity = el('input', { type: 'range', min: '20', max: '100', value: '100', title: tr('不透明度') });
 opacity.setAttribute('aria-label', opacity.title);
 opacity.oninput = () => { image.style.opacity = String(Number(opacity.value) / 100); };
 const copy = () => {
   const id = shot?.id;
-  if (id !== undefined) void run(() => api.copy(id), 'コピーしました');
+  if (id !== undefined) void run(() => api.copy(id), tr('コピーしました'));
 };
 const edit = () => {
   const id = shot?.id;
   if (id !== undefined) void run(() => api.openEditor(id));
 };
-const reset = el('button', { className: 'scale', title: '初期サイズに戻す', onclick: () => run(() => resize(null)) });
+const reset = el('button', { className: 'scale', title: tr('初期サイズに戻す'), onclick: () => run(() => resize(null)) });
 find('#actions').append(
-  button('minus', '縮小', () => zoom(0.8)),
+  button('minus', tr('縮小'), () => zoom(0.8)),
   reset,
-  button('plus', '拡大', () => zoom(1.25)),
+  button('plus', tr('拡大'), () => zoom(1.25)),
   opacity,
-  button('copy', 'コピー', copy),
-  button('edited', '編集', edit),
-  button('close', 'ピン留めを解除（Esc）', closePin),
+  button('copy', tr('コピー'), copy),
+  button('edited', tr('編集'), edit),
+  button('close', tr('ピン留めを解除（Esc）'), closePin),
 );
 
 function renderSize() {

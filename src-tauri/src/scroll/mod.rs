@@ -65,7 +65,10 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
     };
     let from_library = current.from_library;
     let result = (|| -> Result<()> {
-        let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
+        let frame = current.frames.into_iter().nth(index).ok_or(tr!(
+            "撮影した画面が見つかりません",
+            "The captured display is unavailable.",
+        ))?;
         let target = LastRegion {
             display: frame.display,
             pixels: frame.image.dimensions(),
@@ -78,7 +81,11 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
         {
             let mut active = lock(&state.scroll);
             if active.is_some() || state.recorder.current().is_some() {
-                return Err("別の撮影を終了してからお試しください".into());
+                return Err(tr!(
+                    "別の撮影を終了してからお試しください",
+                    "Finish the other capture first."
+                )
+                .into());
             }
             *active = Some(Arc::new(Session {
                 id: session,
@@ -99,7 +106,14 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
             if receiver.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
                 close(&app, session);
                 let _ = windows::show_library(&app);
-                crate::report(&app, &"スクロール撮影の操作パネルを開けませんでした".into());
+                crate::report(
+                    &app,
+                    &tr!(
+                        "スクロール撮影の操作パネルを開けませんでした",
+                        "Couldn’t open the scrolling capture controls."
+                    )
+                    .into(),
+                );
             }
         });
         Ok(())
@@ -169,7 +183,9 @@ impl Session {
             Control::Finish => {
                 let state = app.state::<AppState>();
                 let now = chrono::Local::now();
-                let name = now.format("スクロール %Y-%m-%d %H.%M.%S").to_string();
+                let name = now
+                    .format(tr!("スクロール %Y-%m-%d %H.%M.%S", "Scroll %Y-%m-%d %H.%M.%S"))
+                    .to_string();
                 match state.store.insert(strip.image(), &name, now.timestamp_millis()) {
                     Ok(shot) => {
                         close(app, self.id);
@@ -180,7 +196,7 @@ impl Session {
                         }
                         return;
                     }
-                    Err(e) => message = format!("保存できませんでした。{e}"),
+                    Err(e) => message = tr_format!("保存できませんでした。{e}", "Couldn’t save. {e}"),
                 }
             }
         }
@@ -221,7 +237,11 @@ pub fn destroyed(app: &AppHandle, name: &str) {
 pub fn before_restart(app: &AppHandle) -> Result<()> {
     if let Some(active) = current(app) {
         active.remind(app);
-        return Err("先にスクロール撮影を完了または中止してください".into());
+        return Err(tr!(
+            "先にスクロール撮影を完了または中止してください",
+            "Finish or cancel scrolling capture first."
+        )
+        .into());
     }
     Ok(())
 }

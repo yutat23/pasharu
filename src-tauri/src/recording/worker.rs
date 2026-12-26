@@ -234,8 +234,9 @@ pub fn record(
         .map_err(|e| {
             // 変換は完了したので、DB への登録に失敗しても動画を捨てない。
             let _ = dir.keep();
-            format!(
+            tr_format!(
                 "録画を履歴に追加できませんでした。動画は次の場所にあります。\n{}\n{e}",
+                "Couldn’t add the recording to History. The video is at\n{}\n{e}",
                 path.display()
             )
         })?;

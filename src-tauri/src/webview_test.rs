@@ -32,7 +32,7 @@ addEventListener('DOMContentLoaded', async () => {
       }
     };
     await wait(() => query('.card em'), '履歴');
-    if (query('main h1').textContent !== '録画') throw Error('録画の選択に失敗');
+    if (query('main h1').textContent !== (document.documentElement.lang === 'en' ? 'Recordings' : '録画一覧')) throw Error('録画の選択に失敗');
     query('aside .primary').click();
     const video = query('video');
     video.pause();
@@ -95,8 +95,9 @@ const MAKE_CLIP: &str = r#"
     videos[1].dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}));
     if (document.querySelectorAll('.card[aria-pressed=true]').length !== 2) throw Error('複数選択できません');
     const favorite = label => [...document.querySelectorAll('.batch button')].find(e => e.textContent === label);
-    favorite('お気に入りに追加').click();
-    await wait(() => favorite('お気に入りから外す'));
+    const english = document.documentElement.lang === 'en';
+    favorite(english ? 'Add to Favorites' : 'お気に入りに追加').click();
+    await wait(() => favorite(english ? 'Remove from Favorites' : 'お気に入りから外す'));
     query('.batch .clear').click();
     document.querySelectorAll('.card em')[1].closest('button').click();
     query('aside .primary').click();
@@ -233,7 +234,7 @@ const PICTURE: &str = r#"
     await wait(() => query('#t-keepRatio'));
     query('nav button[title="保存のテスト"]').click();
     await wait(() => query('header small').textContent.includes('320 × 200'));
-    query('nav button[title$="（中抜き）"]').click();
+    query(document.documentElement.lang === 'en' ? 'nav button[title$=" (Cut)"]' : 'nav button[title$="（中抜き）"]').click();
     await wait(() => query('header small').textContent.includes('320 × 190'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }));
     const width = query('#p-w');
@@ -367,7 +368,12 @@ fn check_drop(handle: &tauri::AppHandle, cut: i64) -> Result<()> {
 }
 
 fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Result<()> {
-    use crate::{capture, photo, Action, Overlay, Session};
+    use crate::{capture, i18n, photo, Action, Overlay, Session};
+    let language = if i18n::english() {
+        i18n::Language::Ja
+    } else {
+        i18n::Language::En
+    };
     use std::sync::Arc;
     let state = handle.state::<AppState>();
     handle
@@ -395,6 +401,11 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
             query('#settings input[value=historyOnly]').click();
             for (const checkbox of document.querySelectorAll('#settings .photo-page [type=checkbox]')) checkbox.click();
             query('#tab-general').click();
+            const english = document.documentElement.lang === 'en';
+            if (query('#tab-general').textContent !== (english ? 'General' : '一般') ||
+                query('.binding span').textContent !== (english ? 'Capture region' : '範囲を撮影'))
+              throw Error('設定とショートカットの言語が一致しません');
+            query('#language').value = english ? 'ja' : 'en';
             for (const checkbox of document.querySelectorAll('#settings .resident-page [type=checkbox]')) checkbox.click();
             await report('prefs');
           } catch (e) { await report(String(e)); }
@@ -430,9 +441,35 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
         || restored.photo() != prefs
         || state.settings.resident() != resident
         || restored.resident() != resident
+        || restored.language() != language
+        || i18n::english() != (language == i18n::Language::En)
     {
         return Err(format!("静止画・常駐の設定に失敗: {message}").into());
     }
+    // 開いたままの履歴にも新しい言語が反映される。
+    handle.get_webview_window("library").ok_or("履歴がありません")?.eval(
+        r#"
+        (async () => {
+          const ipc = window.__TAURI_INTERNALS__;
+          const language = await ipc.invoke('ui_language');
+          const start = performance.now();
+          while (document.documentElement.lang !== language ||
+              document.querySelector('#preferences')?.textContent !== (language === 'en' ? 'Settings' : '設定')) {
+            if (performance.now() - start > 5000) break;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          await ipc.invoke('plugin:event|emit', {event: 'edit-test', payload: document.querySelector('#preferences')?.textContent});
+        })();
+        "#,
+    )?;
+    let updated = wait.recv_timeout(Duration::from_secs(10))?;
+    if serde_json::from_str::<String>(&updated)? != tr!("設定", "Settings") {
+        return Err(format!("履歴の言語の更新に失敗: {updated}").into());
+    }
+    println!(
+        "WebView: 言語の保存と履歴への反映に成功 ({})",
+        i18n::ui_language()
+    );
     // 設定値を確かめてから「履歴のみ」を実行。実画面・クリップボードは使わない。
     let image = image::RgbaImage::from_fn(400, 240, |x, y| image::Rgba([x as u8, y as u8, 10, 255]));
     let region = capture::Region {
@@ -488,20 +525,21 @@ fn check_shortcuts(handle: &tauri::AppHandle) -> Result<()> {
     let state = handle.state::<AppState>();
     let prefs = state.settings.photo();
     let resident = state.settings.resident();
+    let language = state.settings.language();
     let mut keys: settings::Keys = Default::default();
     keys[0] = "Ctrl+Alt+Shift+F19".into();
     keys[4] = "Ctrl+Alt+Shift+F20".into();
     let key = keys[0].parse::<Shortcut>()?;
-    settings::set_preferences(window.clone(), prefs, keys.clone(), resident, None)?;
+    settings::set_preferences(window.clone(), prefs, keys.clone(), resident, None, language)?;
     if !handle.global_shortcut().is_registered(key) || state.settings.action(&key) != Some(Action::Region) {
         return Err("キーの登録に失敗しました".into());
     }
     keys.swap(0, 4);
-    settings::set_preferences(window.clone(), prefs, keys, resident, None)?;
+    settings::set_preferences(window.clone(), prefs, keys, resident, None, language)?;
     if state.settings.action(&key) != Some(Action::Record) {
         return Err("キーの入れ替えに失敗しました".into());
     }
-    settings::set_preferences(window, prefs, Default::default(), resident, None)?;
+    settings::set_preferences(window, prefs, Default::default(), resident, None, language)?;
     if handle.global_shortcut().is_registered(key) || state.settings.action(&key).is_some() {
         return Err("キーの解除に失敗しました".into());
     }
@@ -568,6 +606,9 @@ pub(crate) fn panel_fixture() -> bool {
 pub(crate) struct Clipboard(pub std::sync::Mutex<Option<image::RgbaImage>>);
 
 pub fn run() -> Result<()> {
+    if std::env::var("PASHARU_TEST_LANG").as_deref() == Ok("en") {
+        crate::i18n::Language::En.apply();
+    }
     #[cfg(windows)]
     if panel_fixture() {
         return recorder::run();
@@ -680,7 +721,7 @@ pub fn run() -> Result<()> {
                         .store
                         .list()?
                         .into_iter()
-                        .find(|s| s.name.ends_with("（中抜き）"))
+                        .find(|s| s.name.ends_with(tr!("（中抜き）", " (Cut)")))
                         .ok_or("加工した画像が見つかりません")?;
                     let output = image::open(state.store.original_path(cut.id))?.to_rgba8();
                     if output.dimensions() != (320, 190) || output.get_pixel(95, 42).0 != [29, 29, 31, 255] {
@@ -717,7 +758,7 @@ pub fn run() -> Result<()> {
                         .store
                         .list()?
                         .into_iter()
-                        .find(|s| s.name.ends_with("（切り出し）"))
+                        .find(|s| s.name.ends_with(tr!("（切り出し）", " (Trimmed)")))
                         .ok_or("切り出した動画がありません")?;
                     if clip.video.as_ref().map(|v| (v.duration_ms, v.audio)) != Some((500, crate::recording::Audio::Both))
                         || image::open(state.store.thumb_path(clip.id))?
@@ -734,7 +775,7 @@ pub fn run() -> Result<()> {
                         .store
                         .list()?
                         .into_iter()
-                        .find(|s| s.video.is_some() && s.name.ends_with("（中抜き）"))
+                        .find(|s| s.video.is_some() && s.name.ends_with(tr!("（中抜き）", " (Cut)")))
                         .ok_or("中抜きした動画がありません")?;
                     if joined.video.as_ref().map(|v| (v.duration_ms, v.audio)) != Some((800, crate::recording::Audio::None)) {
                         return Err("中抜き後の録画時間または音声が一致しません".into());
@@ -745,7 +786,9 @@ pub fn run() -> Result<()> {
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], true)?;
                     let error = crate::commands::delete_forever(handle.clone(), handle.state(), cut.id)
                         .expect_err("編集中の画像が完全に削除されました");
-                    if !error.contains("編集画面") || !state.store.original_path(cut.id).exists() {
+                    if !error.contains(tr!("編集画面", "editor"))
+                        || !state.store.original_path(cut.id).exists()
+                    {
                         return Err(format!("編集中の削除の確認に失敗: {error}").into());
                     }
                     crate::commands::set_trashed(handle.clone(), handle.state(), vec![cut.id], false)?;

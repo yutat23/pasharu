@@ -23,7 +23,11 @@ pub async fn save_batch(
     progress: Channel<usize>,
 ) -> std::result::Result<Option<usize>, String> {
     if window.label() != "library" || ids.is_empty() {
-        return Err("履歴から画像や録画を選んでください".into());
+        return Err(tr!(
+            "履歴から画像や録画を選んでください",
+            "Select an image or recording in History."
+        )
+        .into());
     }
     let state = app.state::<AppState>();
     let cancel = state.recorder.begin_export(ticket).map_err(|e| e.to_string())?;
@@ -33,7 +37,10 @@ pub async fn save_batch(
         let selected = worker
             .dialog()
             .file()
-            .set_title("まとめて保存するフォルダー")
+            .set_title(tr!(
+                "まとめて保存するフォルダー",
+                "Choose a folder for the selected files"
+            ))
             .blocking_pick_folder();
         let Some(folder) = selected else { return Ok(None) };
         let folder = folder.into_path()?;
@@ -102,8 +109,13 @@ fn save(
             persist(temp, folder, &stem, ext)?;
             Ok(true)
         };
-        if !copy().map_err(|e| format!("{done} 件を保存しました。{} 件目で停止しました。{e}", done + 1))?
-        {
+        if !copy().map_err(|e| {
+            tr_format!(
+                "{done} 件を保存しました。{} 件目で停止しました。{e}",
+                "Saved {done}. Stopped at item {}. {e}",
+                done + 1
+            )
+        })? {
             break;
         }
         done += 1;

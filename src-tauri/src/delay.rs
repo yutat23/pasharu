@@ -49,7 +49,13 @@ fn countdown(
     match rx.recv_timeout(Duration::from_secs(8)) {
         Ok(Signal::Cancel) => return Ok(false),
         Ok(Signal::Ready) => {}
-        Err(_) => return Err("撮影タイマーを開始できませんでした".into()),
+        Err(_) => {
+            return Err(tr!(
+                "撮影タイマーを開始できませんでした",
+                "Couldn’t start the capture timer."
+            )
+            .into())
+        }
     }
     let start = Instant::now();
     for elapsed in 0..seconds {
@@ -65,7 +71,11 @@ fn countdown(
 /// 呼び出し元は撮影用のワーカースレッド。タイマーは最後の撮影画面に映り込ませない。
 pub fn wait(app: &AppHandle, seconds: u32) -> Result<bool> {
     if !matches!(seconds, 3 | 5 | 10) {
-        return Err("タイマーは 3 秒、5 秒、10 秒から選んでください".into());
+        return Err(tr!(
+            "タイマーは 3 秒、5 秒、10 秒から選んでください",
+            "Choose 3, 5, or 10 seconds for the timer."
+        )
+        .into());
     }
     let state = app.state::<AppState>();
     let id = state.next_session.fetch_add(1, Ordering::Relaxed);
@@ -74,7 +84,11 @@ pub fn wait(app: &AppHandle, seconds: u32) -> Result<bool> {
     {
         let mut timer = lock(&state.timer);
         if timer.is_some() || lock(&state.session).is_some() {
-            return Err("進行中の撮影を終了してください".into());
+            return Err(tr!(
+                "進行中の撮影を終了してください",
+                "Finish the current capture first."
+            )
+            .into());
         }
         *timer = Some(Timer { id, signal });
     }

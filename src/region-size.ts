@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { el } from './dom';
 import { placeRegion, recordingSize, type Rect, type Point } from './selection';
 import './region-size.css';
@@ -12,9 +13,9 @@ export function specifyRegion(kind: Kind, display: Point, minimum: Point, initia
   const dialog = el('dialog', { id: 'region-size' });
   const sizes = el('div', { className: 'presets' });
   const result = el('output');
-  const center = el('button', { id: 'center-region', textContent: '中央に配置', type: 'button' });
-  const submit = el('button', { textContent: '範囲を設定', className: 'primary', type: 'submit' });
-  const cancel = el('button', { textContent: 'キャンセル', type: 'button', onclick: dismiss });
+  const center = el('button', { id: 'center-region', textContent: tr('中央に配置'), type: 'button' });
+  const submit = el('button', { textContent: tr('範囲を設定'), className: 'primary', type: 'submit' });
+  const cancel = el('button', { textContent: tr('キャンセル'), type: 'button', onclick: dismiss });
   const field = (id: string, min: number, max: number) => el('input', {
     type: 'number', id: 'region-' + id, min: String(min), max: String(max), step: '1', required: true,
   });
@@ -23,7 +24,7 @@ export function specifyRegion(kind: Kind, display: Point, minimum: Point, initia
   const width = field('width', minimum.x, display.x);
   const height = field('height', minimum.y, display.y);
   const fixed = el('input', { type: 'checkbox' });
-  const title = '位置と大きさを指定';
+  const title = tr('位置と大きさを指定');
   function dismiss() {
     // close イベントを待つと、直後の Enter が非表示の送信ボタンに届いてしまう。
     dialog.close();
@@ -40,15 +41,15 @@ export function specifyRegion(kind: Kind, display: Point, minimum: Point, initia
     const outside = r.x + r.width > display.x || r.y + r.height > display.y;
     center.disabled = !width.validity.valid || !height.validity.valid;
     submit.disabled = !valid || outside;
-    if (!valid) result.value = '画面内の整数を指定してください（最小 ' + label(minimum.x, minimum.y) + '）';
-    else if (outside) result.value = '画面からはみ出します。位置を調整してください';
+    if (!valid) result.value = tr('画面内の整数を指定してください（最小 {0}）', label(minimum.x, minimum.y));
+    else if (outside) result.value = tr('画面からはみ出します。位置を調整してください');
     else if (kind === 'record') {
       const size = recordingSize({ x: 0, y: 0, width: r.width / display.x, height: r.height / display.y }, display, maxHeight);
       if (Math.min(size.x, size.y) < 64) {
-        result.value = '出力が 64 px 以上になるように範囲を広げてください';
+        result.value = tr('出力が 64 px 以上になるように範囲を広げてください');
         submit.disabled = true;
-      } else result.value = '録画の仕上がり　' + label(size.x, size.y) + ' px';
-    } else result.value = '撮影範囲　' + label(r.width, r.height) + ' px';
+      } else result.value = tr('録画の仕上がり　') + label(size.x, size.y) + ' px';
+    } else result.value = tr('撮影範囲　') + label(r.width, r.height) + ' px';
   }
   function set(r: Rect) {
     for (const [input, value] of [[x, r.x], [y, r.y], [width, r.width], [height, r.height]] as const) input.valueAsNumber = value;
@@ -69,17 +70,17 @@ export function specifyRegion(kind: Kind, display: Point, minimum: Point, initia
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { width: number; height: number } | null;
     if (saved && Number.isInteger(saved.width) && Number.isInteger(saved.height) && fits(saved.width,saved.height)) {
       last = placeRegion(saved.width, saved.height, display);
-      preset(saved.width, saved.height, '前回 ');
+      preset(saved.width, saved.height, tr('前回 '));
     }
   } catch { /* 初期値を使う */ }
   for (const [w, h] of presets) if (fits(w,h) && (w !== last?.width || h !== last.height)) preset(w, h);
   const form = el('form', {},
-    el('div', { className: 'title' }, el('h2', { textContent: title }), el('small', { textContent: '画面 ' + label(display.x, display.y) })),
+    el('div', { className: 'title' }, el('h2', { textContent: title }), el('small', { textContent: tr('画面 ') + label(display.x, display.y) })),
     sizes,
     el('div', { className: 'fields' },
-      el('label', {}, '幅', width), el('label', {}, '高さ', height),
+      el('label', {}, tr('幅'), width), el('label', {}, tr('高さ'), height),
       el('label', {}, 'X', x), el('label', {}, 'Y', y)),
-    el('div', { className: 'row' }, el('label', {}, fixed, '縦横比を固定'), center),
+    el('div', { className: 'row' }, el('label', {}, fixed, tr('縦横比を固定')), center),
     result, el('div', { className: 'actions' }, cancel, submit));
   sizes.hidden = !sizes.children.length;
   dialog.append(form);

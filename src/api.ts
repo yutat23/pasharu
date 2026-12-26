@@ -1,9 +1,10 @@
+import { tr, type Language, type Message } from './i18n.ts';
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { Clip } from './clip-model';
 
 export type RecordingAudio = 'none' | 'microphone' | 'system' | 'both';
 
-export const audioLabel: Record<RecordingAudio, string> = {
+export const audioLabel: Record<RecordingAudio, Message> = {
   none: '音声なし', microphone: 'マイク', system: 'PCの音', both: 'PCの音＋マイク',
 };
 
@@ -44,6 +45,7 @@ export interface ResidentPreferences {
 }
 
 export interface Status {
+  language: Language;
   resident: ResidentPreferences;
   canCapture: boolean;
   photo: PhotoPreferences;
@@ -178,8 +180,8 @@ export const api = {
   startCapture: (mode: CaptureMode = 'region', delay = 0) => invoke<void>('start_capture', { mode, delay }),
   openPreferences: (shortcuts = false) => invoke<void>('open_preferences', { shortcuts }),
   loginStatus: () => invoke<'on' | 'off' | 'approval'>('login_status'),
-  setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences, launch: boolean | null) =>
-    invoke<void>('set_preferences', { prefs, keys, resident, launch }),
+  setPreferences: (prefs: PhotoPreferences, keys: string[], resident: ResidentPreferences, launch: boolean | null, language: Language) =>
+    invoke<void>('set_preferences', { prefs, keys, resident, launch, language }),
   timerReady: () => invoke<void>('timer_ready'),
   status: () => invoke<Status>('status'),
   requestAccess: () => invoke<void>('request_access'),
@@ -225,6 +227,6 @@ export const imageUrl = (kind: 'frame' | 'thumb' | 'image' | 'original' | 'video
 
 export function find<T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T {
   const element = root.querySelector<T>(selector);
-  if (!element) throw new Error(`${selector} が見つかりません`);
+  if (!element) throw new Error(tr('{0} が見つかりません', selector));
   return element;
 }

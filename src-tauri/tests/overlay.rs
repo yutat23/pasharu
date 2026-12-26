@@ -133,7 +133,10 @@ fn main() -> Result<()> {
         })
         .invoke_handler(move |invoke| {
             let cmd = invoke.message.command();
-            if cmd == "window_targets" {
+            if cmd == "ui_language" {
+                let english = std::env::var("PASHARU_TEST_LANG").as_deref() == Ok("en");
+                invoke.resolver.resolve(if english { "en" } else { "ja" });
+            } else if cmd == "window_targets" {
                 invoke
                     .resolver
                     .resolve(json!([[17, {"x":0.25,"y":0.25,"width":0.5,"height":0.5}]]));

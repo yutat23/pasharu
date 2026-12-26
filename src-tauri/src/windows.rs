@@ -120,15 +120,24 @@ pub fn save_editor(app: &AppHandle, target: Option<i64>) -> Result<Option<i64>> 
     {
         let mut waiter = crate::lock(&state.flush_waiter);
         if waiter.is_some() {
-            return Err("編集中の画像を保存しています。少し待ってからもう一度お試しください".into());
+            return Err(tr!(
+                "編集中の画像を保存しています。少し待ってからもう一度お試しください",
+                "Edits are being saved. Please try again in a moment.",
+            )
+            .into());
         }
         *waiter = Some((id, sender));
     }
     let reply = app.emit_to(EDITOR, "editor-flush", (id, target)).ok()
         .and_then(|_| receiver.recv_timeout(std::time::Duration::from_secs(15)).ok());
     crate::lock(&state.flush_waiter).take_if(|(n, _)| *n == id);
-    reply.filter(|r| r.saved).map(|r| r.current)
-        .ok_or_else(|| "編集中の内容を保存できなかったため、中止しました".into())
+    reply.filter(|r| r.saved).map(|r| r.current).ok_or_else(|| {
+        tr!(
+            "編集中の内容を保存できなかったため、中止しました",
+            "Canceled because your edits couldn’t be saved."
+        )
+        .into()
+    })
 }
 
 pub enum Controls {
@@ -171,10 +180,20 @@ pub fn open_controls(app: &AppHandle, id: u64, display: Display, controls: Contr
     let (page, title, size, region) = match controls {
         Controls::Recorder(r, audio) => {
             let width = if audio == crate::recording::Audio::None { 260. } else { 354. };
-            ("recorder", "録画", (width, 48.), Some(r))
+            ("recorder", tr!("録画", "Recording"), (width, 48.), Some(r))
         }
-        Controls::Scroll(r) => ("scroll", "スクロール撮影", (408., 140.), Some(r)),
-        Controls::Countdown => ("countdown", "撮影タイマー", (222., 48.), None),
+        Controls::Scroll(r) => (
+            "scroll",
+            tr!("スクロール撮影", "Scrolling capture"),
+            (408., 140.),
+            Some(r),
+        ),
+        Controls::Countdown => (
+            "countdown",
+            tr!("撮影タイマー", "Capture timer"),
+            (222., 48.),
+            None,
+        ),
     };
     let url = WebviewUrl::App(format!("{page}.html?session={id}").into());
     let builder = WebviewWindowBuilder::new(app, format!("{page}-{id}"), url)
@@ -212,8 +231,11 @@ fn main_window(
 ) -> Result<WebviewWindow> {
     let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title(match label {
-            "settings" => "pasharu · 設定",
-            s if s.starts_with("draft-") => "pasharu · 編集してコピー（履歴なし）",
+            "settings" => tr!("pasharu · 設定", "pasharu · Settings"),
+            s if s.starts_with("draft-") => tr!(
+                "pasharu · 編集してコピー（履歴なし）",
+                "pasharu · Edit & copy (no history)"
+            ),
             _ => "pasharu",
         })
         .incognito(label.starts_with("draft-"))

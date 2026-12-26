@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { el, icon } from './dom';
 import { drawArea, finishArea, type Drawing, type Grip, type Regions } from './clip-model';
 import { HANDLES, type Point, type Rect } from './selection';
@@ -6,10 +7,10 @@ import { HANDLES, type Point, type Rect } from './selection';
 export function clipRegions(screen: HTMLElement, size: Point, changed: () => void) {
   const area = el('div', { className: 'clip-area' });
   const hint = el('span', { className: 'hint' });
-  const crop = el('button', { id: 'clip-crop', onclick: () => select('crop') }, icon('crop'), '切り抜き');
-  const mask = el('button', { id: 'clip-mask', onclick: () => select('mask') }, icon('mosaic'), '塗りつぶし');
-  const remove = el('button', { title: '選択した範囲を削除（Delete）', onclick: erase }, icon('trash'));
-  const undo = el('button', { title: '範囲を元に戻す', onclick: restore }, icon('undo'));
+  const crop = el('button', { id: 'clip-crop', onclick: () => select('crop') }, icon('crop'), tr('切り抜き'));
+  const mask = el('button', { id: 'clip-mask', onclick: () => select('mask') }, icon('mosaic'), tr('塗りつぶし'));
+  const remove = el('button', { title: tr('選択した範囲を削除（Delete）'), onclick: erase }, icon('trash'));
+  const undo = el('button', { title: tr('範囲を元に戻す'), onclick: restore }, icon('undo'));
   const controls = el('div', { className: 'clip-tools' }, crop, mask, hint, undo, remove);
   screen.before(controls);
   screen.append(area);
@@ -84,8 +85,8 @@ export function clipRegions(screen: HTMLElement, size: Point, changed: () => voi
     remove.disabled = mode === 'crop' ? !regions.crop : index === null;
     undo.disabled = !past.length;
     hint.textContent = mode === 'crop'
-      ? '映像をドラッグして残す範囲を指定'
-      : 'ドラッグした場所を書き出す映像の全場面で隠します';
+      ? tr('映像をドラッグして残す範囲を指定')
+      : tr('ドラッグした場所を書き出す映像の全場面で隠します');
     changed();
   }
 
@@ -98,7 +99,7 @@ export function clipRegions(screen: HTMLElement, size: Point, changed: () => voi
     const target = e.target as HTMLElement;
     const active = target.closest<HTMLElement>('.movable');
     if (mode === 'mask' && !active && regions.masks.length >= 32) {
-      hint.textContent = '塗りつぶしは 32 か所までです';
+      hint.textContent = tr('塗りつぶしは 32 か所までです');
       return;
     }
     const from = point(e);
@@ -135,7 +136,7 @@ export function clipRegions(screen: HTMLElement, size: Point, changed: () => voi
     }
     if (index !== null && index >= regions.masks.length) index = null;
     render();
-    if (!r) hint.textContent = mode === 'crop' ? '幅・高さともに 64 px 以上で選択してください' : '隠す範囲をドラッグしてください';
+    if (!r) hint.textContent = mode === 'crop' ? tr('幅・高さともに 64 px 以上で選択してください') : tr('隠す範囲をドラッグしてください');
   };
   area.onlostpointercapture = () => {
     if (!drawing) return;

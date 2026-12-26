@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+use crate::i18n::Language;
 use crate::{lock, photo::Preferences, store::Store, Action, AppState, Result, ACTIONS, SHORTCUTS};
 
 pub type Keys = [String; ACTIONS.len()];
@@ -30,7 +31,9 @@ fn read_keys<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<
             keys.insert(index, value.to_string());
         }
     }
-    keys.try_into().map_err(|_: Vec<String>| serde::de::Error::custom("キーの件数が不正です"))
+    keys.try_into().map_err(|_: Vec<String>| {
+        serde::de::Error::custom(tr!("キーの件数が不正です", "Invalid shortcut count."))
+    })
 }
 
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub struct Resident {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Config {
+    #[serde(default)]
+    language: Language,
     #[serde(flatten)]
     photo: Preferences,
     #[serde(default = "defaults", deserialize_with = "read_keys")]
@@ -88,6 +93,7 @@ impl Settings {
         let config = Config::read(store).unwrap_or_else(|e| {
             eprintln!("pasharu: 撮影設定を読み取れませんでした: {e}");
             Config {
+                language: Language::default(),
                 photo: Preferences {
                     output: crate::photo::Output::Edit,
                     ..Default::default()
@@ -114,6 +120,10 @@ impl Settings {
         lock(&self.state).config.resident
     }
 
+    pub fn language(&self) -> Language {
+        lock(&self.state).config.language
+    }
+
     pub fn bindings(&self) -> Vec<Binding> {
         let current = lock(&self.state);
         ACTIONS
@@ -121,7 +131,7 @@ impl Settings {
             .enumerate()
             .map(|(i, &(action, _, label))| Binding {
                 action,
-                label,
+                label: label.get(),
                 key: current.config.keys[i].clone(),
                 initial: SHORTCUTS[i],
                 active: current.active[i].is_some(),
@@ -191,13 +201,20 @@ fn parse(keys: &Keys) -> Result<Active> {
         ) || cfg!(target_os = "macos")
             && matches!(prefix, "Cmd+Shift" | "Cmd+Alt" | "Ctrl+Cmd");
         if !(modified && (special || letter) || special && value == key) {
-            return Err(format!("「{}」のキーの組み合わせを確認してください", ACTIONS[index].2).into());
+            return Err(tr_format!(
+                "「{}」のキーの組み合わせを確認してください",
+                "Check the key combination for “{}”.",
+                ACTIONS[index].2
+            )
+            .into());
         }
         let shortcut = value.parse::<Shortcut>()?;
         if let Some(other) = active.iter().position(|k| *k == Some(shortcut)) {
-            return Err(format!(
+            return Err(tr_format!(
                 "「{}」と「{}」に同じキーは設定できません",
-                ACTIONS[other].2, ACTIONS[index].2
+                "“{}” and “{}” can’t share the same shortcut.",
+                ACTIONS[other].2,
+                ACTIONS[index].2
             )
             .into());
         }
@@ -234,9 +251,11 @@ fn exchange(
                     *entry = None;
                     continue;
                 }
-                return Err(format!(
+                return Err(tr_format!(
                     "「{}」の {} は登録できません。別のキーを選んでください。{e}",
-                    ACTIONS[index].2, config.keys[index]
+                    "Couldn’t register “{}” with {}. Choose another shortcut. {e}",
+                    ACTIONS[index].2,
+                    config.keys[index]
                 )
                 .into());
             }
@@ -256,7 +275,11 @@ fn exchange(
             incomplete |= change(key, on).is_err();
         }
         if incomplete {
-            return Err(format!("元のキーを一部復元できませんでした。再起動してください。{error}").into());
+            return Err(tr_format!(
+                "元のキーを一部復元できませんでした。再起動してください。{error}",
+                "Some shortcuts couldn’t be restored. Restart pasharu. {error}",
+            )
+            .into());
         }
         return Err(error);
     }
@@ -270,19 +293,28 @@ pub fn set_preferences(
     keys: Keys,
     resident: Resident,
     launch: Option<bool>,
+    language: Language,
 ) -> std::result::Result<(), String> {
     if launch.is_some() && window.label() != "settings" {
-        return Err("自動起動は設定画面から変更してください".into());
+        return Err(tr!(
+            "自動起動は設定画面から変更してください",
+            "Use Settings to change launch at login."
+        )
+        .into());
     }
     let app = window.app_handle();
     let state = app.state::<AppState>();
     let settings = &state.settings;
-    let _editing = settings.editing.try_lock().map_err(|_| "設定の保存中です")?;
+    let _editing = settings
+        .editing
+        .try_lock()
+        .map_err(|_| tr!("設定の保存中です", "Settings are being saved."))?;
     let before = lock(&settings.state).clone();
     let mut approval = false;
     let new = exchange(
         &before,
         Config {
+            language,
             photo: prefs,
             keys,
             resident,
@@ -321,13 +353,22 @@ pub fn set_preferences(
             last.output = prefs.output;
         }
     }
+    if before.config.language != language && language.apply() {
+        crate::refresh_tray_language(app);
+        let _ = app.emit("language-changed", crate::i18n::ui_language());
+    }
     if changed {
         settings.refresh_menus();
     }
     if approval {
         use tauri_plugin_dialog::DialogExt;
-        app.dialog().message("システム設定の「ログイン項目」で pasharu の起動を許可してください。")
-            .title("pasharu").show(|_| {});
+        app.dialog()
+            .message(tr!(
+                "システム設定の「ログイン項目」で pasharu の起動を許可してください。",
+                "Allow pasharu under Login Items in System Settings.",
+            ))
+            .title("pasharu")
+            .show(|_| {});
     }
     app.emit("status-changed", ()).map_err(|e| e.to_string())
 }
@@ -338,6 +379,7 @@ mod tests {
 
     fn original() -> State {
         let config = Config {
+            language: Language::default(),
             keys: defaults(),
             photo: Preferences::default(),
             resident: Resident::default(),
@@ -442,9 +484,8 @@ mod tests {
 
     #[test]
     fn 一時停止の追加前に割り当てたキーを変更しない() -> Result<()> {
-        let cfg: Config = serde_json::from_str(
-            r#"{"keys":["F9","","Ctrl+Alt+8","F11","F16","Ctrl+Alt+S","Ctrl+Alt+B"]}"#,
-        )?;
+        let cfg: Config =
+            serde_json::from_str(r#"{"keys":["F9","","Ctrl+Alt+8","F11","F16","Ctrl+Alt+S","Ctrl+Alt+B"]}"#)?;
         assert_eq!(cfg.keys[4], "F16");
         assert_eq!(cfg.keys[5], "");
         assert_eq!(cfg.keys[6], "Ctrl+Alt+S");
@@ -479,6 +520,8 @@ mod tests {
         let mut cfg = Config::read(&store)?;
         assert_eq!(cfg.keys, defaults());
         assert_eq!(cfg.resident, Resident::default());
+        assert_eq!(cfg.language, Language::System);
+        cfg.language = Language::En;
         cfg.resident = Resident {
             background: true,
             release_early: true,

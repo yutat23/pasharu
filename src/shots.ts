@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n.ts';
 /** 履歴の絞り込みと日付ごとのまとめ */
 import type { Shot } from './api';
 
@@ -79,10 +80,12 @@ export function durationLabel(seconds: number): string {
 export function dayLabel(time: number, now: Date): string {
   const day = new Date(time);
   const daysAgo = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).toDateString();
-  if (day.toDateString() === daysAgo(0)) return '今日';
-  if (day.toDateString() === daysAgo(1)) return '昨日';
-  const label = `${day.getMonth() + 1}月${day.getDate()}日`;
-  return day.getFullYear() === now.getFullYear() ? label : `${day.getFullYear()}年${label}`;
+  if (day.toDateString() === daysAgo(0)) return tr('今日');
+  if (day.toDateString() === daysAgo(1)) return tr('昨日');
+  return day.toLocaleDateString(locale, {
+    year: day.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+    month: 'long', day: 'numeric',
+  });
 }
 
 export function groupByDay(shots: Shot[], now: Date): [string, Shot[]][] {

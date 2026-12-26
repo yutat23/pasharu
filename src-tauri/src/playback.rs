@@ -83,7 +83,11 @@ pub fn extract_frame(
     request: tauri::ipc::Request,
 ) -> std::result::Result<i64, String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
-        return Err("録画の画像を読み取れませんでした".into());
+        return Err(tr!(
+            "録画の画像を読み取れませんでした",
+            "Couldn’t read a frame from the recording."
+        )
+        .into());
     };
     let id = save_frame(&state.store, data).map_err(|e| e.to_string())?;
     let _ = app.emit("shots-changed", ());
@@ -92,19 +96,25 @@ pub fn extract_frame(
 
 /// 録画 ID と経過ミリ秒（各 8 バイト、リトルエンディアン）のあとに等倍の RGBA が続く。
 fn save_frame(store: &Store, data: &[u8]) -> Result<i64> {
-    let (id, data) = data.split_first_chunk::<8>().ok_or("録画の番号がありません")?;
-    let (ms, pixels) = data.split_first_chunk::<8>().ok_or("時刻がありません")?;
+    let (id, data) = data
+        .split_first_chunk::<8>()
+        .ok_or(tr!("録画の番号がありません", "Missing recording ID."))?;
+    let (ms, pixels) = data
+        .split_first_chunk::<8>()
+        .ok_or(tr!("時刻がありません", "Missing timestamp."))?;
     let shot = store.get(i64::from_le_bytes(*id))?;
-    let video = shot.video.ok_or("録画が見つかりません")?;
+    let video = shot
+        .video
+        .ok_or(tr!("録画が見つかりません", "Recording not found."))?;
     let ms = u64::from_le_bytes(*ms);
     if shot.trashed
         || ms > video.duration_ms as u64
         || pixels.len() as u64 != 4 * u64::from(shot.width) * u64::from(shot.height)
     {
-        return Err("録画の画像を確認できません".into());
+        return Err(tr!("録画の画像を確認できません", "Couldn’t verify the frame.").into());
     }
-    let image =
-        image::RgbaImage::from_raw(shot.width, shot.height, pixels.to_vec()).ok_or("画像を読み取れません")?;
+    let image = image::RgbaImage::from_raw(shot.width, shot.height, pixels.to_vec())
+        .ok_or(tr!("画像を読み取れません", "Couldn’t read the image.",))?;
     let name = format!(
         "{} {:02}.{:02}.{:02}.{:03}",
         shot.name,

@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { listen } from '@tauri-apps/api/event';
 import { api, find, keyLabel } from './api';
 
@@ -16,7 +17,7 @@ let confirmation = 0;
 function reset() {
   clearTimeout(confirmation);
   confirmation = 0;
-  cancel.textContent = '中止';
+  cancel.textContent = tr('中止');
   cancel.classList.remove('confirm');
 }
 
@@ -31,7 +32,7 @@ async function send(action: Parameters<typeof api.scrollControl>[1]) {
   if (busy) return;
   reset();
   enable(false);
-  if (action === 'finish') message.textContent = '保存しています…';
+  if (action === 'finish') message.textContent = tr('保存しています…');
   try {
     await api.scrollControl(id, action);
   } catch (e) {
@@ -43,7 +44,7 @@ async function send(action: Parameters<typeof api.scrollControl>[1]) {
 function dismiss() {
   if (busy) return;
   if (pages < 2 || confirmation) return void send('cancel');
-  cancel.textContent = '破棄する';
+  cancel.textContent = tr('破棄する');
   cancel.classList.add('confirm');
   confirmation = setTimeout(reset, 3500);
 }
@@ -59,17 +60,17 @@ addEventListener('keydown', (e) => {
 });
 await listen('scroll-dismiss', dismiss);
 await listen('scroll-remind', () => {
-  message.textContent = 'ほかの操作に移る前に、スクロール撮影を完了または中止してください。';
+  message.textContent = tr('ほかの操作に移る前に、スクロール撮影を完了または中止してください。');
 });
 await listen<Progress>('scroll-progress', ({ payload: state }) => {
   reset();
   pages = state.count;
-  size.textContent = `${pages} 枚　${state.width} × ${state.height} px`;
+  size.textContent = tr('{0} 枚　{1} × {2} px', pages, state.width, state.height);
   const key = state.key ? keyLabel(state.key, state.mac) : '';
-  add.textContent = key && key.length <= 12 ? '追加　' + key : '追加';
-  add.title = key ? `追加（${key}）` : '追加';
+  add.textContent = key && key.length <= 12 ? tr('追加　') + key : tr('追加');
+  add.title = key ? tr('追加（{0}）', key) : tr('追加');
   message.classList.toggle('error', !!state.message);
-  message.textContent = state.message || '半画面ほど下へスクロールし、画面が止まったら「追加」を押します。「完了」で編集画面が開きます。';
+  message.textContent = state.message || tr('半画面ほど下へスクロールし、画面が止まったら「追加」を押します。「完了」で編集画面が開きます。');
   enable(true);
 });
 await send('ready');

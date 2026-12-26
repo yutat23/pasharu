@@ -32,7 +32,11 @@ fn engine(language: OcrLanguage) -> Result<OcrEngine> {
             return Ok(engine);
         }
     }
-    Err("この言語の OCR を利用できません。Windows の言語設定で文字認識機能を追加してください".into())
+    Err(tr!(
+        "この言語の OCR を利用できません。Windows の言語設定で文字認識機能を追加してください",
+        "OCR is unavailable for this language. Install text recognition in Windows language settings.",
+    )
+    .into())
 }
 
 struct Line {

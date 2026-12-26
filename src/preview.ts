@@ -1,3 +1,4 @@
+import { followLanguage, tr } from './i18n.ts';
 import { listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl } from './api';
 
@@ -29,9 +30,9 @@ async function show() {
   if (turn !== request || !preview) return;
   hovering = false;
   id = preview.shot.id;
-  message.textContent = preview.copied === null ? '履歴に保存しました' : preview.copied
-    ? 'コピーして履歴に保存しました'
-    : '履歴に保存しました（コピーはできませんでした）';
+  message.textContent = preview.copied === null ? tr('履歴に保存しました') : preview.copied
+    ? tr('コピーして履歴に保存しました')
+    : tr('履歴に保存しました（コピーはできませんでした）');
   image.src = imageUrl('thumb', id);
   await image.decode().catch(() => undefined);
   if (turn !== request) return;
@@ -72,14 +73,15 @@ find('#save').addEventListener('click', async () => {
   stopTimer();
   const current = saving = id;
   try {
-    if (await api.save(current) && current === id) message.textContent = 'ファイルに保存しました';
+    if (await api.save(current) && current === id) message.textContent = tr('ファイルに保存しました');
   } catch (e) {
-    if (current === id) message.textContent = `保存できませんでした: ${String(e)}`;
+    if (current === id) message.textContent = tr('保存できませんでした: {0}', String(e));
   } finally {
     if (saving === current) saving = 0;
     if (current === id) startTimer();
   }
 });
 
+await followLanguage(() => { if (!saving) void show(); });
 await listen('preview-changed', () => void show());
 void show();

@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { api, type Shot } from './api';
 import { el, icon } from './dom';
 import { durationLabel } from './shots';
@@ -20,8 +21,8 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   const muted = video.muted;
   const hasAudio = !!shot.video!.audio && shot.video!.audio !== 'none';
   const keep = el('input', { type: 'checkbox', id: 'clip-audio', checked: hasAudio });
-  const sound = el('label', { hidden: !hasAudio, title: 'チェックを外すと音声のない MP4 を作ります。GIF は常に無音です。' },
-    keep, '音声を残す');
+  const sound = el('label', { hidden: !hasAudio, title: tr('チェックを外すと音声のない MP4 を作ります。GIF は常に無音です。') },
+    keep, tr('音声を残す'));
   keep.onchange = () => {
     video.muted = muted || !keep.checked;
     render();
@@ -29,17 +30,17 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
   video.playbackRate = 1;
   video.controls = false;
   dialog.classList.add('cutting');
-  const play = el('button', { id: 'clip-play', title: '残す区間を再生（Space）', onclick: toggle });
+  const play = el('button', { id: 'clip-play', title: tr('残す区間を再生（Space）'), onclick: toggle });
   const now = el('output');
   const timeline = el('div', { className: 'clip-track' });
   const bar = el('div', { className: 'clip-bar' });
   const cursor = el('i');
   const seconds = (ms: number) => String(ms / 1000);
   function edge(key: Boundary, name: string, shortcut: string) {
-    const handle = el('button', { className: key, title: name + '位置をドラッグ' });
+    const handle = el('button', { className: key, title: tr('{0}位置をドラッグ', name) });
     handle.dataset.edge = key;
     handle.setAttribute('role', 'slider');
-    handle.setAttribute('aria-label', name + '位置');
+    handle.setAttribute('aria-label', tr('{0}位置', name));
     handle.onkeydown = (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
@@ -47,42 +48,42 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
       change(key, range[key] + (e.shiftKey ? 1000 : 100) * (e.key === 'ArrowLeft' ? -1 : 1));
     };
     const input = el('input', { type: 'number', id: 'clip-' + key, step: '0.001', min: '0', max: seconds(total) });
-    input.setAttribute('aria-label', name + '時刻（秒）');
+    input.setAttribute('aria-label', tr('{0}時刻（秒）', name));
     input.onchange = () => change(key, input.valueAsNumber * 1000);
     input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
-    const mark = el('button', { textContent: 'ここを' + name, title: '再生位置を' + name + 'にする（' + shortcut + '）',
+    const mark = el('button', { textContent: tr('ここを{0}', name), title: tr('再生位置を{0}にする（{1}）', name, shortcut),
       onclick: () => change(key, current()) });
-    return { handle, input, field: el('div', { className: 'edge' }, mark, input, '秒') };
+    return { handle, input, field: el('div', { className: 'edge' }, mark, input, tr('秒')) };
   }
-  const start = edge('startMs', '開始', 'I');
-  const end = edge('endMs', '終了', 'O');
+  const start = edge('startMs', tr('開始'), 'I');
+  const end = edge('endMs', tr('終了'), 'O');
   timeline.append(bar, start.handle, end.handle, cursor);
   const label = el('output', { className: 'summary' });
   const mode = el('select', { id: 'clip-mode' },
-    el('option', { value: 'keep', textContent: '選択区間を残す' }),
-    el('option', { value: 'exclude', textContent: '選択区間を除く' }));
-  mode.setAttribute('aria-label', '区間の編集方法');
+    el('option', { value: 'keep', textContent: tr('選択区間を残す') }),
+    el('option', { value: 'exclude', textContent: tr('選択区間を除く') }));
+  mode.setAttribute('aria-label', tr('区間の編集方法'));
   mode.onchange = () => {
     video.pause();
     render();
     if (parts.length) seek(parts[0]!.startMs);
     mode.blur();
   };
-  const reset = el('button', { textContent: '全区間', onclick: () => {
+  const reset = el('button', { textContent: tr('全区間'), onclick: () => {
     mode.value = 'keep';
     range = { startMs: 0, endMs: total };
     render();
     seek(0);
   } });
-  const gif = el('button', { id: 'clip-gif', textContent: 'GIF で保存…', onclick: () => saveClip(true) });
-  const save = el('button', { id: 'clip-save', className: 'primary', textContent: '新しい MP4 を作成', onclick: () => saveClip(false) });
-  const done = el('button', { id: 'clip-back', textContent: '再生に戻る', onclick: back });
+  const gif = el('button', { id: 'clip-gif', textContent: tr('GIF で保存…'), onclick: () => saveClip(true) });
+  const save = el('button', { id: 'clip-save', className: 'primary', textContent: tr('新しい MP4 を作成'), onclick: () => saveClip(false) });
+  const done = el('button', { id: 'clip-back', textContent: tr('再生に戻る'), onclick: back });
   const warning = el('span', { role: 'status' });
   const progress = el('progress', { max: 100, value: 0, hidden: true });
-  progress.setAttribute('aria-label', '書き出しの進み具合');
-  const cancel = el('button', { id: 'clip-cancel', hidden: true, textContent: '中止', onclick: () => {
+  progress.setAttribute('aria-label', tr('書き出しの進み具合'));
+  const cancel = el('button', { id: 'clip-cancel', hidden: true, textContent: tr('中止'), onclick: () => {
     cancel.disabled = true;
-    warning.textContent = '中止しています…';
+    warning.textContent = tr('中止しています…');
     void api.cancelExport(ticket).catch(() => { cancel.disabled = false; });
   } });
   const panel = el('div', { className: 'clip-panel' },
@@ -111,7 +112,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     cursor.style.left = ms / total * 100 + '%';
   }
   function showPlay() {
-    play.setAttribute('aria-label', video.paused ? '残す区間を再生' : '一時停止');
+    play.setAttribute('aria-label', video.paused ? tr('残す区間を再生') : tr('一時停止'));
     play.replaceChildren(icon(video.paused ? 'play' : 'pause'));
     cancelAnimationFrame(raf);
     if (!video.paused) tick();
@@ -136,7 +137,7 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     const next = previewTime(parts, ms);
     if (parts.length === 2 && next !== null && next > ms) video.currentTime = Math.max(0, range.startMs - 2000) / 1000;
     else if (next !== ms || ms >= parts.at(-1)!.endMs - 1) video.currentTime = parts[0]!.startMs / 1000;
-    void video.play().catch(() => { warning.textContent = '動画を再生できませんでした'; });
+    void video.play().catch(() => { warning.textContent = tr('動画を再生できませんでした'); });
   }
   function render() {
     start.input.value = seconds(range.startMs);
@@ -157,16 +158,16 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     const duration = parts.reduce((sum, r) => sum + r.endMs - r.startMs, 0);
     const tooShort = duration < Math.min(total, 100);
     const { crop, masks } = regions.value;
-    label.value = '仕上がり ' + clock(duration) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
+    label.value = tr('仕上がり ') + clock(duration) + '　' + (crop?.width ?? size.x) + ' × ' + (crop?.height ?? size.y);
     play.disabled = tooShort;
     const mute = hasAudio && !keep.checked;
     save.disabled = tooShort || (!mute && !crop && !masks.length && duration === total);
-    save.textContent = mute ? '無音の MP4 を作成' : '新しい MP4 を作成';
+    save.textContent = mute ? tr('無音の MP4 を作成') : tr('新しい MP4 を作成');
     gif.disabled = tooShort || duration > 30_000;
-    gif.textContent = duration > 30_000 ? 'GIF（30 秒以内）' : 'GIF で保存…';
-    gif.title = duration > 30_000 ? '仕上がり時間を 30 秒以内にしてください' : 'ループ GIF として保存（音声なし・長辺 800 px まで・最大 10 fps）';
-    warning.textContent = tooShort ? '映像を 0.1 秒以上残してください'
-      : exclude ? '斜線の区間を除きます。元の録画は残ります' : '元の録画も履歴に残ります';
+    gif.textContent = duration > 30_000 ? tr('GIF（30 秒以内）') : tr('GIF で保存…');
+    gif.title = duration > 30_000 ? tr('仕上がり時間を 30 秒以内にしてください') : tr('ループ GIF として保存（音声なし・長辺 800 px まで・最大 10 fps）');
+    warning.textContent = tooShort ? tr('映像を 0.1 秒以上残してください')
+      : exclude ? tr('斜線の区間を除きます。元の録画は残ります') : tr('元の録画も履歴に残ります');
     showTime();
   }
   function scrub(e: PointerEvent) {
@@ -204,16 +205,16 @@ export function editClip(dialog: HTMLDialogElement, screen: HTMLElement, video: 
     cancel.disabled = false;
     save.hidden = gif.hidden = done.hidden = true;
     progress.value = 0;
-    warning.textContent = '書き出しを準備しています…';
+    warning.textContent = tr('書き出しを準備しています…');
     try {
       const edit = { ...range, ...regions.value, exclude: mode.value === 'exclude', mute: asGif || (hasAudio && !keep.checked) };
       const saved = await api.makeClip(shot.id, edit, ticket, asGif, (n) => {
         if (!ticket || cancel.disabled) return;
         progress.value = n;
-        warning.textContent = n >= 98 ? '保存しています…' : '書き出し中　' + n + '%';
+        warning.textContent = n >= 98 ? tr('保存しています…') : tr('書き出し中　') + n + '%';
       });
-      if (!saved) warning.textContent = '保存をキャンセルしました';
-      else if (asGif) warning.textContent = 'GIF を保存しました';
+      if (!saved) warning.textContent = tr('保存をキャンセルしました');
+      else if (asGif) warning.textContent = tr('GIF を保存しました');
       else dialog.close();
     } catch (e) {
       warning.textContent = e instanceof Error ? e.message : String(e);

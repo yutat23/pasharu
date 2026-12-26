@@ -24,6 +24,7 @@ pub struct Preview {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    language: crate::i18n::Language,
     can_capture: bool,
     photo: crate::photo::Preferences,
     resident: crate::settings::Resident,
@@ -79,7 +80,11 @@ pub fn set_trashed(app: AppHandle, state: State<AppState>, ids: Vec<i64>, on: bo
 #[tauri::command(async)]
 pub fn delete_forever(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
     if windows::save_editor(&app, Some(id)).map_err(text)? == Some(id) {
-        return Err("この画像を編集画面で閉じてから、完全に削除してください".into());
+        return Err(tr!(
+            "この画像を編集画面で閉じてから、完全に削除してください",
+            "Close this image in the editor before deleting it permanently.",
+        )
+        .into());
     }
     changed(&app, state.store.delete_forever(id))?;
     crate::collect_pictures(&app);
@@ -91,7 +96,7 @@ pub fn copy_shot(window: WebviewWindow, state: State<AppState>, id: i64) -> Comm
     if state.store.get(id).map_err(text)?.video.is_some() {
         let path = state.store.video_path(id);
         if !path.is_file() {
-            return Err("録画ファイルが見つかりません".into());
+            return Err(tr!("録画ファイルが見つかりません", "Recording file not found.").into());
         }
         return arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[path])).map_err(text);
     }
@@ -108,17 +113,27 @@ pub fn take_draft(window: WebviewWindow, state: State<AppState>) -> CommandResul
     lock(&state.drafts)
         .remove(window.label())
         .map(tauri::ipc::Response::new)
-        .ok_or_else(|| "一時編集の画像が見つかりません。もう一度撮影してください".to_owned())
+        .ok_or_else(|| {
+            tr!(
+                "一時編集の画像が見つかりません。もう一度撮影してください",
+                "The temporary image is unavailable. Capture it again."
+            )
+            .to_owned()
+        })
 }
 
 /// 編集や比較で合成した PNG を履歴に追加せずにコピーする。
 #[tauri::command(async)]
 pub fn copy_rendered(window: WebviewWindow, request: tauri::ipc::Request) -> CommandResult<()> {
     if window.label() != "library" && !window.label().starts_with("draft-") {
-        return Err("一時編集または比較画面から実行してください".into());
+        return Err(tr!(
+            "一時編集または比較画面から実行してください",
+            "Use the temporary editor or comparison window."
+        )
+        .into());
     }
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("コピーする画像がありません".into());
+        return Err(tr!("コピーする画像がありません", "There is no image to copy.").into());
     };
     let image = image_io::rendered_png(bytes).map_err(text)?;
     #[cfg(feature = "webview-test")]
@@ -162,8 +177,17 @@ pub fn save_shot(window: WebviewWindow, app: AppHandle, state: State<AppState>, 
 pub fn import_image(app: AppHandle, state: State<AppState>, clipboard: bool) -> CommandResult<Option<i64>> {
     let Some((image, name)) = pick_image(&app, clipboard)? else { return Ok(None) };
     let now = chrono::Local::now();
-    let name = name.unwrap_or_else(|| now.format("クリップボード %Y-%m-%d %H.%M.%S").to_string());
-    let shot = state.store.insert(&image, &name, now.timestamp_millis()).map_err(text)?;
+    let name = name.unwrap_or_else(|| {
+        now.format(tr!(
+            "クリップボード %Y-%m-%d %H.%M.%S",
+            "Clipboard %Y-%m-%d %H.%M.%S"
+        ))
+        .to_string()
+    });
+    let shot = state
+        .store
+        .insert(&image, &name, now.timestamp_millis())
+        .map_err(text)?;
     app.emit("shots-changed", ()).map_err(text)?;
     Ok(Some(shot.id))
 }
@@ -172,7 +196,11 @@ fn pick_image(app: &AppHandle, clipboard: bool) -> CommandResult<Option<(image::
     Ok(Some(if clipboard {
         (image_io::clipboard().map_err(text)?, None)
     } else {
-        let picked = app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg"]).blocking_pick_file();
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter(tr!("画像", "Images"), &["png", "jpg", "jpeg"])
+            .blocking_pick_file();
         let Some(path) = picked else { return Ok(None) };
         let path = path.into_path().map_err(text)?;
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -193,7 +221,11 @@ pub enum PictureSource {
 #[tauri::command(async)]
 pub fn add_picture(window: WebviewWindow, source: PictureSource) -> CommandResult<Option<crate::store::Picture>> {
     if window.label() != "editor" {
-        return Err("編集画面から画像を選んでください".into());
+        return Err(tr!(
+            "編集画面から画像を選んでください",
+            "Choose an image in the editor."
+        )
+        .into());
     }
     let state = window.state::<AppState>();
     let image = match source {
@@ -218,9 +250,10 @@ pub fn load_edits(state: State<AppState>, id: i64) -> CommandResult<Option<Strin
 #[tauri::command(async)]
 pub fn save_edits(app: AppHandle, state: State<AppState>, request: tauri::ipc::Request) -> CommandResult<()> {
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
-        return Err("編集内容の形式が正しくありません".into());
+        return Err(tr!("編集内容の形式が正しくありません", "Invalid edit data.").into());
     };
-    let (id, edits, png) = parse_edits(body).ok_or("編集内容の形式が正しくありません")?;
+    let (id, edits, png) =
+        parse_edits(body).ok_or(tr!("編集内容の形式が正しくありません", "Invalid edit data."))?;
     changed(&app, state.store.save_edits(id, edits, png))
 }
 
@@ -240,10 +273,18 @@ pub fn clear_edits(app: AppHandle, state: State<AppState>, id: i64) -> CommandRe
 pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandResult<()> {
     let shot = state.store.get(id).map_err(text)?;
     if shot.trashed {
-        return Err("ごみ箱の画像は元に戻してから編集してください".into());
+        return Err(tr!(
+            "ごみ箱の画像は元に戻してから編集してください",
+            "Restore the image from Trash before editing it."
+        )
+        .into());
     }
     if shot.video.is_some() {
-        return Err("録画は静止画として編集できません".into());
+        return Err(tr!(
+            "録画は静止画として編集できません",
+            "You can’t edit a recording as a still image."
+        )
+        .into());
     }
     *lock(&state.editing) = Some(id);
     windows::show_editor(&app).map_err(text)
@@ -252,7 +293,7 @@ pub fn open_editor(app: AppHandle, state: State<AppState>, id: i64) -> CommandRe
 #[tauri::command(async)]
 pub fn play_video(state: State<AppState>, id: i64) -> CommandResult<()> {
     if state.store.get(id).map_err(text)?.video.is_none() {
-        return Err("録画を選んでください".into());
+        return Err(tr!("録画を選んでください", "Select a recording.").into());
     }
     platform::play_video(&state.store.video_path(id)).map_err(text)
 }
@@ -261,24 +302,34 @@ pub fn play_video(state: State<AppState>, id: i64) -> CommandResult<()> {
 pub struct Font {
     /// CSS で指定する名前
     family: String,
-    /// 画面に出す名前。日本語名があればそちらを使う
+    /// 画面に出す名前だけを表示言語に合わせ、保存済みのフォント指定を保つ
     label: String,
 }
 
 /// このパソコンで使えるフォント。
 #[tauri::command(async)]
 pub fn list_fonts() -> Vec<Font> {
-    static FONTS: std::sync::OnceLock<Vec<Font>> = std::sync::OnceLock::new();
-    FONTS
+    use std::sync::OnceLock;
+    static JA: OnceLock<Vec<Font>> = OnceLock::new();
+    static EN: OnceLock<Vec<Font>> = OnceLock::new();
+    let english = crate::i18n::english();
+    let fonts = if english { &EN } else { &JA };
+    fonts
         .get_or_init(|| {
             let mut db = fontdb::Database::new();
             db.load_system_fonts();
-            font_list(db.faces().map(|f| f.families.as_slice()))
+            font_list(db.faces().map(|f| f.families.as_slice()), english)
         })
         .clone()
 }
 
-fn font_list<'a>(faces: impl Iterator<Item = &'a [(String, fontdb::Language)]>) -> Vec<Font> {
+fn font_list<'a>(faces: impl Iterator<Item = &'a [(String, fontdb::Language)]>, english: bool) -> Vec<Font> {
+    use fontdb::Language::{English_UnitedStates, Japanese_Japan};
+    let preferred = if english {
+        English_UnitedStates
+    } else {
+        Japanese_Japan
+    };
     let mut fonts: Vec<Font> = faces
         .filter_map(|names| {
             let (family, _) = names.first()?;
@@ -286,13 +337,17 @@ fn font_list<'a>(faces: impl Iterator<Item = &'a [(String, fontdb::Language)]>) 
             if family.starts_with('.') {
                 return None;
             }
-            let japanese = names.iter().find(|n| n.1 == fontdb::Language::Japanese_Japan);
-            let label = japanese.map_or(family, |n| &n.0);
+            let label = names.iter().find(|n| n.1 == preferred).map_or(family, |n| &n.0);
             Some(Font { family: family.clone(), label: label.clone() })
         })
         .collect();
-    // 日本語名のあるものを先に並べる
-    fonts.sort_by_cached_key(|f| (f.label.is_ascii(), f.label.to_lowercase(), f.family.clone()));
+    fonts.sort_by_cached_key(|f| {
+        (
+            f.label.is_ascii() != english,
+            f.label.to_lowercase(),
+            f.family.clone(),
+        )
+    });
     fonts.dedup_by(|a, b| a.family == b.family);
     fonts
 }
@@ -339,6 +394,7 @@ pub fn open_library(app: AppHandle) {
 #[tauri::command]
 pub fn status(state: State<AppState>) -> Status {
     Status {
+        language: state.settings.language(),
         can_capture: platform::can_capture(),
         photo: state.settings.photo(),
         resident: state.settings.resident(),
@@ -398,7 +454,13 @@ pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Regio
     let from_library = current.from_library;
     let display = current.frames.get(index).map(|frame| frame.display);
     drop(current);
-    let result = display.ok_or_else(|| crate::Error::from("録画する画面が見つかりません"))
+    let result = display
+        .ok_or_else(|| {
+            crate::Error::from(tr!(
+                "録画する画面が見つかりません",
+                "The display to record is unavailable.",
+            ))
+        })
         .and_then(|d| recording::start(&app, session, d, region, options, from_library));
     if let Err(e) = result {
         if from_library {
@@ -424,8 +486,18 @@ pub fn overlay_session(state: State<AppState>) -> Option<crate::Overlay> {
 pub fn window_targets(state: State<AppState>, session: u64, index: usize) -> CommandResult<Vec<(usize, Region)>> {
     let (display, targets) = {
         let guard = lock(&state.session);
-        let current = guard.as_ref().filter(|s| s.info.id == session).ok_or("撮影は終了しました")?;
-        (current.frames.get(index).ok_or("画面が見つかりません")?.display, current.targets.clone())
+        let current = guard
+            .as_ref()
+            .filter(|s| s.info.id == session)
+            .ok_or(tr!("撮影は終了しました", "The capture session has ended.",))?;
+        (
+            current
+                .frames
+                .get(index)
+                .ok_or(tr!("画面が見つかりません", "Display not found."))?
+                .display,
+            current.targets.clone(),
+        )
     };
     let windows = targets.get_or_init(|| capture::targets().map_err(text)).as_ref().map_err(text)?;
     Ok(windows.iter().enumerate().filter_map(|(i, w)| w.highlight(display).map(|r| (i, r))).collect())
@@ -454,11 +526,21 @@ pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region,
         prefs.output = output;
     }
     let result = (|| -> crate::Result<_> {
-        let frame = current.frames.into_iter().nth(index).ok_or("撮影した画面が見つかりません")?;
+        let frame = current.frames.into_iter().nth(index).ok_or(tr!(
+            "撮影した画面が見つかりません",
+            "The captured display is unavailable.",
+        ))?;
         if let Some(n) = target {
             drop(frame);
-            let target = current.targets.get().and_then(|r| r.as_ref().ok())
-                .and_then(|v| v.get(n)).ok_or("選んだウィンドウが見つかりません")?;
+            let target = current
+                .targets
+                .get()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|v| v.get(n))
+                .ok_or(tr!(
+                    "選んだウィンドウが見つかりません",
+                    "The selected window is unavailable."
+                ))?;
             return crate::capture_window(&app, *target, prefs);
         }
         let last = capture::LastRegion {
@@ -499,7 +581,7 @@ pub fn close_preview(app: AppHandle, id: i64) -> CommandResult<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn フォントは日本語名を優先し重複と内部用を除く() {
+    fn フォントの表示名は言語に合わせて重複と内部用を除く() {
         use fontdb::Language::{English_UnitedStates as En, Japanese_Japan as Ja};
         let name = |s: &str, l| (s.to_owned(), l);
         let faces = [
@@ -508,9 +590,15 @@ mod tests {
             vec![name("Hiragino Sans", En), name("ヒラギノ角ゴシック", Ja)],
             vec![name("Arial", En)],
         ];
-        let fonts = super::font_list(faces.iter().map(Vec::as_slice));
+        let fonts = super::font_list(faces.iter().map(Vec::as_slice), false);
         let got: Vec<_> = fonts.iter().map(|f| (f.family.as_str(), f.label.as_str())).collect();
         assert_eq!(got, [("Hiragino Sans", "ヒラギノ角ゴシック"), ("Arial", "Arial")]);
+        let fonts = super::font_list(faces.iter().map(Vec::as_slice), true);
+        let got: Vec<_> = fonts
+            .iter()
+            .map(|f| (f.family.as_str(), f.label.as_str()))
+            .collect();
+        assert_eq!(got, [("Arial", "Arial"), ("Hiragino Sans", "Hiragino Sans")]);
     }
 
     #[test]

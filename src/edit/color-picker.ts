@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 import { el, icon } from '../dom';
 import type { Point, Rect } from '../selection';
 import { backgroundColor, borders, hexColor, normalizeColor } from './colors';
@@ -11,15 +12,15 @@ type Apply = (color: string) => void;
 export function colorHeading(label: string, key: string, value: string, apply: Apply,
   sample: (title: string, apply: Apply) => void, say: (message: string) => void) {
   const hex = el('input', { type: 'text', id: `hex-${key}`, value: value.toUpperCase(),
-    placeholder: '混在', spellcheck: false, title: 'カラーコード（#RRGGBB）' });
-  hex.setAttribute('aria-label', label + 'のカラーコード');
+    placeholder: tr('混在'), spellcheck: false, title: tr('カラーコード（#RRGGBB）') });
+  hex.setAttribute('aria-label', tr('{0}のカラーコード', label));
   const reset = () => { hex.value = value.toUpperCase(); };
   hex.onchange = () => {
     const next = normalizeColor(hex.value);
     if (next) apply(next);
     else {
       reset();
-      say('カラーコードは #3366FF のように指定してください');
+      say(tr('カラーコードは #3366FF のように指定してください'));
     }
   };
   hex.onkeydown = e => {
@@ -28,9 +29,9 @@ export function colorHeading(label: string, key: string, value: string, apply: A
     if (e.key === 'Escape') reset();
     hex.blur();
   };
-  const button = el('button', { className: 'dropper', id: `pick-${key}`, title: '画像から色を選ぶ',
-    onclick: () => sample('クリックで' + label + 'を設定', apply) }, icon('dropper'));
-  button.setAttribute('aria-label', label + 'を画像から選ぶ');
+  const button = el('button', { className: 'dropper', id: `pick-${key}`, title: tr('画像から色を選ぶ'),
+    onclick: () => sample(tr('クリックで{0}を設定', label), apply) }, icon('dropper'));
+  button.setAttribute('aria-label', tr('{0}を画像から選ぶ', label));
   return el('div', { className: 'row color-code' }, el('span', { textContent: label }), hex, button);
 }
 
@@ -63,7 +64,7 @@ export function pickColor(source: Source, doc: Doc, locate: (event: MouseEvent) 
   const chip = el('i');
   const value = el('output');
   const lens = el('div', { className: 'lens', hidden: true }, pixels, el('div', {}, chip, value));
-  const notice = el('div', { className: 'notice' }, title, '　矢印で微調整 ・ Enter で決定 ・ Esc で中止');
+  const notice = el('div', { className: 'notice' }, title, tr('　矢印で微調整 ・ Enter で決定 ・ Esc で中止'));
   const dialog = el('dialog', { id: 'color-picker' }, lens, notice);
   dialog.setAttribute('aria-label', title);
   let point: Point | null = null;
@@ -87,7 +88,7 @@ export function pickColor(source: Source, doc: Doc, locate: (event: MouseEvent) 
     } catch {
       color = '';
       dialog.close();
-      error('色を読み取れませんでした');
+      error(tr('色を読み取れませんでした'));
     }
   }
   function move(e: MouseEvent) {

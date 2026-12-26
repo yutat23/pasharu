@@ -12,7 +12,11 @@ pub(crate) fn check_size(width: u32, height: u32) -> Result<()> {
         || width.max(height) > 16384
         || u64::from(width) * u64::from(height) > 40_000_000
     {
-        return Err("画像のサイズは長辺 16,384 px、4,000 万画素までです".into());
+        return Err(tr!(
+            "画像のサイズは長辺 16,384 px、4,000 万画素までです",
+            "Images may be up to 16,384 px per side and 40 megapixels.",
+        )
+        .into());
     }
     Ok(())
 }
@@ -20,7 +24,11 @@ pub(crate) fn check_size(width: u32, height: u32) -> Result<()> {
 pub fn read(path: &Path) -> Result<RgbaImage> {
     let reader = ImageReader::open(path)?.with_guessed_format()?;
     if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
-        return Err("PNG または JPEG 画像を選んでください".into());
+        return Err(tr!(
+            "PNG または JPEG 画像を選んでください",
+            "Choose a PNG or JPEG image."
+        )
+        .into());
     }
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
@@ -39,21 +47,27 @@ pub fn rendered_png(bytes: &[u8]) -> Result<RgbaImage> {
 }
 
 pub fn clipboard() -> Result<RgbaImage> {
-    let image = arboard::Clipboard::new()?
-        .get_image()
-        .map_err(|_| "クリップボードに画像がありません")?;
+    let image = arboard::Clipboard::new()?.get_image().map_err(|_| {
+        tr!(
+            "クリップボードに画像がありません",
+            "The clipboard doesn’t contain an image."
+        )
+    })?;
     let (width, height) = (image.width.try_into()?, image.height.try_into()?);
     check_size(width, height)?;
     RgbaImage::from_raw(width, height, image.bytes.into_owned())
-        .ok_or_else(|| "画像を読み込めませんでした".into())
+        .ok_or_else(|| tr!("画像を読み込めませんでした", "Couldn’t load the image.").into())
 }
 
 pub fn export(source: &Path, dest: &Path, jpeg: bool) -> Result<()> {
     if dest.exists() && dest.canonicalize()? == source.canonicalize()? {
-        return Err("別の保存先を選んでください".into());
+        return Err(tr!("別の保存先を選んでください", "Choose a different destination.").into());
     }
     // 長い録画のコピー中に容量が足りなくなっても、既存のファイルは壊さない。
-    let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("保存先を選んでください")?)?;
+    let mut temp = tempfile::NamedTempFile::new_in(
+        dest.parent()
+            .ok_or(tr!("保存先を選んでください", "Choose a destination."))?,
+    )?;
     if jpeg {
         encode_jpeg(source, temp.as_file_mut())?;
     } else {

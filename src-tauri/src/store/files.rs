@@ -55,7 +55,12 @@ pub(super) fn commit<const N: usize>(
                         continue;
                     }
                     if !path.is_file() {
-                        return Err(format!("ファイルを削除できません: {}", path.display()).into());
+                        return Err(tr_format!(
+                            "ファイルを削除できません: {}",
+                            "Couldn’t delete {}.",
+                            path.display()
+                        )
+                        .into());
                     }
                     fs::rename(&path, &old)?;
                     Some(old)
@@ -77,8 +82,9 @@ pub(super) fn commit<const N: usize>(
         }
         if failed {
             let recovery = temp.keep();
-            return Err(format!(
+            return Err(tr_format!(
                 "保存を元に戻せませんでした。退避先 {}（{error}）",
+                "Couldn’t undo the save. Backup at {} ({error}).",
                 recovery.display()
             )
             .into());

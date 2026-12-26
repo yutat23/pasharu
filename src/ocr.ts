@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { api, type OcrLanguage, type OcrLine, type OcrSource } from './api';
 import { el, icon } from './dom';
 import './ocr.css';
@@ -8,23 +9,23 @@ export function showOcr(source: OcrSource, onCopy?: () => void,
   if (document.querySelector('dialog[open]')) return;
   const status = el('p', { role: 'status' });
   const output = el('textarea', { spellcheck: false });
-  output.setAttribute('aria-label', '読み取った文字');
+  output.setAttribute('aria-label', tr('読み取った文字'));
   const language = el('select', {},
-    el('option', { value: 'auto', textContent: '自動' }),
-    el('option', { value: 'japanese', textContent: '日本語' }),
+    el('option', { value: 'auto', textContent: tr('自動') }),
+    el('option', { value: 'japanese', textContent: tr('日本語') }),
     el('option', { value: 'english', textContent: 'English' }),
   );
-  language.setAttribute('aria-label', '読み取り言語');
-  const copy = el('button', { className: 'primary', disabled: true }, icon('copy'), 'コピーして閉じる');
-  const choose = el('button', { textContent: '行を隠す…', hidden: !pick, disabled: true });
-  const close = el('button', { textContent: '閉じる' });
+  language.setAttribute('aria-label', tr('読み取り言語'));
+  const copy = el('button', { className: 'primary', disabled: true }, icon('copy'), tr('コピーして閉じる'));
+  const choose = el('button', { textContent: tr('行を隠す…'), hidden: !pick, disabled: true });
+  const close = el('button', { textContent: tr('閉じる') });
   const dialog = el('dialog', { className: 'ocr' },
-    el('div', {}, el('h2', { textContent: '文字を抽出' }), language),
+    el('div', {}, el('h2', { textContent: tr('文字を抽出') }), language),
     output, status, el('div', {}, close, choose, copy),
   );
   // 言語を切り替えて読み比べても、修正した内容を失わないようにする。
   const results = new Map<string, { text: string; lines: OcrLine[] }>();
-  dialog.setAttribute('aria-label', '文字を抽出');
+  dialog.setAttribute('aria-label', tr('文字を抽出'));
   dialog.onclose = () => {
     output.value = '';
     dialog.remove();
@@ -60,7 +61,7 @@ export function showOcr(source: OcrSource, onCopy?: () => void,
     }
   };
   const recognize = async () => {
-    status.textContent = 'この端末で文字を読み取っています…';
+    status.textContent = tr('この端末で文字を読み取っています…');
     language.disabled = choose.disabled = copy.disabled = output.disabled = true;
     output.value = '';
     try {
@@ -74,7 +75,7 @@ export function showOcr(source: OcrSource, onCopy?: () => void,
       results.set(key, result);
       output.value = result.text;
       choose.disabled = !result.lines.length;
-      status.textContent = result.lines.length ? 'コピーする前に文字を修正できます。' : '文字が見つかりません。言語や範囲を変えてお試しください。';
+      status.textContent = result.lines.length ? tr('コピーする前に文字を修正できます。') : tr('文字が見つかりません。言語や範囲を変えてお試しください。');
     } catch (e) {
       status.textContent = String(e);
     } finally {

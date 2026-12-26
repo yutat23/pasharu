@@ -47,7 +47,12 @@ impl Preferences {
             return Ok(Delivery::Draft);
         }
         if self.output == Output::CopyOnly {
-            copy(image).map_err(|e| format!("コピーできませんでした。履歴には保存していません。{e}"))?;
+            copy(image).map_err(|e| {
+                tr_format!(
+                    "コピーできませんでした。履歴には保存していません。{e}",
+                    "Copy failed. Nothing was saved to History. {e}",
+                )
+            })?;
             return Ok(Delivery::Copied);
         }
         let copied = (self.output == Output::CopyAndSave).then(|| copy(image).is_ok());

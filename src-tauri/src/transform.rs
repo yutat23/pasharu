@@ -37,7 +37,11 @@ impl Input {
     fn check(self, store: &Store) -> Result<crate::store::Shot> {
         let shot = store.get(self.id)?;
         if shot.trashed || shot.video.is_some() || shot.edited_at != self.edited_at {
-            return Err("画像が変更されました。加工画面を開き直してください".into());
+            return Err(tr!(
+                "画像が変更されました。加工画面を開き直してください",
+                "The image changed. Reopen the transform window."
+            )
+            .into());
         }
         Ok(shot)
     }
@@ -47,7 +51,7 @@ impl Input {
         let image = image_io::read(&store.output_path(self.id)?)?;
         let shot = self.check(store)?;
         if (shot.width, shot.height) != image.dimensions() {
-            return Err("画像の寸法が変わりました".into());
+            return Err(tr!("画像の寸法が変わりました", "The image dimensions changed.").into());
         }
         Ok(image)
     }
@@ -58,7 +62,11 @@ fn cut(image: RgbaImage, rows: bool, start: u32, end: u32) -> Result<RgbaImage> 
     let (w, h) = image.dimensions();
     let length = if rows { h } else { w };
     if start >= end || end > length || end - start == length {
-        return Err("残す部分と取り除く部分をそれぞれ 1 px 以上指定してください".into());
+        return Err(tr!(
+            "残す部分と取り除く部分をそれぞれ 1 px 以上指定してください",
+            "Keep and remove at least 1 px each."
+        )
+        .into());
     }
     let removed = end - start;
     let mut data = image.into_raw();
@@ -79,12 +87,17 @@ fn cut(image: RgbaImage, rows: bool, start: u32, end: u32) -> Result<RgbaImage> 
         (w - removed, h)
     };
     data.truncate(width as usize * height as usize * 4);
-    RgbaImage::from_raw(width, height, data).ok_or_else(|| "中抜きに失敗しました".into())
+    RgbaImage::from_raw(width, height, data)
+        .ok_or_else(|| tr!("中抜きに失敗しました", "Couldn’t cut out the selected strip.").into())
 }
 
 fn join(store: &Store, order: [Input; 2], vertical: bool, gap: u32) -> Result<RgbaImage> {
     if gap > 256 || order[0].id == order[1].id {
-        return Err("別の画像と 0〜256 px の間隔を指定してください".into());
+        return Err(tr!(
+            "別の画像と 0〜256 px の間隔を指定してください",
+            "Select another image and choose a gap from 0 to 256 px."
+        )
+        .into());
     }
     let a = order[0].check(store)?;
     let b = order[1].check(store)?;
@@ -126,11 +139,19 @@ fn create(store: &Store, input: Input, op: Operation) -> Result<i64> {
             gap,
         } => {
             let order = if reverse { [other, input] } else { [input, other] };
-            (join(store, order, vertical, gap)?, "連結")
+            (join(store, order, vertical, gap)?, tr!("連結", "Combined"))
         }
-        Operation::Cut { rows, start, end } => (cut(input.read(store)?, rows, start, end)?, "中抜き"),
-        Operation::Right => (imageops::rotate90(&input.read(store)?), "右回転"),
-        Operation::Left => (imageops::rotate270(&input.read(store)?), "左回転"),
+        Operation::Cut { rows, start, end } => {
+            (cut(input.read(store)?, rows, start, end)?, tr!("中抜き", "Cut"))
+        }
+        Operation::Right => (
+            imageops::rotate90(&input.read(store)?),
+            tr!("右回転", "Rotated right"),
+        ),
+        Operation::Left => (
+            imageops::rotate270(&input.read(store)?),
+            tr!("左回転", "Rotated left"),
+        ),
         Operation::FlipX | Operation::FlipY => {
             let mut image = input.read(store)?;
             if matches!(op, Operation::FlipX) {
@@ -138,10 +159,10 @@ fn create(store: &Store, input: Input, op: Operation) -> Result<i64> {
             } else {
                 imageops::flip_vertical_in_place(&mut image);
             }
-            (image, "反転")
+            (image, tr!("反転", "Flipped"))
         }
     };
-    let name = format!("{}（{suffix}）", shot.name);
+    let name = tr_format!("{}（{suffix}）", "{} ({suffix})", shot.name);
     Ok(store
         .insert(&image, &name, chrono::Local::now().timestamp_millis())?
         .id)

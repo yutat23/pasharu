@@ -1,3 +1,4 @@
+import { tr } from './i18n.ts';
 import { api, imageUrl, type Shot } from './api';
 import { el, icon } from './dom';
 import { durationLabel } from './shots';
@@ -11,29 +12,29 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
     controls: true, crossOrigin: 'anonymous', muted: shot.video.audio === 'none', playsInline: true,
   });
   video.setAttribute('aria-label', shot.name);
-  const frame = el('button', { className: 'primary', id: 'extract-frame', disabled: true }, icon('edited'), 'この場面を編集');
+  const frame = el('button', { className: 'primary', id: 'extract-frame', disabled: true }, icon('edited'), tr('この場面を編集'));
   const time = el('output');
   const notice = el('p', { hidden: true });
-  const close = el('button', { title: '閉じる', className: 'close' }, icon('close'));
+  const close = el('button', { title: tr('閉じる'), className: 'close' }, icon('close'));
   close.setAttribute('aria-label', close.title);
-  const external = el('button', { textContent: '外部で再生' });
-  const trim = el('button', { id: 'trim-video', title: '区間の切り出し・中抜き・画面の切り抜き・塗りつぶし' }, icon('trim'), '動画を編集');
+  const external = el('button', { textContent: tr('外部で再生') });
+  const trim = el('button', { id: 'trim-video', title: tr('区間の切り出し・中抜き・画面の切り抜き・塗りつぶし') }, icon('trim'), tr('動画を編集'));
   const screen = el('div', { className: 'screen' }, video);
   const speed = el('select', {}, ...[0.5, 1, 1.5, 2].map((n) =>
-    el('option', { textContent: n === 1 ? '標準速度' : n + ' 倍速', value: String(n), selected: n === 1 })));
-  speed.setAttribute('aria-label', '再生速度');
+    el('option', { textContent: n === 1 ? tr('標準速度') : n + tr(' 倍速'), value: String(n), selected: n === 1 })));
+  speed.setAttribute('aria-label', tr('再生速度'));
   speed.onchange = () => { video.playbackRate = Number(speed.value); };
   const seek = (seconds: number) => {
     if (!Number.isFinite(video.duration)) return;
     video.pause();
     video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
   };
-  const back = el('button', { title: '0.1 秒戻す（←）', textContent: '−0.1 秒', onclick: () => seek(-0.1) });
-  const next = el('button', { title: '0.1 秒進む（→）', textContent: '＋0.1 秒', onclick: () => seek(0.1) });
+  const back = el('button', { title: tr('0.1 秒戻す（←）'), textContent: tr('−0.1 秒'), onclick: () => seek(-0.1) });
+  const next = el('button', { title: tr('0.1 秒進む（→）'), textContent: tr('＋0.1 秒'), onclick: () => seek(0.1) });
   const dialog = el('dialog', { id: 'player' },
     el('div', { className: 'title' }, el('h2', { textContent: shot.name }), external, trim, close),
     screen, notice, el('div', { className: 'controls' }, time, back, next, speed, frame));
-  dialog.setAttribute('aria-label', '録画を再生');
+  dialog.setAttribute('aria-label', tr('録画を再生'));
   let saving = false;
   let finishClip: (() => void) | undefined;
   const showError = (error: unknown) => {
@@ -70,7 +71,7 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
   video.onloadeddata = video.ontimeupdate = video.onseeking = video.onseeked = update;
   video.onerror = () => {
     if (!dialog.open) return;
-    showError('この画面で再生できません。「外部で再生」をお試しください。');
+    showError(tr('この画面で再生できません。「外部で再生」をお試しください。'));
     update();
   };
   frame.onclick = async () => {
@@ -86,10 +87,10 @@ export function showPlayer(shot: Shot, edit: (id: number) => Promise<void>) {
       const deadline = performance.now() + 1500;
       for (;;) {
         if (!dialog.open) return;
-        if (video.seeking || video.currentTime !== position) throw Error('再生位置が変わりました。もう一度お試しください。');
+        if (video.seeking || video.currentTime !== position) throw Error(tr('再生位置が変わりました。もう一度お試しください。'));
         ctx.drawImage(video, 0, 0);
         if (ctx.getImageData(0, 0, 1, 1).data[3] === 255) break;
-        if (performance.now() > deadline) throw Error('この場面を読み取れませんでした。再生位置を変えてお試しください。');
+        if (performance.now() > deadline) throw Error(tr('この場面を読み取れませんでした。再生位置を変えてお試しください。'));
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);

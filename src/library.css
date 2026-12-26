@@ -30,7 +30,13 @@ header .record.active svg { color: white; fill: currentColor; }
   header { gap: 7px; padding: 0 12px; }
   header .record:not(.active) { font-size: 0; padding: 0 8px; gap: 0; }
   header .record svg { width: 18px; height: 18px; }
-  .search { flex-basis: 100px; padding-inline: 8px; }
+  header .search { flex-basis: 128px; padding-inline: 8px; gap: 5px; }
+}
+@media (max-width: 880px) {
+  #app:has(aside:not(:empty)) { grid-template-columns: 182px minmax(0, 1fr) 268px; }
+  #app nav { padding-inline: 8px; }
+  #app:has(aside:not(:empty)) .search svg { display: none; }
+  #app nav footer, #app nav .imports button { padding-inline: 5px; }
 }
 .capture { position: relative; display: flex; }
 .capture > button:first-child { border-radius: 16px 0 0 16px; padding-right: 10px; }

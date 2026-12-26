@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 /** 編集内容の描画。画面表示と書き出しで同じ関数を使い、見た目が変わらないようにする */
 import type { Point, Rect } from '../selection';
 import * as m from './model';
@@ -590,7 +591,7 @@ function average(source: Source, r: Rect, size: number): HTMLCanvasElement {
   const band = document.createElement('canvas');
   band.width = r.width;
   band.height = bandHeight(r.width, r.height, size);
-  if (!band.width || !band.height) throw new Error('モザイクの範囲や粗さを確認してください');
+  if (!band.width || !band.height) throw new Error(tr('モザイクの範囲や粗さを確認してください'));
   const ctx = band.getContext('2d', { willReadFrequently: true })!;
   try {
     for (let y = 0; y < r.height; y += band.height) {
@@ -655,7 +656,7 @@ function isolated(ctx: Ctx, draw: () => void) {
 function drawPictures(ctx: Ctx, source: Source) {
   for (const item of source.placed) {
     const image = source.pictures.get(item.asset);
-    if (!image) throw new Error('重ねた画像を読み込めませんでした');
+    if (!image) throw new Error(tr('重ねた画像を読み込めませんでした'));
     isolated(ctx, () => {
       const draw = (c: Ctx) => {
         c.beginPath();
@@ -799,7 +800,7 @@ async function encodeInWorker(canvas: HTMLCanvasElement): Promise<ArrayBuffer | 
         'error',
         () => {
           stop.abort();
-          reject(new Error('別スレッドを使えません'));
+          reject(new Error(tr('別スレッドを使えません')));
         },
         { signal },
       );
@@ -826,7 +827,7 @@ export async function exportPng(source: Source, doc: Doc): Promise<Uint8Array<Ar
     const png = await encodeInWorker(canvas);
     if (png) return new Uint8Array(png);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-    if (!blob) throw new Error('画像を書き出せませんでした');
+    if (!blob) throw new Error(tr('画像を書き出せませんでした'));
     return new Uint8Array(await blob.arrayBuffer());
   } finally {
     canvas.width = 0;

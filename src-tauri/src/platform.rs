@@ -175,7 +175,7 @@ pub use imp::*;
 /// OS で MP4 に関連付けられた再生アプリに渡す。
 pub fn play_video(path: &std::path::Path) -> Result<()> {
     if !path.is_file() {
-        return Err("録画ファイルが見つかりません".into());
+        return Err(tr!("録画ファイルが見つかりません", "Recording file not found.").into());
     }
     #[cfg(windows)]
     {
@@ -194,5 +194,9 @@ pub fn play_video(path: &std::path::Path) -> Result<()> {
     if std::process::Command::new("/usr/bin/open").arg(path).status()?.success() {
         return Ok(());
     }
-    Err("録画を再生できませんでした。MP4 を保存して再生してください".into())
+    Err(tr!(
+        "録画を再生できませんでした。MP4 を保存して再生してください",
+        "Couldn’t play this recording. Save the MP4 and play it externally."
+    )
+    .into())
 }

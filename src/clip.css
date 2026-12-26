@@ -2,6 +2,7 @@
 #player.cutting .title button:not(.close), #player.cutting .controls { display: none; }
 #player.cutting .title { padding-block: 10px; }
 #player.cutting .title h2::before { content: '動画を編集　/　'; color: var(--sub); font-weight: normal; }
+:lang(en) #player.cutting .title h2::before { content: 'Edit video / '; }
 #player.cutting .screen { position: relative; flex: 1; min-height: 120px; background: #08090d; }
 #player.cutting video { position: absolute; height: 100%; pointer-events: none; }
 #player .clip-tools, #player .clip-timeline, #player .clip-fields, #player .clip-footer, #player .edge {

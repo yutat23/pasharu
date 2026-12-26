@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts';
 import { api, imageUrl, type Shot, type Transform } from '../api';
 import { el } from '../dom';
 import './transform.css';
@@ -41,8 +42,8 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
   const panel = el('div', { className: 'settings' });
   const size = el('output');
   const message = el('span', { role: 'status' });
-  const cancel = el('button', { textContent: 'キャンセル' });
-  const save = el('button', { className: 'primary', textContent: '新しい画像を作成' });
+  const cancel = el('button', { textContent: tr('キャンセル') });
+  const save = el('button', { className: 'primary', textContent: tr('新しい画像を作成') });
   const position = el('input', { type: 'number', min: '0', id: 'cut-start' });
   const length = el('input', { type: 'number', min: '1', id: 'cut-length' });
 
@@ -55,10 +56,10 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
   }
   const tabs = el('div');
   const dialog = el('dialog', { id: 'transform' },
-    el('div', { className: 'row' }, el('h2', { textContent: '画像を加工' }), tabs),
+    el('div', { className: 'row' }, el('h2', { textContent: tr('画像を加工') }), tabs),
     el('div', { className: 'body' }, stage, panel),
     el('div', { className: 'actions' }, size, message, cancel, save));
-  dialog.setAttribute('aria-label', '画像を加工');
+  dialog.setAttribute('aria-label', tr('画像を加工'));
   const selectOther = () => {
     if (other && page === 'join') {
       const url = imageUrl('thumb', other.id, other.editedAt);
@@ -66,18 +67,18 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
     }
   };
   function controls() {
-    tabs.replaceChildren(choices<Page>([['cut', '中抜き'], ['turn', '回転・反転'], ['join', '画像を連結']], page, (p) => { page = p; }));
+    tabs.replaceChildren(choices<Page>([['cut', tr('中抜き')], ['turn', tr('回転・反転')], ['join', tr('画像を連結')]], page, (p) => { page = p; }));
     panel.replaceChildren();
     if (page === 'cut') {
-      const choicesAxis = choices([['rows', '縦を詰める'], ['columns', '横を詰める']], rows ? 'rows' : 'columns',
+      const choicesAxis = choices([['rows', tr('縦を詰める')], ['columns', tr('横を詰める')]], rows ? 'rows' : 'columns',
         (v) => { rows = v === 'rows'; initialRange(); preview = false; });
       choicesAxis.querySelectorAll('button').forEach((b, i) => { b.disabled = (i === 0 ? h : w) < 2; });
       panel.append(choicesAxis,
-        el('p', { textContent: 'ドラッグした帯を取り除き、前後をつなげます。帯の両端で範囲を調整できます。' }),
-        el('label', {}, rows ? '上から（px）' : '左から（px）', position),
-        el('label', {}, rows ? '省く高さ（px）' : '省く幅（px）', length),
-        el('button', { textContent: preview ? '範囲の調整に戻る' : '仕上がりを確認', onclick: () => { preview = !preview; controls(); } }),
-        el('button', { hidden: preview, textContent: zoom ? '全体表示' : '等倍で調整', onclick: () => {
+        el('p', { textContent: tr('ドラッグした帯を取り除き、前後をつなげます。帯の両端で範囲を調整できます。') }),
+        el('label', {}, rows ? tr('上から（px）') : tr('左から（px）'), position),
+        el('label', {}, rows ? tr('省く高さ（px）') : tr('省く幅（px）'), length),
+        el('button', { textContent: preview ? tr('範囲の調整に戻る') : tr('仕上がりを確認'), onclick: () => { preview = !preview; controls(); } }),
+        el('button', { hidden: preview, textContent: zoom ? tr('全体表示') : tr('等倍で調整'), onclick: () => {
           zoom = !zoom;
           controls();
           if (zoom) {
@@ -86,7 +87,7 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
           }
         } }));
     } else if (page === 'turn') {
-      const options: [Direction, string][] = [['right', '右に 90°'], ['left', '左に 90°'], ['flipX', '左右を反転'], ['flipY', '上下を反転']];
+      const options: [Direction, string][] = [['right', tr('右に 90°')], ['left', tr('左に 90°')], ['flipX', tr('左右を反転')], ['flipY', tr('上下を反転')]];
       panel.append(el('div', { className: 'directions' }, ...options.map(([key, textContent]) => {
         const b = el('button', { textContent, onclick: () => { direction = key; controls(); } });
         b.setAttribute('aria-pressed', String(direction === key));
@@ -96,7 +97,7 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
       const select = el('select', {}, ...others.map((s) => el('option', {
         value: String(s.id), textContent: s.name, selected: other?.id === s.id,
       })));
-      select.setAttribute('aria-label', '連結する画像');
+      select.setAttribute('aria-label', tr('連結する画像'));
       select.onchange = () => {
         other = others.find((s) => s.id === Number(select.value));
         selectOther();
@@ -108,16 +109,16 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
         gapInput.value = String(gap);
         render();
       };
-      panel.append(el('div', { className: 'group' }, '最近の画像から選択', select),
-        choices([['vertical', '上下に並べる'], ['horizontal', '左右に並べる']], vertical ? 'vertical' : 'horizontal', (v) => { vertical = v === 'vertical'; }),
-        el('button', { textContent: '順序を入れ替え', onclick: () => { reverse = !reverse; render(); } }),
-        el('label', {}, '間隔（px）', gapInput),
-        el('p', { textContent: '元の大きさで中央に揃え、間隔と余白は透明にします。' }));
+      panel.append(el('div', { className: 'group' }, tr('最近の画像から選択'), select),
+        choices([['vertical', tr('上下に並べる')], ['horizontal', tr('左右に並べる')]], vertical ? 'vertical' : 'horizontal', (v) => { vertical = v === 'vertical'; }),
+        el('button', { textContent: tr('順序を入れ替え'), onclick: () => { reverse = !reverse; render(); } }),
+        el('label', {}, tr('間隔（px）'), gapInput),
+        el('p', { textContent: tr('元の大きさで中央に揃え、間隔と余白は透明にします。') }));
       selectOther();
     } else {
-      panel.append(el('p', { textContent: '最近の履歴に、もう 1 枚の画像が必要です。' }));
+      panel.append(el('p', { textContent: tr('最近の履歴に、もう 1 枚の画像が必要です。') }));
     }
-    panel.append(el('p', { className: 'note', textContent: '注釈を含めた仕上がりを別の画像にします。元の画像と編集内容は残ります。' }));
+    panel.append(el('p', { className: 'note', textContent: tr('注釈を含めた仕上がりを別の画像にします。元の画像と編集内容は残ります。') }));
     render();
   }
 
@@ -142,7 +143,7 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
     selection.hidden = !choosing;
     canvas.hidden = choosing || missing;
     save.disabled = saving || missing || invalid || (page === 'join' && !other);
-    if (invalid) message.textContent = width && height ? '長辺 16,384 px、4,000 万画素まで' : '残す部分を指定してください';
+    if (invalid) message.textContent = width && height ? tr('長辺 16,384 px、4,000 万画素まで') : tr('残す部分を指定してください');
     size.value = `${width} × ${height} px`;
     const fit = (x: number, y: number) => Math.min(2, (stage.clientWidth - 36) / x, (stage.clientHeight - 36) / y);
     if (page === 'cut') {
@@ -248,7 +249,7 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
     } else if (page === 'cut') op = { kind: 'cut', rows, start, end };
     else op = { kind: direction };
     tabs.inert = panel.inert = stage.inert = cancel.disabled = save.disabled = saving = true;
-    save.textContent = '作成中…';
+    save.textContent = tr('作成中…');
     try {
       const id = await api.transform(input(shot), op);
       if (!dialog.open) return;
@@ -256,13 +257,13 @@ export function showTransform(shot: Shot, recent: Shot[], created: (id: number) 
       created(id);
     } catch (error) {
       tabs.inert = panel.inert = stage.inert = cancel.disabled = save.disabled = saving = false;
-      save.textContent = '新しい画像を作成';
+      save.textContent = tr('新しい画像を作成');
       message.textContent = String(error);
     }
   };
   source.onload = second.onload = render;
   source.onerror = second.onerror = () => {
-    if (dialog.open) message.textContent = 'プレビューを読み込めません';
+    if (dialog.open) message.textContent = tr('プレビューを読み込めません');
   };
   document.body.append(dialog);
   source.src = imageUrl('image', shot.id, shot.editedAt);
