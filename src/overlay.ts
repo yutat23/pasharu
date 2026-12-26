@@ -262,7 +262,8 @@ addEventListener('pointerdown', (e) => {
     quick: photo.quick && !inside && !recording && !scrolling && !e.shiftKey,
   };
   if (!inside) rect = null;
-  document.body.setPointerCapture(e.pointerId);
+  // 選択枠内でのダブルクリックは枠自身に届ける。
+  (inside && !drag.handle ? box : document.body).setPointerCapture(e.pointerId);
   // 選択は全モニターで 1 つだけにする
   void emit('selection-started', { session, index });
   render();
