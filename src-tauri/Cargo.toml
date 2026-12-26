@@ -1,6 +1,6 @@
 [package]
 name = "pasharu"
-version = "0.3.0"
+version = "0.3.1"
 description = "スクリーンショット・画面録画の撮影、編集、履歴管理"
 edition = "2021"
 rust-version = "1.93"
