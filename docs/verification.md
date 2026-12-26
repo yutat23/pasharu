@@ -39,7 +39,14 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --features webview-test
 | `PASHARU_TEST_OCR=1` | 日本語と英語を含む画像を認識し、日本語の行だけを塗りつぶす。通常の編集で保存した画像と、一時編集からコピーした画像の両方で画素を確認。Windows は該当言語の文字認識機能が必要 |
 | `PASHARU_TEST_KEYS=1` | Ctrl+Alt+Shift+F19 / F20 を一時的にグローバル登録し、入れ替え・解除を確認。割り当て済みの環境では省略 |
 | `PASHARU_TEST_TRANSFER=1` | 4K PNG のフィルター別に、アプリの画像配信から WebView のデコード完了までを比較 |
-| `PASHARU_TEST_RESIDENT=1` | 通常の統合テストの代わりに空の履歴を開く前・開いた後・解放した後の使用量を測定 |
+| `PASHARU_TEST_RESIDENT=1` | 通常の統合テストの代わりに空の履歴を開き、アプリアイコンの読み込みを確認。開く前・開いた後・解放した後の使用量を測定 |
+
+## アイコンを更新・確認する
+
+アプリ用の原画は [icon.svg](../src-tauri/icons/icon.svg)、常駐用は [tray.svg](../src-tauri/icons/tray.svg) です。変更したらルートで `pnpm icons` を実行し、生成された PNG・ICO・ICNS も一緒に更新します。
+
+- アプリ本体と空の履歴にはカラーのアイコンが表示されます。Mac のメニューバーと Windows の通知領域では、明るい背景と暗い背景の両方でモノクロの線だけが見えることを確認します。Windows はアプリとタスクバーの配色を別々にした場合も確認します。
+- 「コピーのみ」を含む撮影に成功すると、最後の撮影から約 0.65 秒間だけ片目を閉じます。キャンセルしたときやコピーに失敗したときはウィンクしません。
 
 ## ウィンドウの撮影と再撮影を確認する
 

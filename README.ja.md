@@ -1,4 +1,4 @@
-# pasharu
+# <img src="src-tauri/icons/128x128.png" width="48" height="48" align="middle" alt=""> pasharu
 
 [English](README.md) | [日本語](README.ja.md)
 
@@ -17,7 +17,7 @@ Mac と Windows で使えるスクリーンショット・画面録画アプリ�
 | Mac（macOS 13 以降、Apple シリコン・Intel 共通） | 名前が `_universal.dmg` で終わるファイル | 開いて pasharu を「アプリケーション」にドラッグ |
 | Windows（x64） | 名前が `_x64-setup.exe` で終わるファイル | ダブルクリックし、画面の案内に沿ってインストール |
 
-起動すると、Mac ではメニューバー、Windows ではタスクバーの通知領域にアイコンが表示されます。ここから撮影や録画を始められます。
+Mac のメニューバーや Windows の通知領域にあるモノクロの顔をクリックすると、撮影や録画を始められます。撮影に成功すると、顔が一瞬ウィンクします。
 
 **Mac で初めて撮影するとき**は、履歴画面の「設定を開く」から pasharu の画面収録を許可し、アプリを再起動してください。
 

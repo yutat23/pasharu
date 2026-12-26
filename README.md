@@ -1,4 +1,4 @@
-# pasharu
+# <img src="src-tauri/icons/128x128.png" width="48" height="48" align="middle" alt=""> pasharu
 
 [English](README.md) | [日本語](README.ja.md)
 
@@ -17,7 +17,7 @@ Open **Assets** on the [releases page](https://github.com/yutat23/pasharu/releas
 | Mac with Apple silicon or Intel, macOS 13 or later | `_universal.dmg` | Open the disk image and drag pasharu to Applications. |
 | Windows x64 | `_x64-setup.exe` | Run the installer and follow the prompts. |
 
-After you launch pasharu, look for its icon in the Mac menu bar or the Windows notification area. You can start a capture or recording from there.
+Look for the monochrome face in the Mac menu bar or the Windows notification area. Click it to start a capture or recording. The face winks when a capture succeeds.
 
 **On your first capture on Mac**, click **Open System Settings** in History, allow pasharu to record your screen, then quit and reopen pasharu.
 
