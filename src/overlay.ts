@@ -17,6 +17,7 @@ const swatch = find('i', loupe);
 const colorText = find('span', loupe);
 const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
+const copy = find<HTMLButtonElement>('#copy');
 const edit = find<HTMLButtonElement>('#edit');
 const ocr = find<HTMLButtonElement>('#ocr');
 const regionMode = find<HTMLButtonElement>('#region');
@@ -49,6 +50,7 @@ let drag: { from: Point; origin: Rect | null; handle: Handle | null; quick: bool
 let color = '';
 let session = 0;
 let picking = false;
+let windowOutput: PhotoOutput | null = null;
 let recording = false;
 let scrolling = false;
 let mac = false;
@@ -57,6 +59,10 @@ let photo = defaultPhoto;
 const shootLabel: Record<PhotoOutput, string> = {
   copyAndSave: '撮影', historyOnly: '履歴に保存', edit: '撮影して編集', copyOnly: 'コピーのみ',
 };
+const resultLabel: Record<PhotoOutput, string> = {
+  copyAndSave: 'コピーして履歴に保存', historyOnly: '履歴に保存', edit: '編集', copyOnly: 'コピー（履歴なし）',
+};
+const actions = [[copy, 'copyOnly'], [edit, 'edit'], [shoot, null]] as const;
 let rate: 15 | 30 = 30;
 let maxHeight: 720 | 1080 = 1080;
 let targets: [number, Region][] | null = null;
@@ -73,11 +79,31 @@ const normalized = (r: Rect): Region => ({
 });
 const sourceSize = () => recording && mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight };
 const videoSize = (r: Rect) => recordingSize(normalized(r), sourceSize(), maxHeight);
-
 const entireDisplay = () => rect?.width === innerWidth && rect.height === innerHeight;
+
+function photoHint(modifier: string) {
+  const output = windowOutput ?? photo.output;
+  const label = resultLabel[output];
+  if (picking) {
+    if (targets === null) return 'ウィンドウを確認中…';
+    if (!targets.length) return '対象がありません　Space で範囲選択';
+    const copy = output === 'copyOnly' ? '' : `　${modifier}＋クリックでコピーのみ`;
+    const edit = output === 'edit' ? '' : '　Shift＋クリックで編集';
+    return `クリックで${label}${copy}${edit}`;
+  }
+  if (isUsable(rect)) {
+    const copy = output === 'copyOnly' ? '' : `　${modifier}＋Enter でコピーのみ`;
+    return `Enter で${label}${copy}　Esc で中止`;
+  }
+  if (!photo.quick) return 'ドラッグで選択　Space でウィンドウ選択　Esc で中止';
+  const quick = output === 'copyOnly' ? '' : `　${modifier}＋ドラッグでコピーのみ`;
+  return `ドラッグで${label}${quick}　Shift で調整`;
+}
 
 function renderBar() {
   const still = !recording && !scrolling;
+  const modifier = mac ? '⌘' : 'Ctrl';
+  const copyKey = mac ? '⌘C' : 'Ctrl+C';
   const fullSelected = !picking && entireDisplay();
   regionMode.hidden = windowMode.hidden = !still;
   full.hidden = scrolling;
@@ -85,28 +111,36 @@ function renderBar() {
   windowMode.setAttribute('aria-pressed', String(picking));
   full.setAttribute('aria-pressed', String(fullSelected));
   full.title = 'この画面全体を選択（' + (mac ? '⌘A' : 'Ctrl+A') + '）';
-  shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
+  for (const [button, output] of actions) {
+    button.hidden = output !== null && (!still || photo.output === output);
+    button.disabled = picking ? !targets?.length : !isUsable(rect);
+    button.classList.toggle('primary', windowOutput === output);
+    if (picking) button.setAttribute('aria-pressed', String(windowOutput === output));
+    else button.removeAttribute('aria-pressed');
+  }
+  copy.dataset.key = copyKey;
+  const subject = picking ? '次にクリックしたウィンドウを' : '';
+  copy.title = `${subject}履歴に残さずコピー（${copyKey}）`;
+  edit.title = `${subject}コピーせずに編集（E）`;
+  ocr.disabled = !isUsable(rect);
   ocr.hidden = picking || recording || scrolling;
   scrollMode.hidden = picking || recording;
   scrollMode.textContent = scrolling ? '静止画' : 'スクロール';
   video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
   precise.hidden = picking;
-  edit.hidden = recording || scrolling || photo.output === 'edit';
   fps.hidden = cursor.hidden = audio.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
-  shoot.title = recording || scrolling ? 'Enter で開始' : 'Enter で確定 · ' + (mac ? '⌘C' : 'Ctrl+C') + ' でコピーのみ';
+  shoot.title = !still ? 'Enter で開始' : picking ? subject + resultLabel[photo.output]
+    : photo.output === 'copyOnly' ? copy.title : `${modifier}＋クリックでコピーのみ`;
   document.body.classList.toggle('photo', still);
   document.body.classList.toggle('video', recording);
   document.body.classList.toggle('scroll', scrolling);
   document.body.classList.toggle('windows', picking);
   bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
-  hint.textContent = picking
-    ? targets === null ? 'ウィンドウを確認中…' : targets.length ? 'クリックで撮影　Space で範囲選択' : '対象がありません　Space で範囲選択'
-    : isUsable(rect) ? 'Enter で撮影　E で編集　Esc で中止' : 'ドラッグで選択　Esc で中止';
-  if (!picking && !isUsable(rect) && photo.quick) hint.textContent = 'ドラッグで撮影　Shift で調整';
+  if (still) hint.textContent = photoHint(modifier);
   if (scrolling) hint.textContent = '固定の見出しを除いて、縦に動く範囲を選択';
   if (recording) {
     const start = isUsable(rect) ? '3 秒後に開始' : 'ドラッグで選択';
@@ -185,6 +219,7 @@ function highlight(p: Point) {
 async function setPicking(on: boolean) {
   if (drag || done) return;
   picking = on;
+  windowOutput = null;
   target = rect = null;
   loupe.hidden = true;
   render();
@@ -226,11 +261,11 @@ function copyModifier(e: MouseEvent | KeyboardEvent) {
 }
 
 function confirmSelection(e: MouseEvent | KeyboardEvent) {
-  void finish(copyModifier(e) ? 'copyOnly' : null);
+  void finish(copyModifier(e) ? 'copyOnly' : windowOutput);
 }
 
 async function finish(output: PhotoOutput | null = null) {
-  if (done || drag || !isUsable(rect) || shoot.disabled) return;
+  if (done || drag || !isUsable(rect) || shoot.disabled || (picking && target === null)) return;
   done = true;
   if (scrolling) await api.startScroll(session, index, normalized(rect));
   else if (recording) await api.startRecording(session, index, normalized(rect), {
@@ -296,10 +331,19 @@ addEventListener('pointerdown', (e) => {
   render();
 });
 
+function clearPointer() {
+  pointer = null;
+  loupe.hidden = true;
+  if (picking && target !== null) {
+    target = rect = null;
+    render();
+  }
+}
+
 addEventListener('pointermove', (e) => {
   if (done || modal?.open) return;
+  if (bar.contains(e.target as Element)) return clearPointer();
   const p = at(e);
-  if (picking && bar.contains(e.target as Element)) return;
   pointer = p;
   if (picking) return highlight(p);
   if (drag) {
@@ -310,7 +354,7 @@ addEventListener('pointermove', (e) => {
     else rect = move(drag.origin, dx, dy, bounds());
     render();
   }
-  if (bar.contains(e.target as Element) || e.target === size) loupe.hidden = true;
+  if (e.target === size) loupe.hidden = true;
   else renderLoupe(p);
 });
 
@@ -325,7 +369,7 @@ function endDrag(e: PointerEvent) {
 }
 addEventListener('pointerup', endDrag);
 addEventListener('pointercancel', endDrag);
-document.documentElement.addEventListener('pointerleave', () => (loupe.hidden = true));
+document.documentElement.addEventListener('pointerleave', clearPointer);
 box.addEventListener('dblclick', confirmSelection);
 addEventListener('click', (e) => {
   if (!picking || bar.contains(e.target as Node)) return;
@@ -386,9 +430,26 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
-shoot.addEventListener('click', confirmSelection);
+for (const [button, output] of actions) {
+  button.addEventListener('click', (e) => {
+    if (!picking) {
+      if (output) void finish(output);
+      else confirmSelection(e);
+      return;
+    }
+    // バーへ移動する間に別のウィンドウを通過するため、次にクリックした対象だけを撮る。
+    button.blur();
+    windowOutput = output;
+    render();
+    void emit('overlay-window-output', { session, index, output });
+  });
+}
+void listen<{ session: number; index: number; output: PhotoOutput | null }>('overlay-window-output', ({ payload }) => {
+  if (payload.session !== session || payload.index === index || done || !picking) return;
+  windowOutput = payload.output;
+  render();
+});
 for (const b of [precise, size]) b.onclick = () => { b.blur(); void specifySize(); };
-edit.addEventListener('click', () => void finish('edit'));
 ocr.addEventListener('click', extractText);
 regionMode.addEventListener('click', () => { regionMode.blur(); chooseMode('region'); });
 windowMode.addEventListener('click', () => { windowMode.blur(); chooseMode('window'); });
@@ -449,6 +510,7 @@ function reset() {
   rect = null;
   drag = null;
   picking = false;
+  windowOutput = null;
   targets = target = pointer = null;
   color = '';
   loupe.hidden = true;
