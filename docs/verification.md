@@ -21,10 +21,12 @@ macOS または Windows のデスクトップで実行します。テスト用�
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored --nocapture --skip screen_fixture
 cargo test --manifest-path src-tauri/Cargo.toml --locked --features webview-test --test webview
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features webview-test --test overlay
 ```
 
 - 1 行目は合成データで OS の文字認識と H.264 / AAC の圧縮・復号を検証します。可変間隔の録画を切り出し、中間部分を除き、塗りつぶしを重ね、時刻・寸法・色・サムネイルを照合します。音声には目印として固定値を入れ、合成、一時停止、停止直前の遅延、編集後の位置、無音のコピーから音声トラックがなくなることを確認します。GIF の再生時間と変換中止時の既存ファイルも確認します。
 - 2 行目は非表示の WKWebView / WebView2 に実際の画面を読み込みます。画像の編集、保存、中抜き、動画のシーク、静止画の取り出しと再編集、音声付き MP4 の切り出し、無音での中抜き、設定の保存、履歴の解放を確認します。ファイルのドロップは OS から届くイベントを合成します。通常の履歴、クリップボード、デスクトップ画面、マイク、PC の再生音は使いません。
+- 3 行目は非表示の撮影バーにテスト画像と仮のウィンドウを渡します。ボタンやキーで確定したときに送られる撮影範囲、ウィンドウの識別番号、保存方法を照合します。実際の画面取得やクリップボードへの書き込みは行いません。
 
 必要な項目だけ環境変数を設定し、2 行目を再実行できます。
 

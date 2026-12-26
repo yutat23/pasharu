@@ -18,6 +18,11 @@ name = "webview"
 required-features = ["webview-test"]
 harness = false
 
+[[test]]
+name = "overlay"
+required-features = ["webview-test"]
+harness = false
+
 [dependencies]
 arboard = "3.7.0"
 chrono = "0.4.46"
