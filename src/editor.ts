@@ -1302,7 +1302,8 @@ function removeSelected() {
 
 function copySelection() {
   copiedItems = selectedItems();
-  say(`${copiedItems.length} 個の注釈をコピーしました。別の画像にも貼り付けられます`);
+  const hint = draft ? 'この画面内で貼り付けられます' : '別の画像にも貼り付けられます';
+  say(`${copiedItems.length} 個の注釈をコピーしました。${hint}`);
 }
 
 function paste(items: m.Item[]) {
@@ -1749,8 +1750,11 @@ addEventListener('keydown', (e) => {
       setTool('select');
       selected = new Set(history.doc.items.filter(m.editable).map((i) => i.id));
       render();
-    } else if (key === 'c' && e.shiftKey && selected.size) copySelection();
-    else if (key === 'c') void copy();
+    } else if (key === 'c' && e.shiftKey) {
+      // 未選択のまま注釈のコピーを押しても、一時編集を確定して閉じない。
+      if (selected.size) copySelection();
+      else say('コピーする注釈を選択してください');
+    } else if (key === 'c') void copy();
     else if (key === 'p') pinButton.click();
     else if (key === 'l' && selected.size) lockSelection();
     else if (key === 't' && e.shiftKey) ocrButton.click();
