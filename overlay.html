@@ -13,12 +13,16 @@
     <div id="selection" hidden></div>
     <button id="size" class="chip" title="位置と大きさを指定（W）" hidden></button>
     <div id="loupe" hidden><canvas width="132" height="132"></canvas><div class="chip"><i></i><span></span></div></div>
-    <div id="bar">
+    <div id="bar" role="group" aria-label="撮影" aria-describedby="hint">
+      <div class="modes" role="group" aria-label="撮影対象">
+        <button id="region" title="範囲を選択">範囲</button>
+        <button id="window" title="ウィンドウを選択（Space）">ウィンドウ</button>
+        <button id="full">全画面</button>
+      </div>
       <button id="video" title="静止画と録画を切り替え（R）">録画</button>
       <button id="scroll" title="縦に長い画面を撮影（S）">スクロール</button>
-      <button id="window" title="ウィンドウ選択を切り替え（Space）">ウィンドウ</button>
-      <button id="full" hidden>全画面</button>
       <button id="precise" title="位置と大きさを指定（W）">数値指定</button>
+      <button id="ocr" title="画像を保存せずに文字を抽出（T）" disabled>文字を抽出</button>
       <button id="quality" title="録画サイズの上限を切り替え（小さな範囲は拡大しません）" hidden>最大 1080p</button>
       <button id="fps" title="録画のフレームレートを切り替え" hidden>30 fps</button>
       <select id="cursor" title="録画中のマウスポインター" aria-label="録画中のマウスポインター" hidden>
@@ -42,11 +46,10 @@
         <option value="1800">30 分で停止</option>
         <option value="3600">60 分で停止</option>
       </select>
-      <div class="actions">
-        <button id="shoot" class="primary" disabled>撮影</button>
-        <button id="edit" title="コピーせずに編集（E）" disabled>撮影して編集</button>
-        <button id="ocr" title="画像を保存せずに文字を抽出（T）" disabled>文字を抽出</button>
-        <button id="cancel">中止</button>
+      <div class="actions" role="group" aria-label="撮影操作">
+        <button id="edit" data-key="E" title="コピーせずに編集（E）" disabled>撮影して編集</button>
+        <button id="shoot" class="primary" data-key="Enter" disabled>撮影</button>
+        <button id="cancel" title="中止（Esc）">中止</button>
       </div>
       <span id="hint"></span>
     </div>

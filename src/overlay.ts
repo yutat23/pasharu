@@ -1,5 +1,6 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region } from './api';
+import { icon } from './dom';
 import { showOcr } from './ocr';
 import { HANDLES, between, isUsable, move, recordingSize, rescaleRect, resize, type Handle, type Point, type Rect } from './selection';
 
@@ -18,7 +19,8 @@ const bar = find('#bar');
 const shoot = find<HTMLButtonElement>('#shoot');
 const edit = find<HTMLButtonElement>('#edit');
 const ocr = find<HTMLButtonElement>('#ocr');
-const mode = find<HTMLButtonElement>('#window');
+const regionMode = find<HTMLButtonElement>('#region');
+const windowMode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
 const scrollMode = find<HTMLButtonElement>('#scroll');
 const fps = find<HTMLButtonElement>('#fps');
@@ -27,8 +29,12 @@ const limit = find<HTMLSelectElement>('#limit');
 const cursor = find<HTMLSelectElement>('#cursor');
 const audio = find<HTMLSelectElement>('#audio');
 const full = find<HTMLButtonElement>('#full');
-const hint = find('span', bar);
+const hint = find('#hint');
 const pen = lens.getContext('2d', { willReadFrequently: true })!;
+
+regionMode.prepend(icon('region'));
+windowMode.prepend(icon('window'));
+full.prepend(icon('screen'));
 
 box.append(
   ...HANDLES.map((h) => {
@@ -68,24 +74,33 @@ const normalized = (r: Rect): Region => ({
 const sourceSize = () => recording && mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight };
 const videoSize = (r: Rect) => recordingSize(normalized(r), sourceSize(), maxHeight);
 
+const entireDisplay = () => rect?.width === innerWidth && rect.height === innerHeight;
+
 function renderBar() {
+  const still = !recording && !scrolling;
+  const fullSelected = !picking && entireDisplay();
+  regionMode.hidden = windowMode.hidden = !still;
+  full.hidden = scrolling;
+  regionMode.setAttribute('aria-pressed', String(!picking && !fullSelected));
+  windowMode.setAttribute('aria-pressed', String(picking));
+  full.setAttribute('aria-pressed', String(fullSelected));
+  full.title = 'この画面全体を選択（' + (mac ? '⌘A' : 'Ctrl+A') + '）';
   shoot.disabled = edit.disabled = ocr.disabled = !isUsable(rect);
   ocr.hidden = picking || recording || scrolling;
   scrollMode.hidden = picking || recording;
   scrollMode.textContent = scrolling ? '静止画' : 'スクロール';
   video.hidden = scrolling;
   video.textContent = recording ? '静止画' : '録画';
-  mode.hidden = recording || scrolling;
   precise.hidden = picking;
   edit.hidden = recording || scrolling || photo.output === 'edit';
-  fps.hidden = full.hidden = cursor.hidden = audio.hidden = quality.hidden = limit.hidden = !recording;
+  fps.hidden = cursor.hidden = audio.hidden = quality.hidden = limit.hidden = !recording;
   quality.textContent = `最大 ${maxHeight}p`;
   fps.textContent = `${rate} fps`;
   shoot.textContent = recording ? '録画を開始' : scrolling ? 'スクロール撮影を開始' : shootLabel[photo.output];
   shoot.title = recording || scrolling ? 'Enter で開始' : 'Enter で確定 · ' + (mac ? '⌘C' : 'Ctrl+C') + ' でコピーのみ';
+  document.body.classList.toggle('photo', still);
   document.body.classList.toggle('video', recording);
   document.body.classList.toggle('scroll', scrolling);
-  mode.setAttribute('aria-pressed', String(picking));
   document.body.classList.toggle('windows', picking);
   bar.classList.toggle('above', !picking && !!rect && rect.y + rect.height > innerHeight - 110 && rect.y > 110);
   hint.textContent = picking
@@ -184,9 +199,10 @@ async function setPicking(on: boolean) {
   if (picking && pointer) highlight(pointer);
 }
 
-function toggleMode() {
+function chooseMode(mode: 'region' | 'window') {
   if (drag || done || recording || scrolling) return;
-  void emit('overlay-mode', { session, picking: !picking });
+  const current = picking ? 'window' : entireDisplay() ? 'screen' : 'region';
+  if (mode !== current) void emit('overlay-mode', { session, picking: mode === 'window' });
 }
 
 function toggleSpecial(kind: 'record' | 'scroll') {
@@ -196,7 +212,9 @@ function toggleSpecial(kind: 'record' | 'scroll') {
 }
 
 function selectDisplay() {
-  if (drag || done || picking) return;
+  if (drag || done) return;
+  if (picking) void setPicking(false);
+  loupe.hidden = true;
   rect = { x: 0, y: 0, width: innerWidth, height: innerHeight };
   void emit('selection-started', { session, index });
   render();
@@ -327,8 +345,8 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) toggleSpecial('scroll');
   }
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') selectDisplay();
-  else if (e.key === ' ' && !recording && !scrolling) {
-    if (!e.repeat) toggleMode();
+  else if (e.key === ' ' && !recording && !scrolling && !(document.activeElement instanceof HTMLButtonElement)) {
+    if (!e.repeat) chooseMode(picking ? 'region' : 'window');
   }
   else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void finish();
   else if (!recording && !scrolling && e.key.toLowerCase() === 'e') void finish('edit');
@@ -357,7 +375,8 @@ shoot.addEventListener('click', () => void finish());
 for (const b of [precise, size]) b.onclick = () => { b.blur(); void specifySize(); };
 edit.addEventListener('click', () => void finish('edit'));
 ocr.addEventListener('click', extractText);
-mode.addEventListener('click', () => { mode.blur(); toggleMode(); });
+regionMode.addEventListener('click', () => { regionMode.blur(); chooseMode('region'); });
+windowMode.addEventListener('click', () => { windowMode.blur(); chooseMode('window'); });
 video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); });
 scrollMode.addEventListener('click', () => { scrollMode.blur(); toggleSpecial('scroll'); });
 full.addEventListener('click', () => { full.blur(); selectDisplay(); });
@@ -406,9 +425,7 @@ void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload })
 void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
   if (payload.session !== session || payload.index === index) return;
   modal?.close();
-  rect = null;
-  loupe.hidden = true;
-  render();
+  void setPicking(false);
 });
 
 function reset() {
