@@ -150,7 +150,7 @@ impl Session {
         let Ok(mut strip) = self.strip.try_lock() else {
             return;
         };
-        if !current(app).is_some_and(|s| s.id == self.id) {
+        if current(app).is_none_or(|s| s.id != self.id) {
             return;
         }
         let mut message = String::new();

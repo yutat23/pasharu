@@ -296,7 +296,7 @@ fn start_region(app: &AppHandle, mode: Action, from_library: bool) -> Result<()>
             _ => return Ok(()),
         }
         for (i, d) in places.into_iter().enumerate() {
-            if !lock(&state.session).as_ref().is_some_and(|s| s.info.id == id) {
+            if lock(&state.session).as_ref().is_none_or(|s| s.info.id != id) {
                 break;
             }
             windows::open_overlay(app, info, i, (d.x, d.y, d.width, d.height))?;

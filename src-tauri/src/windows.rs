@@ -349,7 +349,7 @@ pub fn open_preview(app: &AppHandle) -> Result<()> {
 pub fn show_preview(window: &WebviewWindow, id: i64) -> Result<()> {
     let state = window.state::<AppState>();
     let _guard = lock(&state.preview_ui);
-    if window.label() != PREVIEW || !lock(&state.preview).as_ref().is_some_and(|p| p.shot.id == id) {
+    if window.label() != PREVIEW || lock(&state.preview).as_ref().is_none_or(|p| p.shot.id != id) {
         return Ok(());
     }
     let monitor = window
