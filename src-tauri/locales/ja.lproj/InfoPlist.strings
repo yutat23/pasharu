@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "録画でマイクを選んだときに、声や周囲の音を映像と一緒に保存します。";
+"NSAudioCaptureUsageDescription" = "録画でPCの音を選んだときに、Macで再生中の音を映像と一緒に保存します。";

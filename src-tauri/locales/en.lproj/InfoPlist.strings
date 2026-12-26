@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "When you select the microphone, pasharu records your voice and nearby sounds along with the screen.";
+"NSAudioCaptureUsageDescription" = "When you select system audio, pasharu records the sound playing on your Mac along with the screen.";
