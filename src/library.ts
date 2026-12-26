@@ -346,7 +346,7 @@ function renderDetail() {
   );
   const removal = shot.trashed
     ? [
-        el('button', { textContent: tr('元に戻す'), onclick: () => run(() => api.setTrashed([id], false)) }),
+        el('button', { textContent: tr('復元'), onclick: () => run(() => api.setTrashed([id], false)) }),
         confirmButton(tr('完全に削除'), tr('もう一度押すと削除します'), () => run(() => api.deleteForever(id), tr('削除しました'))),
       ]
     : [el('button', { textContent: tr('ごみ箱に入れる'), onclick: () => trash([id]) })];
@@ -408,7 +408,7 @@ function renderMultiple(list: Shot[]) {
       ...(list.length === videos ? [] : [el('label', {}, jpeg, tr('画像を JPEG で保存'))]),
       el('small', { textContent: tr('表示順に連番を付けます。同名のファイルは上書きしません。') }),
       el('hr'),
-      ...(view === 'trash' ? [button(tr('元に戻す'), 'undo', restore)] : [
+      ...(view === 'trash' ? [button(tr('復元'), 'undo', restore)] : [
         button(allFavorite ? tr('お気に入りから外す') : tr('お気に入りに追加'), 'favorite', toggle),
         button(tr('ごみ箱に入れる'), 'trash', () => trash(ids)),
       ]),

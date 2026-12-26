@@ -65,7 +65,12 @@ export function gallery(grid: HTMLElement, card: (shot: Shot) => HTMLButtonEleme
 
   function place(scroll: number, seek: boolean, next = timeline(groups, surface.clientWidth)) {
     const focus = grid.contains(document.activeElement);
-    previous = new Map(Array.from(surface.querySelectorAll<HTMLButtonElement>('.card'), (b) => [Number(b.dataset.id), b]));
+    // 選択ボタンの説明や「編集済み」の表示もカードが保持している。
+    const lang = document.documentElement.lang;
+    previous = surface.lang === lang
+      ? new Map(Array.from(surface.querySelectorAll<HTMLButtonElement>('.card'), (b) => [Number(b.dataset.id), b]))
+      : new Map();
+    surface.lang = lang;
     width = surface.clientWidth;
     height = grid.clientHeight;
     layout = next;

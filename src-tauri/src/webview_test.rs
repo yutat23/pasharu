@@ -453,12 +453,15 @@ fn check_photo(handle: &tauri::AppHandle, wait: &mpsc::Receiver<String>) -> Resu
           const ipc = window.__TAURI_INTERNALS__;
           const language = await ipc.invoke('ui_language');
           const start = performance.now();
-          while (document.documentElement.lang !== language ||
-              document.querySelector('#preferences')?.textContent !== (language === 'en' ? 'Settings' : '設定')) {
-            if (performance.now() - start > 5000) break;
+          const settings = language === 'en' ? 'Settings' : '設定';
+          const selection = language === 'en' ? 'Add to or remove from selection' : '選択に追加・選択を解除';
+          const ready = () => document.documentElement.lang === language &&
+            document.querySelector('#preferences')?.textContent === settings &&
+            document.querySelector('.card i')?.title === selection;
+          while (!ready() && performance.now() - start < 5000) {
             await new Promise(resolve => setTimeout(resolve, 50));
           }
-          await ipc.invoke('plugin:event|emit', {event: 'edit-test', payload: document.querySelector('#preferences')?.textContent});
+          await ipc.invoke('plugin:event|emit', {event: 'edit-test', payload: ready() ? settings : 'timeout'});
         })();
         "#,
     )?;

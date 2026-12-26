@@ -489,6 +489,7 @@ export const english = {
   'まとめて保存': 'Save selected',
   'お気に入りから外しました': 'Removed from Favorites',
   'お気に入りに追加しました': 'Added to Favorites',
+  '復元': 'Restore',
   '元に戻しました': 'Restored',
   '{0} 件を選択中': '{0} selected',
   '画像 {0} 枚': 'Images · {0}',
