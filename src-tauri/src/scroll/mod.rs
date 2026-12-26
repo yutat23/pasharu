@@ -189,6 +189,7 @@ impl Session {
                 match state.store.insert(strip.image(), &name, now.timestamp_millis()) {
                     Ok(shot) => {
                         close(app, self.id);
+                        crate::tray::wink(app);
                         *lock(&state.editing) = Some(shot.id);
                         let _ = app.emit("shots-changed", ());
                         if let Err(e) = windows::show_editor(app) {

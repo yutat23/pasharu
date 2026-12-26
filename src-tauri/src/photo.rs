@@ -78,8 +78,17 @@ enum Delivery {
 }
 
 pub fn finish(app: &AppHandle, image: RgbaImage, prefs: Preferences) -> Result<()> {
-    let state = app.state::<AppState>();
-    let result = prefs.deliver(&state.store, &image, copy_image)?;
+    let result = prefs.deliver(&app.state::<AppState>().store, &image, copy_image)?;
+    // 履歴には保存できても、指定したコピーに失敗したときは成功の合図を出さない。
+    let copy_failed = matches!(&result, Delivery::Show(preview) if preview.copied == Some(false));
+    present(app, image, result)?;
+    if !copy_failed {
+        crate::tray::wink(app);
+    }
+    Ok(())
+}
+
+fn present(app: &AppHandle, image: RgbaImage, result: Delivery) -> Result<()> {
     if matches!(result, Delivery::Draft) {
         return windows::show_draft(app, image);
     }
@@ -88,6 +97,7 @@ pub fn finish(app: &AppHandle, image: RgbaImage, prefs: Preferences) -> Result<(
         return Ok(());
     }
     app.emit("shots-changed", ())?;
+    let state = app.state::<AppState>();
     match result {
         Delivery::Edit(id) => {
             *lock(&state.editing) = Some(id);

@@ -354,6 +354,9 @@ pub fn start(
                         return crate::quit(app);
                     }
                     if let Some(video) = saved {
+                        if video.interruption.is_none() {
+                            crate::tray::wink(app);
+                        }
                         if let Err(e) = windows::show_recording(app, video.id) {
                             crate::report(app, &e);
                         }

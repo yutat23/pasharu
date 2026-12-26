@@ -1,10 +1,13 @@
-//! 常駐アイコン。タスクバーやメニューバーの明暗に合わせて色を変える。
+//! 常駐アイコン。撮影が成功したときだけ片目を閉じる。
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use tauri::{image::Image, tray::TrayIconBuilder, AppHandle, Wry};
+use tauri::{image::Image, tray::TrayIconBuilder, AppHandle, Manager, Wry};
 
-use crate::Result;
+use crate::{lock, Result};
 
 pub const ID: &str = "main";
+const WINK: Duration = Duration::from_millis(650);
 const OPEN: Image<'static> = tauri::include_image!("icons/tray.png");
 const CLOSED: Image<'static> = tauri::include_image!("icons/tray-wink.png");
 
@@ -43,11 +46,33 @@ fn windows_icon(mask: &Image<'_>, size: u32, light_taskbar: bool) -> Image<'stat
     Image::new_owned(scaled.into_raw(), size, size)
 }
 
+#[derive(Default)]
+struct WinkUntil(Mutex<Option<Instant>>);
+
+impl WinkUntil {
+    fn start(&self) -> Instant {
+        let mut until = lock(&self.0);
+        let end = Instant::now() + WINK;
+        *until = Some(end);
+        end
+    }
+
+    fn active(&self) -> bool {
+        lock(&self.0).is_some_and(|end| end > Instant::now())
+    }
+
+    fn finish(&self, end: Instant) -> bool {
+        // 連続撮影で後から始まったウィンクを打ち切らない。
+        lock(&self.0).take_if(|t| *t == end).is_some()
+    }
+}
+
 pub fn install(app: &AppHandle, builder: TrayIconBuilder<Wry>) -> Result<()> {
     let tray = builder
         .icon(icon(false))
         .icon_as_template(true)
         .build(app)?;
+    app.manage(WinkUntil::default());
     #[cfg(windows)]
     windows::observe(&tray);
     #[cfg(not(windows))]
@@ -55,15 +80,31 @@ pub fn install(app: &AppHandle, builder: TrayIconBuilder<Wry>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
+// タイマーと配色変更の通知が前後しても、実際に描画する時点の表情と色を使う。
 fn redraw(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.tray_by_id(ID) else {
             return;
         };
-        if let Err(e) = tray.set_icon_with_as_template(Some(icon(false)), true) {
+        let wink = handle.state::<WinkUntil>().active();
+        if let Err(e) = tray.set_icon_with_as_template(Some(icon(wink)), true) {
             eprintln!("pasharu: 常駐アイコンを更新できませんでした: {e}");
+        }
+    });
+}
+
+pub fn wink(app: &AppHandle) {
+    let Some(until) = app.try_state::<WinkUntil>() else {
+        return;
+    };
+    let end = until.start();
+    redraw(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep_until(end.into()).await;
+        if app.state::<WinkUntil>().finish(end) {
+            redraw(&app);
         }
     });
 }
@@ -122,5 +163,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn 連続撮影では古いタイマーで両目に戻さない() {
+        let until = WinkUntil::default();
+        assert!(!until.active());
+        let end = until.start();
+        assert!(!until.finish(end - Duration::from_millis(20)));
+        assert!(until.active());
+        assert!(until.finish(end));
+        assert!(!until.active());
     }
 }
