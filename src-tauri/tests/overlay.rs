@@ -42,6 +42,16 @@ fn check(window: WebviewWindow, calls: mpsc::Receiver<(String, Value)>) -> Resul
             point('pointerdown', keys);
             point('click', keys);
         }
+        async function waitFor(ready) {
+            const start = performance.now();
+            while (!ready()) {
+                if (performance.now() - start > 5000) throw Error('待機時間超過 ' + ready);
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        }
+        function checkAsync(test) {
+            test().catch(error => window.__TAURI_INTERNALS__.invoke('test_error', {message:String(error)}));
+        }
         function run(test) {
             try {
                 if (document.body.classList.contains('windows') && button('shoot').disabled)
@@ -83,7 +93,12 @@ fn check(window: WebviewWindow, calls: mpsc::Receiver<(String, Value)>) -> Resul
     capture("region", "drag(); key('E', {shiftKey:true})", draft, "region")?;
     capture("region", "click('full'); click('edit-copy')", draft, "screen")?;
     capture("window", "click('edit-copy'); pick()", draft, "window")?;
-    capture("window", "point('pointermove'); key('E', {shiftKey:true})", draft, "window")?;
+    capture(
+        "window",
+        "point('pointermove'); key('E', {shiftKey:true})",
+        draft,
+        "window",
+    )?;
     capture("region", "drag(); click('copy')", copy, "region")?;
     capture("region", "drag(); key('Enter', mod)", copy, "region")?;
     capture(
@@ -113,6 +128,92 @@ fn check(window: WebviewWindow, calls: mpsc::Receiver<(String, Value)>) -> Resul
         "screen",
     )?;
     println!("WebView: 撮影バーの対象選択、コピーのみ、編集、通常の確定 {session} 件に成功");
+    let mut begin = |mode: &str, script: &str| -> Result<u64> {
+        session += 1;
+        window.emit(
+            "overlay-begin",
+            json!({
+                "id":session, "mode":mode, "mac":cfg!(target_os = "macos"),
+                "photo":{"output":"historyOnly", "quick":false, "preview":true}
+            }),
+        )?;
+        next("overlay_ready")?;
+        window.eval(format!("checkAsync(async () => {{ {script} }})"))?;
+        Ok(session)
+    };
+    let pick_window = r#"
+        await waitFor(() => document.body.classList.contains('windows') && document.body.classList.contains('video'));
+        await waitFor(() => { point('pointermove'); return !button('size').hidden; });
+        if (!button('shoot').disabled) throw Error('対象の確定前に録画できます');
+        pick();
+        point('pointermove', {}, 0.9);
+        if (!button('size').textContent.includes('806 × 480')) throw Error(button('size').textContent);
+        const audio = button('audio');
+        audio.value = 'system';
+        audio.dispatchEvent(new Event('change'));
+        click('shoot');
+    "#;
+    for (mode, switch) in [
+        ("record", "click('window')"),
+        ("window", "click('video')"),
+        ("record", "key(' ')"),
+    ] {
+        let id = begin(mode, &format!("{switch}; {pick_window}"))?;
+        let args = next("start_recording")?;
+        assert_eq!(args["session"], id);
+        assert_eq!(args["target"], 17);
+        assert_eq!(args["options"]["audio"], "system");
+        assert_eq!(
+            args["region"],
+            json!({"x":0.25,"y":0.25,"width":0.5,"height":0.5})
+        );
+    }
+    for (script, width) in [
+        ("drag(); key('Enter')", 0.5),
+        ("click('full'); click('shoot')", 1.0),
+    ] {
+        let id = begin("record", script)?;
+        let args = next("start_recording")?;
+        assert_eq!(args["session"], id);
+        assert!(args["target"].is_null());
+        assert_eq!(args["options"]["audio"], "none");
+        assert_eq!(args["region"]["width"].as_f64(), Some(width));
+    }
+    for action in ["key('q')", "click('qr')"] {
+        let id = begin(
+            "region",
+            &format!(
+                "drag(); {action}; {}",
+                r#"
+            // 非表示の WebView2 では、前のダイアログの close イベントがまだ届かない場合がある。
+            await waitFor(() => document.querySelector('dialog.qr[open] select')?.options.length === 2);
+            const dialog = document.querySelector('dialog.qr[open]');
+            const select = dialog.querySelector('select');
+            select.selectedIndex = 1;
+            select.dispatchEvent(new Event('change'));
+            if (dialog.querySelector('img, a') || dialog.querySelector('textarea').value !== '<img src=x>日本語')
+                throw Error('コードの内容が不正です');
+            const copy = dialog.querySelector('button.primary');
+            if (copy.disabled) throw Error('QR のコピーが無効です');
+            copy.click();
+        "#
+            ),
+        )?;
+        let args = next("read_qr")?;
+        assert_eq!(
+            args["source"],
+            json!({
+                "kind":"region","session":id,"index":0,"region":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}
+            })
+        );
+        let copied = next("copy_text").map_err(|e| format!("{action}: {e}"))?;
+        assert_eq!(copied["value"], "<img src=x>日本語");
+        let end = next("cancel_region").map_err(|e| format!("{action}: {e}"))?;
+        assert_eq!(end["session"], id);
+    }
+    let id = begin("scroll", "drag(); click('shoot')")?;
+    assert_eq!(next("start_scroll")?["session"], id);
+    println!("WebView: ウィンドウ・範囲・全画面の録画、QR の選択とコピー、スクロール開始に成功");
     Ok(())
 }
 
@@ -128,7 +229,7 @@ fn main() -> Result<()> {
             tauri::http::Response::builder()
                 .header("Content-Type", "image/png")
                 .header("Access-Control-Allow-Origin", "*")
-                .body(include_bytes!("../icons/128x128.png").to_vec())
+                .body(include_bytes!("../icons/icon.png").to_vec())
                 .unwrap()
         })
         .invoke_handler(move |invoke| {
@@ -139,13 +240,19 @@ fn main() -> Result<()> {
             } else if cmd == "window_targets" {
                 invoke
                     .resolver
-                    .resolve(json!([[17, {"x":0.25,"y":0.25,"width":0.5,"height":0.5}]]));
+                    .resolve(json!([[17, {"x":0.25,"y":0.25,"width":0.5,"height":0.5}, [807,481]]]));
             } else {
                 let InvokeBody::Json(args) = invoke.message.payload() else {
                     return false;
                 };
                 let _ = sent.send((cmd.to_owned(), args.clone()));
-                invoke.resolver.resolve(());
+                if cmd == "read_qr" {
+                    invoke
+                        .resolver
+                        .resolve(["https://example.org/", "<img src=x>日本語"]);
+                } else {
+                    invoke.resolver.resolve(());
+                }
             }
             true
         })

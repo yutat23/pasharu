@@ -1,14 +1,15 @@
 # Windows PowerShell 5.1 / PowerShell 7
-param([switch]$Scroll, [switch]$Panel, [switch]$Release)
+param([switch]$Scroll, [switch]$Panel, [switch]$Window, [switch]$AutoScroll, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $manifest = Join-Path $PSScriptRoot '..\..\src-tauri\Cargo.toml'
-if ($Panel -and $Scroll) { throw 'Select one test at a time.' }
+if (@($Panel, $Scroll, $Window, $AutoScroll | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select one test at a time.' }
+$webview = $Panel -or $AutoScroll
 $target = @('--lib')
-if ($Panel) { $target = @('--features', 'webview-test', '--test', 'webview') }
+if ($webview) { $target = @('--features', 'webview-test', '--test', 'webview') }
 if ($Release) { $target += '--release' }
 # Capture the exact artifact before showing the pattern. A second Cargo invocation
 # can spend the lifetime of the window waiting on a build lock or rebuilding.
-$name = if ($Panel) { 'webview' } else { 'pasharu_lib' }
+$name = if ($webview) { 'webview' } else { 'pasharu_lib' }
 $executables = @(& cargo test @target --locked --manifest-path $manifest --no-run --message-format=json-render-diagnostics |
     Where-Object { $_ -match '"executable":"[^"]+' } |
     ForEach-Object { ConvertFrom-Json -InputObject $_ } |
@@ -22,6 +23,8 @@ $executable = $executables[0]
 
 $ProgressPreference = 'SilentlyContinue'
 if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) { throw 'Unlock the test desktop first.' }
+# Windows PowerShell 5.1 keeps Add-Type classes for the life of the shell.
+if (-not ('PasharuPattern' -as [type])) {
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
 using System;
 using System.Threading;
@@ -30,6 +33,10 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 public sealed class PasharuPattern : Form {
     public static bool ScrollTest;
+    public static bool WindowTest;
+    public static bool AutoTest;
+    int offset;
+    Form cover;
     Bitmap rows;
     static PasharuPattern pattern;
     static ManualResetEvent ready = new ManualResetEvent(false);
@@ -42,12 +49,26 @@ public sealed class PasharuPattern : Form {
     protected override bool ShowWithoutActivation { get { return true; } }
     public PasharuPattern() {
         Text = ScrollTest ? "Pasharu Scroll Fixture" : "Pasharu Recording Fixture";
+        if (WindowTest) Text = "Pasharu Window Fixture";
+        if (AutoTest) Text = "Pasharu Auto Scroll Fixture";
         TopMost = true;
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(80, 100, 560, 360);
+        // Keep the wheel target away from the terminal that launches the test.
+        if (AutoTest) {
+            var work = Screen.PrimaryScreen.WorkingArea;
+            Left = Math.Max(work.Left, work.Right - Width - 60);
+        }
+        if (WindowTest) {
+            cover = new Form { TopMost = true, FormBorderStyle = FormBorderStyle.None,
+                BackColor = Color.Magenta, StartPosition = FormStartPosition.Manual,
+                Bounds = new Rectangle(95, 110, 350, 110) };
+            Shown += delegate { cover.Show(this); };
+            timer.Tick += delegate { if (count % 5 == 0) Left = 80 + (count * 5) % 231; };
+        }
         if (ScrollTest) {
             rows = new Bitmap(560, 360 + 48 * 40);
             for (int y = 0; y < rows.Height; y++)
@@ -56,8 +77,23 @@ public sealed class PasharuPattern : Form {
                                                     (x^y) & 255, (y>>2) & 255));
         }
         timer.Interval = ScrollTest ? 450 : 30;
-        timer.Tick += delegate { count++; if (count > (ScrollTest ? 40 : 900)) Close(); else Invalidate(); };
+        // WebView2 can take longer to start on a busy test machine. AutoTest only moves on wheel input.
+        timer.Tick += delegate { count++; if (count > (AutoTest ? 160 : ScrollTest ? 40 : 900)) Close(); else Invalidate(); };
         timer.Start();
+    }
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        if (!AutoTest || e.Delta >= 0) return;
+        offset = Math.Min(301, offset + 72);
+        Invalidate();
+    }
+    // The second window recording signals the fixture after its first frame and again at 1 s.
+    protected override void WndProc(ref Message message) {
+        if (WindowTest && message.Msg == 0x8000 + 42) {
+            if (message.WParam == IntPtr.Zero) ClientSize = new Size(480, 480);
+            else WindowState = FormWindowState.Minimized;
+            return;
+        }
+        base.WndProc(ref message);
     }
     void SignalAfterPaint() {
         if (signalled) return;
@@ -68,7 +104,7 @@ public sealed class PasharuPattern : Form {
     }
     protected override void OnPaint(PaintEventArgs e) {
         if (ScrollTest) {
-            e.Graphics.DrawImageUnscaled(rows, 0, -48 * count);
+            e.Graphics.DrawImageUnscaled(rows, 0, AutoTest ? -offset : -48 * count);
             if (count >= 1) SignalAfterPaint();
             return;
         }
@@ -80,6 +116,7 @@ public sealed class PasharuPattern : Form {
         if (count >= 4) SignalAfterPaint();
     }
     public static void StartPattern() {
+        ready.Reset();
         thread = new Thread((ThreadStart)delegate {
             SetThreadDpiAwarenessContext(new IntPtr(-4));
             pattern = new PasharuPattern();
@@ -96,16 +133,20 @@ public sealed class PasharuPattern : Form {
     }
 }
 '@
+}
 
 $previous = $env:PASHARU_TEST_PATTERN_PID
 $previousPanel = $env:PASHARU_TEST_PANEL
 try {
-    [PasharuPattern]::ScrollTest = $Scroll.IsPresent
+    [PasharuPattern]::ScrollTest = $Scroll -or $AutoScroll
+    [PasharuPattern]::AutoTest = $AutoScroll.IsPresent
+    [PasharuPattern]::WindowTest = $Window.IsPresent
     [PasharuPattern]::StartPattern()
     $env:PASHARU_TEST_PATTERN_PID = [string]$PID
     $test = if ($Scroll) { 'scroll::strip::tests::screen_fixture' } else { 'recording::worker::tests::screen_fixture' }
-    if ($Panel) {
-        $env:PASHARU_TEST_PANEL = '1'
+    if ($Window) { $test = 'recording::worker::tests::window_screen_fixture' }
+    if ($webview) {
+        $env:PASHARU_TEST_PANEL = if ($AutoScroll) { 'auto' } else { '1' }
         & $executable
     } else {
         & $executable $test --exact --ignored --nocapture
