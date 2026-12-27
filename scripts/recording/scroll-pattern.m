@@ -39,6 +39,14 @@ int main(void) {
         [scroll.contentView scrollToPoint:NSZeroPoint];
         [scroll reflectScrolledClipView:scroll.contentView];
         [window orderFrontRegardless];
+        // 前面にあってもクリックを透過するウィンドウにはスクロールを送らない。
+        NSWindow *cover = [[NSWindow alloc] initWithContentRect:window.frame
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        cover.opaque = NO;
+        cover.backgroundColor = NSColor.clearColor;
+        cover.hasShadow = NO;
+        cover.ignoresMouseEvents = YES;
+        [window addChildWindow:cover ordered:NSWindowAbove];
         [NSTimer scheduledTimerWithTimeInterval:30 repeats:NO block:^(NSTimer *__unused timer) { [app terminate:nil]; }];
         [app run];
     }
