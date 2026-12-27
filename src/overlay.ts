@@ -1,6 +1,6 @@
 import { followLanguage, tr, type Message } from './i18n.ts';
 import { emit, listen } from '@tauri-apps/api/event';
-import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region } from './api';
+import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region, type WindowTarget } from './api';
 import { icon } from './dom';
 import { showOcr } from './ocr';
 import { showQr } from './qr';
@@ -71,8 +71,9 @@ const resultLabel: Record<PhotoOutput, Message> = {
 const actions = [[copy, 'copyOnly'], [editCopy, 'editCopy'], [edit, 'edit'], [shoot, null]] as const;
 let rate: 15 | 30 = 30;
 let maxHeight: 720 | 1080 = 1080;
-let targets: [number, Region][] | null = null;
+let targets: WindowTarget[] | null = null;
 let target: number | null = null;
+let locked = false;
 let pointer: Point | null = null;
 let modal: HTMLDialogElement | undefined;
 /** 撮影か中止を伝えたあと、または待機中 */
@@ -84,7 +85,12 @@ const normalized = (r: Rect): Region => ({
   x: r.x / innerWidth, y: r.y / innerHeight, width: r.width / innerWidth, height: r.height / innerHeight,
 });
 const sourceSize = () => recording && mac ? bounds() : { x: shot.naturalWidth, y: shot.naturalHeight };
-const videoSize = (r: Rect) => recordingSize(normalized(r), sourceSize(), maxHeight);
+function videoSize(r: Rect) {
+  const size = picking && targets?.find(([n]) => n === target)?.[2];
+  return size
+    ? recordingSize({ x: 0, y: 0, width: 1, height: 1 }, { x: size[0], y: size[1] }, maxHeight)
+    : recordingSize(normalized(r), sourceSize(), maxHeight);
+}
 const entireDisplay = () => rect?.width === innerWidth && rect.height === innerHeight;
 
 function photoHint(modifier: string) {
@@ -111,7 +117,7 @@ function renderBar() {
   const modifier = mac ? '⌘' : 'Ctrl';
   const copyKey = mac ? '⌘C' : 'Ctrl+C';
   const fullSelected = !picking && entireDisplay();
-  regionMode.hidden = windowMode.hidden = !still;
+  regionMode.hidden = windowMode.hidden = scrolling;
   full.hidden = scrolling;
   regionMode.setAttribute('aria-pressed', String(!picking && !fullSelected));
   windowMode.setAttribute('aria-pressed', String(picking));
@@ -119,9 +125,9 @@ function renderBar() {
   full.title = tr('この画面全体を選択（{0}）', mac ? '⌘A' : 'Ctrl+A');
   for (const [button, output] of actions) {
     button.hidden = output !== null && (!still || photo.output === output);
-    button.disabled = picking ? !targets?.length : !isUsable(rect);
+    button.disabled = picking ? !targets?.length || (recording && !locked) : !isUsable(rect);
     button.classList.toggle('primary', windowOutput === output);
-    if (picking) button.setAttribute('aria-pressed', String(windowOutput === output));
+    if (picking && still) button.setAttribute('aria-pressed', String(windowOutput === output));
     else button.removeAttribute('aria-pressed');
   }
   copy.dataset.key = copyKey;
@@ -151,7 +157,10 @@ function renderBar() {
   if (still) hint.textContent = photoHint(modifier);
   if (scrolling) hint.textContent = tr('固定の見出しを除いて、縦に動く範囲を選択');
   if (recording) {
-    const start = isUsable(rect) ? tr('3 秒後に開始') : tr('ドラッグで選択');
+    const start = picking
+      ? targets === null ? tr('ウィンドウを確認中…') : !targets.length ? tr('対象がありません　Space で範囲選択')
+        : locked ? tr('このウィンドウだけを録画　開始は 3 秒後') : tr('録画するウィンドウをクリック')
+      : isUsable(rect) ? tr('3 秒後に開始') : tr('ドラッグで選択');
     const source = audio.value === 'microphone' ? tr('既定のマイクを使用')
       : audio.value === 'both' || audio.value === 'system' ? tr('範囲外のアプリの音も含みます') : '';
     audio.classList.toggle('enabled', audio.value !== 'none');
@@ -173,7 +182,7 @@ function render() {
   const h = (v: number) => Math.round((v * shot.naturalHeight) / innerHeight);
   if (recording) {
     const out = videoSize(rect);
-    size.textContent = `${out.x} × ${out.y} · MP4`;
+    size.textContent = `${picking ? tr('ウィンドウ全体') + ' · ' : ''}${out.x} × ${out.y} · MP4`;
     if (!drag && Math.min(out.x, out.y) < 64) {
       shoot.disabled = true;
       hint.textContent = tr('幅・高さは 64 px 以上');
@@ -227,6 +236,7 @@ function highlight(p: Point) {
 async function setPicking(on: boolean) {
   if (drag || done) return;
   picking = on;
+  locked = false;
   windowOutput = null;
   target = rect = null;
   loupe.hidden = true;
@@ -243,7 +253,7 @@ async function setPicking(on: boolean) {
 }
 
 function chooseMode(mode: 'region' | 'window') {
-  if (drag || done || recording || scrolling) return;
+  if (drag || done || scrolling) return;
   const current = picking ? 'window' : entireDisplay() ? 'screen' : 'region';
   if (mode !== current) void emit('overlay-mode', { session, picking: mode === 'window' });
 }
@@ -273,10 +283,10 @@ function confirmSelection(e: MouseEvent | KeyboardEvent) {
 }
 
 async function finish(output: PhotoOutput | null = null) {
-  if (done || drag || !isUsable(rect) || shoot.disabled || (picking && target === null)) return;
+  if (done || drag || !isUsable(rect) || shoot.disabled || (picking && (target === null || (recording && !locked)))) return;
   done = true;
   if (scrolling) await api.startScroll(session, index, normalized(rect));
-  else if (recording) await api.startRecording(session, index, normalized(rect), {
+  else if (recording) await api.startRecording(session, index, normalized(rect), target, {
     fps: rate, cursor: cursor.value !== 'off', highlight: cursor.value === 'ring',
     maxHeight, limitSeconds: Number(limit.value) || null, audio: audio.value as RecordingAudio,
   });
@@ -342,7 +352,7 @@ addEventListener('pointerdown', (e) => {
 function clearPointer() {
   pointer = null;
   loupe.hidden = true;
-  if (picking && target !== null) {
+  if (picking && !locked && target !== null) {
     target = rect = null;
     render();
   }
@@ -353,7 +363,10 @@ addEventListener('pointermove', (e) => {
   if (bar.contains(e.target as Element)) return clearPointer();
   const p = at(e);
   pointer = p;
-  if (picking) return highlight(p);
+  if (picking) {
+    if (!locked) highlight(p);
+    return;
+  }
   if (drag) {
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
@@ -378,9 +391,16 @@ function endDrag(e: PointerEvent) {
 addEventListener('pointerup', endDrag);
 addEventListener('pointercancel', endDrag);
 document.documentElement.addEventListener('pointerleave', clearPointer);
-box.addEventListener('dblclick', confirmSelection);
+box.addEventListener('dblclick', (e) => { if (!picking) confirmSelection(e); });
 addEventListener('click', (e) => {
-  if (!picking || bar.contains(e.target as Node)) return;
+  if (done || !picking || bar.contains(e.target as Node)) return;
+  if (recording) {
+    // クリックで対象を固定し、音声やサイズを選んでから明示的に開始する。
+    locked = target !== null;
+    if (locked) void emit('selection-started', { session, index, window: true });
+    render();
+    return;
+  }
   if (e.shiftKey) void finish('edit');
   else confirmSelection(e);
 });
@@ -408,7 +428,7 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) toggleSpecial('scroll');
   }
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') selectDisplay();
-  else if (e.key === ' ' && !recording && !scrolling && !(document.activeElement instanceof HTMLButtonElement)) {
+  else if (e.key === ' ' && !scrolling && !(document.activeElement instanceof HTMLButtonElement)) {
     if (!e.repeat) chooseMode(picking ? 'region' : 'window');
   }
   else if (e.key === 'Enter') {
@@ -441,7 +461,7 @@ addEventListener('keydown', (e) => {
 
 for (const [button, output] of actions) {
   button.addEventListener('click', (e) => {
-    if (!picking) {
+    if (!picking || recording) {
       if (output) void finish(output);
       else confirmSelection(e);
       return;
@@ -500,18 +520,18 @@ void listen<{ session: number; mode: string }>('overlay-special', ({ payload }) 
   modal?.close();
   recording = payload.mode === 'record';
   scrolling = payload.mode === 'scroll';
-  if (picking) void setPicking(false);
+  if (picking) void setPicking(!scrolling);
   else render();
 });
 void listen<{ session: number; picking: boolean }>('overlay-mode', ({ payload }) => {
-  if (payload.session !== session || done || recording || scrolling) return;
+  if (payload.session !== session || done || scrolling) return;
   modal?.close();
   void setPicking(payload.picking);
 });
-void listen<{ session: number; index: number }>('selection-started', ({ payload }) => {
+void listen<{ session: number; index: number; window?: boolean }>('selection-started', ({ payload }) => {
   if (payload.session !== session || payload.index === index) return;
   modal?.close();
-  void setPicking(false);
+  void setPicking(recording && !!payload.window);
 });
 
 function reset() {
@@ -520,6 +540,7 @@ function reset() {
   rect = null;
   drag = null;
   picking = false;
+  locked = false;
   windowOutput = null;
   targets = target = pointer = null;
   color = '';

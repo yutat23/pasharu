@@ -460,7 +460,7 @@ export const english = {
   'お気に入りはまだありません': 'No favorites yet',
   '画像や録画を選び、星を押すとここに並びます。': 'Select a screenshot or recording and click its star to add it here.',
   '録画はまだありません': 'No recordings yet',
-  '「画面を録画」から範囲や全画面を指定できます。': 'Use Record to capture a region or the entire screen.',
+  '「録画」で範囲、ウィンドウ、全画面を選べます。': 'Use Record to capture a region, a window, or the entire screen.',
   '編集した画像はまだありません': 'No edited images yet',
   '画像を選び、「編集」を押すと文字や矢印を入れられます。': 'Choose an image and click Edit to add text or arrows.',
   'ごみ箱は空です': 'Trash is empty',
@@ -512,6 +512,8 @@ export const english = {
   '1 件だけ選択してください': 'Select one item.',
 
   // ocr.ts
+  'このウィンドウだけを録画　開始は 3 秒後': 'Only this window · 3-second countdown',
+  '録画するウィンドウをクリック': 'Click the window to record',
   'QR コードを読み取る': 'Scan QR code',
   '画像を保存せずに QR コードを読み取る（Q）': 'Scan QR codes without saving the image (Q)',
   'この端末で QR コードを読み取っています…': 'Scanning for QR codes on this device…',

@@ -68,6 +68,15 @@ mod imp {
         }
     }
 
+    pub fn window_at((x, y): (i32, i32)) -> Option<(u32, u32, [i32; 4])> {
+        extern "C" {
+            fn pasharu_window_at(x: i32, y: i32, window: *mut u32, pid: *mut u32, rect: *mut i32) -> bool;
+        }
+        let (mut window, mut pid, mut rect) = (0, 0, [0; 4]);
+        let found = unsafe { pasharu_window_at(x, y, &mut window, &mut pid, rect.as_mut_ptr()) };
+        found.then_some((window, pid, rect))
+    }
+
     /// 撮影前に使っていたアプリ。自分自身なら `None`。
     pub fn frontmost_app() -> Option<i32> {
         let pid = NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();

@@ -15,6 +15,8 @@ mod resize;
 #[cfg(any(target_os = "macos", windows))]
 mod stream;
 #[cfg(any(target_os = "macos", windows))]
+mod window;
+#[cfg(any(target_os = "macos", windows))]
 mod worker;
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +25,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
-    capture::{Display, Region},
+    capture::{Display, Region, Target},
     lock, windows, AppState, Result,
 };
 
@@ -295,10 +297,14 @@ pub fn start(
     id: u64,
     display: Display,
     region: Region,
+    window: Option<Target>,
     options: Options,
     from_library: bool,
 ) -> Result<()> {
-    let spec = stream::Spec::new(display, region, options)?;
+    let spec = match window {
+        Some(target) => stream::Spec::window(display, target, options)?,
+        None => stream::Spec::new(display, region, options)?,
+    };
     let commands = app.state::<AppState>().recorder.reserve(id, options)?;
     let handle = app.clone();
     let spawn = std::thread::Builder::new()
@@ -388,7 +394,7 @@ pub fn start(
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: Options, _: bool) -> Result<()> {
+pub fn start(_: &AppHandle, _: u64, _: Display, _: Region, _: Option<Target>, _: Options, _: bool) -> Result<()> {
     Err(tr!(
         "録画には macOS または Windows が必要です",
         "Recording requires macOS or Windows."

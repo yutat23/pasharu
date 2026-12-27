@@ -12,7 +12,6 @@ struct Dot {
 }
 
 pub(super) struct Ring {
-    #[cfg(target_os = "macos")]
     spec: Spec,
     center: Option<(i32, i32)>,
     dots: Vec<Dot>,
@@ -52,7 +51,6 @@ impl Ring {
             }
         }
         Self {
-            #[cfg(target_os = "macos")]
             spec,
             center: None,
             original: Vec::with_capacity(dots.len()),
@@ -61,6 +59,10 @@ impl Ring {
     }
 
     pub fn sample(&mut self, _encoder: &Encoder) {
+        if let Some(target) = self.spec.window {
+            self.center = super::window::cursor(target, self.spec.size);
+            return;
+        }
         #[cfg(windows)]
         let center = _encoder.cursor_point();
         #[cfg(target_os = "macos")]

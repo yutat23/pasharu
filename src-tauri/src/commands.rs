@@ -449,10 +449,11 @@ pub fn restart(app: AppHandle, state: State<AppState>) -> CommandResult<()> {
 }
 
 #[tauri::command(async)]
-pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Region, options: recording::Options) {
+pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Region, target: Option<usize>, options: recording::Options) {
     let Some(current) = crate::end_region(&app, session) else { return };
     let from_library = current.from_library;
     let display = current.frames.get(index).map(|frame| frame.display);
+    let window = target.map(|n| current.target(n)).transpose();
     drop(current);
     let result = display
         .ok_or_else(|| {
@@ -461,7 +462,7 @@ pub fn start_recording(app: AppHandle, session: u64, index: usize, region: Regio
                 "The display to record is unavailable.",
             ))
         })
-        .and_then(|d| recording::start(&app, session, d, region, options, from_library));
+        .and_then(|d| recording::start(&app, session, d, region, window?, options, from_library));
     if let Err(e) = result {
         if from_library {
             let _ = windows::show_library(&app);
@@ -482,8 +483,11 @@ pub fn overlay_session(state: State<AppState>) -> Option<crate::Overlay> {
     lock(&state.session).as_ref().filter(|s| !s.frames.is_empty()).map(|s| s.info)
 }
 
+/// セッション中の番号、対象画面に見えている部分、ウィンドウ全体の寸法。
+type WindowTarget = (usize, Region, (u32, u32));
+
 #[tauri::command(async)]
-pub fn window_targets(state: State<AppState>, session: u64, index: usize) -> CommandResult<Vec<(usize, Region)>> {
+pub fn window_targets(state: State<AppState>, session: u64, index: usize) -> CommandResult<Vec<WindowTarget>> {
     let (display, targets) = {
         let guard = lock(&state.session);
         let current = guard
@@ -500,7 +504,7 @@ pub fn window_targets(state: State<AppState>, session: u64, index: usize) -> Com
         )
     };
     let windows = targets.get_or_init(|| capture::targets().map_err(text)).as_ref().map_err(text)?;
-    Ok(windows.iter().enumerate().filter_map(|(i, w)| w.highlight(display).map(|r| (i, r))).collect())
+    Ok(windows.iter().enumerate().filter_map(|(i, w)| w.highlight(display).map(|r| (i, r, w.size()))).collect())
 }
 
 #[tauri::command(async)]
@@ -526,22 +530,14 @@ pub fn finish_region(app: AppHandle, session: u64, index: usize, region: Region,
         prefs.output = output;
     }
     let result = (|| -> crate::Result<_> {
+        let window = target.map(|n| current.target(n)).transpose()?;
         let frame = current.frames.into_iter().nth(index).ok_or(tr!(
             "撮影した画面が見つかりません",
             "The captured display is unavailable.",
         ))?;
-        if let Some(n) = target {
+        if let Some(window) = window {
             drop(frame);
-            let target = current
-                .targets
-                .get()
-                .and_then(|r| r.as_ref().ok())
-                .and_then(|v| v.get(n))
-                .ok_or(tr!(
-                    "選んだウィンドウが見つかりません",
-                    "The selected window is unavailable."
-                ))?;
-            return crate::capture_window(&app, *target, prefs);
+            return crate::capture_window(&app, window, prefs);
         }
         let last = capture::LastRegion {
             display: frame.display, pixels: frame.image.dimensions(), region, output: prefs.output,

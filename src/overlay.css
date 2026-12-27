@@ -64,22 +64,22 @@ body.photo #bar, body.video #bar {
   flex-wrap: wrap;
   justify-content: center;
 }
-body.photo #bar .modes, body.photo #bar .actions {
+:is(body.photo,body.video) #bar .modes, body.photo #bar .actions {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: inherit;
   flex-wrap: wrap;
 }
-body.photo #bar .modes { gap: 2px; border-radius: 16px; background: var(--fill); }
-body.photo #bar .modes button {
+:is(body.photo,body.video) #bar .modes { gap: 2px; border-radius: 16px; background: var(--fill); }
+:is(body.photo,body.video) #bar .modes button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding-inline: 11px;
   background: transparent;
 }
-body.photo #bar .modes button[aria-pressed='true'] { color: white; background: #245889; }
+:is(body.photo,body.video) #bar .modes button[aria-pressed='true'] { color: white; background: #245889; }
 body.photo #bar .actions { padding-left: 8px; border-left: 1px solid var(--line); }
 body.photo #bar .confirm { display: flex; gap: inherit; }
 body.photo #bar .actions button[data-key]::after { content: attr(data-key); font-size: 11px; margin-left: 7px; opacity: 0.8; }
@@ -98,15 +98,17 @@ body.photo #hint {
   text-align: center;
 }
 body.photo #bar.above #hint { top: auto; bottom: calc(100% + 6px); }
-body:not(.photo) #full svg { display: none; }
+body.video #bar .modes svg { display: none; }
 body.video #video { order: -1; }
 body.video #selection { border-color: #ff4b50; }
+body.video.windows #selection { background: rgb(255 75 80 / 0.08); }
+body.video #hint { white-space: normal; text-align: center; }
 body.video #bar .actions { display: flex; gap: inherit; }
 body.video #audio.enabled { background-color: #245889; color: white; }
 body.video #shoot { background: #c82832; }
 body:not(.video) #video::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #e83c41; }
 @media (max-width: 1300px) {
-  body.video #bar { width: min(1000px, 96vw); gap: 6px; }
+  body.video #bar { width: max-content; max-width: 96vw; gap: 6px; }
   body.video #bar button { padding-inline: 9px; }
   body.video #hint { flex: 1 0 100%; text-align: center; font-size: 12px; white-space: normal; }
 }

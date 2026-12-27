@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 use xcap::{CaptureRegion, FrameBufferPool, FrameReceiver, OutputSize, VideoRecorder, VideoRecorderOptions};
 
 use super::Options;
-use crate::capture::{Display, Region};
+use crate::capture::{Display, Region, Target};
 use crate::Result;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Spec {
     pub display: Display,
+    pub window: Option<Target>,
     pub area: CaptureRegion,
     pub size: (u32, u32),
     pub fps: u32,
@@ -21,7 +22,46 @@ pub struct Spec {
 }
 
 impl Spec {
+    /// 画面に見えている一部分ではなく、選択したウィンドウ全体で出力寸法を固定する。
+    pub fn window(display: Display, target: Target, options: Options) -> Result<Self> {
+        let (width, height) = target.size();
+        let area = CaptureRegion {
+            x: 0,
+            y: 0,
+            width: width & !1,
+            height: height & !1,
+        };
+        Self::from_area(display, Some(target), area, options)
+    }
+
     pub fn new(display: Display, region: Region, options: Options) -> Result<Self> {
+        // 選択範囲より外側を映さない。H.264 用の偶数化も内側へ丸める。
+        let axis = |start: f64, extent: f64, max: u32| -> Result<(u32, u32)> {
+            let end = start + extent;
+            if !start.is_finite() || !end.is_finite() || start < 0.0 || end > 1.0 + 1e-9 || extent <= 0.0 {
+                return Err(tr!(
+                    "録画する範囲が画面からはみ出しています",
+                    "The recording area extends off screen."
+                )
+                .into());
+            }
+            let left = (start * f64::from(max) - 1e-7).ceil() as u32;
+            let right = (end * f64::from(max) + 1e-7).floor() as u32;
+            let length = right.min(max).saturating_sub(left) & !1;
+            Ok((left, length))
+        };
+        let (x, width) = axis(region.x, region.width, display.width)?;
+        let (y, height) = axis(region.y, region.height, display.height)?;
+        let area = CaptureRegion { x, y, width, height };
+        Self::from_area(display, None, area, options)
+    }
+
+    fn from_area(
+        display: Display,
+        window: Option<Target>,
+        area: CaptureRegion,
+        options: Options,
+    ) -> Result<Self> {
         let Options {
             fps,
             cursor,
@@ -51,24 +91,7 @@ impl Spec {
             )
             .into());
         }
-        // 選択範囲より外側を映さない。H.264 用の偶数化も内側へ丸める。
-        let axis = |start: f64, extent: f64, max: u32| -> Result<(u32, u32)> {
-            let end = start + extent;
-            if !start.is_finite() || !end.is_finite() || start < 0.0 || end > 1.0 + 1e-9 || extent <= 0.0 {
-                return Err(tr!(
-                    "録画する範囲が画面からはみ出しています",
-                    "The recording area extends off screen."
-                )
-                .into());
-            }
-            let left = (start * f64::from(max) - 1e-7).ceil() as u32;
-            let right = (end * f64::from(max) + 1e-7).floor() as u32;
-            let length = right.min(max).saturating_sub(left) & !1;
-            Ok((left, length))
-        };
-        let (x, width) = axis(region.x, region.width, display.width)?;
-        let (y, height) = axis(region.y, region.height, display.height)?;
-        let area = CaptureRegion { x, y, width, height };
+        let (width, height) = (area.width, area.height);
         let scale = (f64::from(max_height * 16 / 9) / f64::from(width.max(height)))
             .min(f64::from(max_height) / f64::from(width.min(height)))
             .min(1.0);
@@ -83,6 +106,7 @@ impl Spec {
         }
         Ok(Self {
             display,
+            window,
             area,
             size,
             fps,
@@ -96,7 +120,7 @@ impl Spec {
     pub fn output_pool(self) -> FrameBufferPool {
         let (w, h) = self.size;
         let size = (self.area.width, self.area.height);
-        let capacity = if size == (w, h) {
+        let capacity = if self.window.is_some() || size == (w, h) {
             2
         } else if size == (w * 2, h * 2) || size == (w * 3, h * 3) {
             1
@@ -119,7 +143,30 @@ impl Drop for Stream {
     }
 }
 
-pub struct Source {
+pub enum Source {
+    Display(Box<Screen>),
+    Window(Box<super::window::WindowStream>),
+}
+
+impl Source {
+    pub fn open(spec: Spec, pool: FrameBufferPool) -> Result<Self> {
+        match spec.window {
+            Some(target) => Ok(Self::Window(Box::new(super::window::WindowStream::open(
+                target, spec, pool,
+            )?))),
+            None => Ok(Self::Display(Box::new(Screen::open(spec, pool)?))),
+        }
+    }
+
+    pub fn next_frame(&mut self) -> Result<Option<RgbaImage>> {
+        match self {
+            Self::Display(source) => source.next_frame(),
+            Self::Window(source) => source.next_frame(),
+        }
+    }
+}
+
+pub struct Screen {
     spec: Spec,
     pool: FrameBufferPool,
     input_pool: FrameBufferPool,
@@ -129,7 +176,7 @@ pub struct Source {
     next: Instant,
 }
 
-impl Source {
+impl Screen {
     pub fn open(spec: Spec, pool: FrameBufferPool) -> Result<Self> {
         let monitor = spec.display.monitor()?;
         // 縮小時は元フレームと出力で容量が異なるので、再利用するバッファも分ける。

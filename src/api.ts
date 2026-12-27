@@ -94,6 +94,9 @@ export interface RecordingOptions {
   limitSeconds: number | null;
 }
 
+/** セッション内の番号、画面上で見える部分、ウィンドウ全体の寸法。 */
+export type WindowTarget = [number, Region, [number, number]];
+
 export type UpdateStatus = {
   /** いま使っているバージョン */
   current: string;
@@ -188,7 +191,7 @@ export const api = {
   requestAccess: () => invoke<void>('request_access'),
   restart: () => invoke<void>('restart'),
   overlaySession: () => invoke<Overlay | null>('overlay_session'),
-  windowTargets: (session: number, index: number) => invoke<[number, Region][]>('window_targets', { session, index }),
+  windowTargets: (session: number, index: number) => invoke<WindowTarget[]>('window_targets', { session, index }),
   overlayReady: (session: number, index: number) => invoke<void>('overlay_ready', { session, index }),
   finishRegion: (session: number, index: number, region: Region, target: number | null, output: PhotoOutput | null) =>
     invoke<void>('finish_region', { session, index, region, target, output }),
@@ -196,8 +199,8 @@ export const api = {
     invoke<void>('start_scroll', { session, index, region }),
   scrollControl: (session: number, control: 'ready' | 'add' | 'undo' | 'finish' | 'cancel') =>
     invoke<void>('scroll_control', { session, control }),
-  startRecording: (session: number, index: number, region: Region, options: RecordingOptions) =>
-    invoke<void>('start_recording', { session, index, region, options }),
+  startRecording: (session: number, index: number, region: Region, target: number | null, options: RecordingOptions) =>
+    invoke<void>('start_recording', { session, index, region, target, options }),
   recordingControl: (session: number, control: 'ready' | 'pause' | 'resume' | 'stop') =>
     invoke<void>('recording_control', { session, control }),
   cancelRegion: (session: number) => invoke<void>('cancel_region', { session }),

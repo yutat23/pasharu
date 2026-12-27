@@ -172,7 +172,7 @@ pub fn record(
     };
     let mut interruption = None;
     #[cfg(windows)]
-    if spec.cursor {
+    if spec.cursor && spec.window.is_none() {
         movie.encoder.enable_cursor(spec);
     }
     'record: loop {
@@ -379,6 +379,136 @@ mod tests {
         reader.read(end - 2880, &mut tail)?;
         assert!(tail[1200..1680].iter().any(|v| v[0].unsigned_abs() > 1_000));
         assert!(tail.iter().all(|v| v[1].unsigned_abs() < 500));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "移動するテスト用のウィンドウだけを録画する"]
+    fn window_screen_fixture() -> Result<()> {
+        if !crate::platform::can_capture() {
+            return Err("実行元の画面収録が許可されていません".into());
+        }
+        let (target, display, _) = crate::capture::fixture("Pasharu Window Fixture")?;
+        let spec = Spec::window(
+            display,
+            target,
+            crate::recording::Options {
+                cursor: false,
+                limit_seconds: Some(2),
+                ..Default::default()
+            },
+        )?;
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let (tx, rx) = mpsc::channel();
+        let mut paused = false;
+        let mut moved = false;
+        let saved = record(
+            spec,
+            &store,
+            &rx,
+            |phase, seconds| {
+                if phase == Phase::Recording && seconds == 1 && !paused {
+                    let (now, _, _) = crate::capture::fixture("Pasharu Window Fixture").unwrap();
+                    assert_eq!(now.identity(), target.identity());
+                    moved = now != target;
+                    tx.send(Control::Pause.now()).unwrap();
+                } else if phase == Phase::Paused {
+                    paused = true;
+                    std::thread::sleep(Duration::from_millis(200));
+                    tx.send(Control::Resume.now()).unwrap();
+                }
+            },
+            |_| unreachable!(),
+        )?
+        .ok_or("録画結果がありません")?;
+        if let Some(error) = saved.interruption {
+            return Err(error);
+        }
+        assert!(paused && moved);
+        let shot = store.get(saved.id)?;
+        assert_eq!(shot.video.unwrap().duration_ms, 2000);
+        assert_eq!((shot.width, shot.height), spec.size);
+        let (w, h) = spec.size;
+        let mut image = RgbaImage::new(w, h);
+        let mut reader =
+            super::super::reader::Reader::open(&store.video_path(saved.id), spec.size, Duration::ZERO)?;
+        let mut count = 0;
+        let mut positions = std::collections::BTreeSet::new();
+        while reader.next(&mut image)?.is_some() {
+            // 手前の別ウィンドウは紫。後ろの色見本だけが録画されていることを確認する。
+            let top = image.get_pixel(50, 50);
+            let bottom = image.get_pixel(50, h - 50);
+            assert!(
+                top[0] > 150 && top[2] < 100 && bottom[0] < 100 && bottom[2] > 135,
+                "対象外の色 {count}: {top:?} {bottom:?}"
+            );
+            if let Some(x) = (0..w).find(|x| image.get_pixel(*x, h / 2)[1] > 140) {
+                positions.insert(x);
+            }
+            count += 1;
+        }
+        println!(
+            "ウィンドウ録画 {w}×{h}: {count} フレーム、移動位置 {} 通り",
+            positions.len()
+        );
+        assert!(positions.len() >= 4);
+        #[cfg(windows)]
+        check_resize_and_minimize(spec, &store)?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn check_resize_and_minimize(mut spec: Spec, store: &Store) -> Result<()> {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+        };
+        let target = spec.window.unwrap();
+        spec.limit = Some(Duration::from_secs(4));
+        let (_tx, rx) = mpsc::channel();
+        let saved = record(
+            spec,
+            store,
+            &rx,
+            |phase, seconds| {
+                if phase != Phase::Recording || seconds > 1 {
+                    return;
+                }
+                let (now, _, _) = crate::capture::fixture("Pasharu Window Fixture").unwrap();
+                assert_eq!(now.identity(), target.identity());
+                let hwnd = HWND(now.identity().0 as usize as _);
+                unsafe {
+                    PostMessageW(Some(hwnd), WM_APP + 42, WPARAM(seconds as usize), LPARAM(0)).unwrap();
+                }
+            },
+            |_| unreachable!(),
+        )?
+        .ok_or("最小化する前の映像が保存されていません")?;
+        let shot = store.get(saved.id)?;
+        let duration = shot.video.unwrap().duration_ms;
+        assert!(
+            saved.interruption.is_some() && (1000..4000).contains(&duration),
+            "最小化時の中断に失敗 {duration} ms, {:?}",
+            saved.interruption
+        );
+        let (w, h) = spec.size;
+        assert_eq!((shot.width, shot.height), (w, h));
+        let mut image = RgbaImage::new(w, h);
+        let mut reader =
+            super::super::reader::Reader::open(&store.video_path(saved.id), spec.size, Duration::ZERO)?;
+        let mut resized = 0;
+        while reader.next(&mut image)?.is_some() {
+            // 正方形への変更後は左右に余白ができ、色見本の上下は欠けない。
+            let black = |x| image.get_pixel(x, 45).0[..3].iter().all(|v| *v < 40);
+            if black(35) && black(w - 35) {
+                assert!(image.get_pixel(w / 2, 45)[0] > 150);
+                assert!(image.get_pixel(w / 2, h - 45)[2] > 135);
+                resized += 1;
+            }
+        }
+        assert!(resized > 0);
+        println!("リサイズ後の余白と映像 {resized} 枚、最小化による中断と {duration} ms 分の保存を確認");
         Ok(())
     }
 

@@ -215,7 +215,7 @@ pub struct LastWindow {
     pub output: crate::photo::Output,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     id: u32,
     pid: u32,
@@ -226,6 +226,14 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn identity(self) -> (u32, u32) {
+        (self.id, self.pid)
+    }
+
+    pub fn size(self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     fn from_window(window: Window) -> Option<Self> {
         let pid = window.pid().ok()?;
         if pid == std::process::id() {
@@ -331,7 +339,7 @@ pub(crate) fn fixture(title: &str) -> Result<(Target, Display, Region)> {
     let pattern = Window::all()?
         .into_iter()
         .find(|w| w.pid().ok() == Some(pid) && w.title().as_deref().ok() == Some(title))
-        .ok_or("テスト用のウィンドウが見つかりません")?;
+        .ok_or_else(|| format!("テスト用のウィンドウが見つかりません。{title} (PID {pid})"))?;
     let display = bounds(&pattern.current_monitor()?)?;
     let (w, h) = (pattern.width()?, pattern.height()?);
     assert!(w >= 440 && h >= 260 && !pattern.is_minimized()?);

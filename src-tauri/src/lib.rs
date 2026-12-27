@@ -138,6 +138,18 @@ struct Session {
     from_library: bool,
 }
 
+impl Session {
+    /// ウィンドウ番号はこの撮影の一覧にだけ有効。未取得・削除済みの対象を範囲撮影にしない。
+    fn target(&self, index: usize) -> Result<capture::Target> {
+        self.targets
+            .get()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|v| v.get(index))
+            .copied()
+            .ok_or_else(|| tr!("選んだウィンドウが見つかりません", "The selected window is unavailable.").into())
+    }
+}
+
 pub struct AppState {
     store: Store,
     settings: settings::Settings,

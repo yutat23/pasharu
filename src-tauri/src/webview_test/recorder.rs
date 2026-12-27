@@ -51,7 +51,7 @@ fn check(handle: &AppHandle) -> Result<()> {
         r#"{"fps":30,"cursor":false,"maxHeight":1080,"limitSeconds":2,"audio":"both"}"#,
     )?;
     let start = Instant::now();
-    recording::start(handle, SESSION, display, region, options, false)?;
+    recording::start(handle, SESSION, display, region, None, options, false)?;
     let mut paused = None;
     let mut clicked = false;
     let mut panel_over_image = false;
