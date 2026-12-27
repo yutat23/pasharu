@@ -18,10 +18,31 @@ bool pasharu_window_bounds(uint32_t wid, uint32_t pid, int32_t *rect) {
     }
 }
 
+// リサイズ時の映像は左上に寄ることがある。フレームごとの有効範囲をポイントから画素に直す。
+static CGRect contentPixels(NSDictionary *info, size_t width, size_t height) {
+    CGRect full = CGRectMake(0, 0, width, height);
+    NSDictionary *value = info[SCStreamFrameInfoContentRect];
+    CGFloat scale = [info[SCStreamFrameInfoScaleFactor] doubleValue];
+    CGRect rect;
+    if (![value isKindOfClass:NSDictionary.class] || !(scale > 0) ||
+        !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &rect)) return full;
+    rect = CGRectIntegral(CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(scale, scale)));
+    if (CGRectIsEmpty(rect) || !CGRectContainsRect(full, rect)) return full;
+    return rect;
+}
+
+static void blackPixels(uint8_t *dst, size_t count) {
+    for (size_t x = 0; x < count; ++x, dst += 4) {
+        dst[0] = dst[1] = dst[2] = 0;
+        dst[3] = 255;
+    }
+}
+
 @interface PasharuWindowCapture : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic, strong) NSCondition *condition;
 @property(nonatomic, strong) id latest;
+@property(nonatomic) CGRect latestRect;
 @property(nonatomic) int32_t failure;
 @property(atomic) BOOL closing;
 @property(nonatomic) uint32_t width;
@@ -52,8 +73,10 @@ bool pasharu_window_bounds(uint32_t wid, uint32_t pid, int32_t *rect) {
         if (status && status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted) return;
         CVPixelBufferRef image = CMSampleBufferGetImageBuffer(sample);
         if (!image) return;
+        CGRect rect = contentPixels(items.firstObject, self.width, self.height);
         [self.condition lock];
         self.latest = (__bridge id)image;
+        self.latestRect = rect;
         [self.condition signal];
         [self.condition unlock];
     }
@@ -132,6 +155,7 @@ int32_t pasharu_window_next(void *handle, uint8_t *dest, size_t length) {
         if (!source.latest && !source.failure)
             [source.condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
         id __attribute__((objc_precise_lifetime)) latest = source.latest;
+        CGRect rect = source.latestRect;
         source.latest = nil;
         int32_t failure = source.failure;
         [source.condition unlock];
@@ -145,12 +169,22 @@ int32_t pasharu_window_next(void *handle, uint8_t *dest, size_t length) {
         const uint8_t *data = CVPixelBufferGetBaseAddress(image);
         size_t stride = CVPixelBufferGetBytesPerRow(image);
         if (data && stride >= w * 4) {
-            for (size_t y = 0; y < h; ++y) {
+            // 黄色い輪の座標計算と同じく、縦横比を保った映像を出力の中央に置く。
+            size_t width = rect.size.width, height = rect.size.height;
+            size_t left = (w - width) / 2, top = (h - height) / 2;
+            data += (size_t)rect.origin.y * stride + (size_t)rect.origin.x * 4;
+            blackPixels(dest, top * w);
+            dest += top * w * 4;
+            for (size_t y = 0; y < height; ++y, dest += w * 4) {
                 const uint8_t *src = data + y * stride;
-                for (size_t x = 0; x < w; ++x, src += 4, dest += 4) {
-                    dest[0] = src[2]; dest[1] = src[1]; dest[2] = src[0]; dest[3] = 255;
+                uint8_t *dst = dest + left * 4;
+                blackPixels(dest, left);
+                for (size_t x = 0; x < width; ++x, src += 4, dst += 4) {
+                    dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
                 }
+                blackPixels(dst, w - left - width);
             }
+            blackPixels(dest, (h - top - height) * w);
         }
         CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
         return data && stride >= w * 4 ? 1 : -5;
