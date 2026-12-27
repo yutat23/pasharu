@@ -15,6 +15,7 @@ Select **Region**, **Window**, or **Full screen** on the capture bar. Drag to se
 | Shift + E | Edit without saving to History, then copy the finished image. |
 | ⌘C or ⌘ + Enter | Copy only. Skip History and the preview. |
 | T | Extract text on your computer. Edit the result and choose **Copy & close** to copy it. |
+| Q | Scan QR codes on your computer and review the contents before copying. |
 | C | Copy the color under the pointer. |
 | Esc | Cancel the capture. |
 
@@ -48,12 +49,23 @@ Press **⌥8** on Mac or **Ctrl + Alt + 8** on Windows to capture the same windo
 - Press **⌘A** to select the whole display. You can still drag the handles to narrow the selection.
 - To capture an open menu, click the arrow next to **Capture** in History and set the timer for 3, 5, or 10 seconds.
 
+### Scan a QR code
+
+Select the code and leave a little space around it. Press **Q** or click **QR** on the capture bar. If the image contains several codes, use the list in the upper right to choose one. **Copy & close** copies the selected text and ends the capture. Click **Close** to adjust the region.
+
+In History, select a screenshot and click the QR icon next to Extract text. If you edited the screenshot, pasharu scans the edited image. Scanning runs on your computer. It never opens links or adds a new image to History.
+
 ### Capture a scrolling page
 
 1. Press **⌥6** on Mac, **Ctrl + Alt + 6** on Windows, or **S** while selecting a region. Select the page content, leaving out fixed headers, scrollbars, and moving video.
-2. After the first capture, scroll down manually, leaving some of the previous content visible. Wait for the page to stop moving. Click **Add** or press the same shortcut again.
-3. If the sections do not line up, scroll back a bit so that a distinctive line of text or picture appears in both. Click **Undo last** to remove the most recent section.
-4. Click **Done** to join the sections. The selection must be at least 64 × 96 px. The result can be up to 16,384 px on its longest side and 32 megapixels in total.
+2. Press **Enter** to capture the first section. Click **Auto** to scroll the window at the center of the selection. Keep the view still while pasharu works.
+3. Capture stops when the page stops moving. To stop sooner, click **Stop** or press the scrolling capture shortcut again. Click **Done** to open the combined image in the editor.
+
+**To add sections manually**, scroll down about half a screen, wait for the view to settle, and click **Add** or press the same shortcut. You can continue manually after auto-scrolling stops. If the sections don’t line up, scroll back until both sections contain a distinctive line of text or image. Click **Undo last** to remove the last section.
+
+On Mac, automatic scrolling requires permission in **System Settings → Privacy & Security → Accessibility** in addition to screen recording access. You can add sections manually without this extra permission or when an app doesn’t respond to automatic scrolling.
+
+Select at least 64 × 96 px. The result can be up to 16,384 px on its longest side and 32 megapixels in total. Auto-scrolling pauses after 80 additions. Click **Auto** again to continue within those limits.
 
 ## Annotate a screenshot
 
@@ -101,14 +113,16 @@ Click **Copy comparison** or press ⌘C to copy the full comparison using the cu
 
 ## Record your screen
 
-1. Press **⌥5** on Mac, **Ctrl + Alt + 5** on Windows, or **R** while selecting a region. You can also click **Record** in History. Select a region on a single display or click **Full screen**.
+1. Press **⌥5** on Mac, **Ctrl + Alt + 5** on Windows, or **R** while selecting a region. You can also click **Record** in History. Drag to select a region or choose **Window** or **Full screen**.
 2. Choose up to 720p or 1080p, 15 or 30 fps, a pointer style, and an optional time limit. Start with 720p at 15 fps for lower CPU use. Portrait regions work too. Small regions keep their size.
 3. For sound, click **No audio** and choose a source. Each new recording starts with **No audio** selected.
 4. Click **Start recording**. You can cancel during the three-second countdown. Your system may ask for microphone access. Recording is in progress when the panel shows elapsed or remaining time.
 5. Pause or resume from the recording panel, the Mac menu bar, or the Windows tray. Pausing stops screen and audio capture and suspends the time limit. You can assign a pause shortcut in Settings.
 6. Click **Stop** or press the start shortcut again. Select the MP4 under **Recordings** in History to see its audio source.
 
-The recording stays at the same screen coordinates if you move a window. Width and height are rounded down to even numbers and must each be at least 64 px after scaling. The selected frame rate is a maximum. Static scenes need fewer frames. The fallback capture method on Windows supports up to 15 fps.
+**To record a single window**, choose **Window** or press **Space**, click the window, then click **Start recording**. The recording follows the window as you move it. Other windows in front and separate dialogs are excluded. The video keeps its initial dimensions when you resize the window. Closing or minimizing the window stops recording and saves any video captured so far. System audio still includes other apps.
+
+**Region** and **Full screen** record fixed screen coordinates. Width and height are rounded down to even numbers and must each be at least 64 px after scaling. The selected frame rate is a maximum. Static scenes need fewer frames. On Windows the fallback for region and full-screen recording supports up to 15 fps.
 
 ### Choose an audio source
 

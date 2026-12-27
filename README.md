@@ -41,8 +41,8 @@ Look for the monochrome face in the Mac menu bar or the Windows notification are
 | Choose a window | ⌥ + 2 | Ctrl + Alt + 2 |
 | Capture the screen under the pointer | ⌥ + 3 | Ctrl + Alt + 3 |
 | Capture the last region again | ⌥ + 4 | Ctrl + Alt + 4 |
-| Select a recording area or stop recording | ⌥ + 5 | Ctrl + Alt + 5 |
-| Start a scrolling capture or add the next section | ⌥ + 6 | Ctrl + Alt + 6 |
+| Choose what to record or stop recording | ⌥ + 5 | Ctrl + Alt + 5 |
+| Start scrolling capture, add a section, or stop auto-scrolling | ⌥ + 6 | Ctrl + Alt + 6 |
 | Copy the active window | ⌥ + 7 | Ctrl + Alt + 7 |
 | Recapture the last window, even after moving or resizing it | ⌥ + 8 | Ctrl + Alt + 8 |
 | Open History | ⌥ + H | Ctrl + Alt + H |
@@ -58,7 +58,7 @@ Open **Settings** from History, the menu bar, or the notification area. In Histo
 
 ## Record with audio
 
-1. Press **⌥ + 5** on Mac or **Ctrl + Alt + 5** on Windows and drag to select an area.
+1. Press **⌥ + 5** on Mac or **Ctrl + Alt + 5** on Windows. Drag to select an area, or choose **Window** and click the window you want to record.
 2. Open **No audio** on the recording bar. Choose **Mic only**, **System only**, or **System + mic**. Leave **No audio** selected for a silent recording.
 3. Click **Start recording**. Recording begins after a three-second countdown. Watch the level meters to check the sound.
 4. Click **Stop** to save an MP4 in History. Use **Edit video** to cut out a pause or make a short GIF.
@@ -69,7 +69,9 @@ Each recording starts with **No audio** selected. The first time you use the mic
 
 ## More things to try
 
-- **[Capture a long page](docs/guide.en.md#capture-a-scrolling-page)**. Scroll a little at a time and click **Add**. pasharu matches the overlapping sections.
+- **[Record a moving window](docs/guide.en.md#record-your-screen)**. Choose **Window** on the recording bar. The recording follows that window as you move it.
+- **[Capture a long page](docs/guide.en.md#capture-a-scrolling-page)**. Select the page content and click **Auto**. You can also scroll manually and click **Add**.
+- **[Scan a QR code](docs/guide.en.md#scan-a-qr-code)**. Select the code and press **Q** to check and copy the contents. Links stay closed.
 - **[Copy text from an image](docs/guide.en.md#choose-what-happens-after-a-capture)**. Select a region and press **T** to recognize text on your computer.
 - **[Hide names and email addresses](docs/guide.en.md#redact-sensitive-information)**. Press **M** in the editor, click **Redact text…**, and select the lines to cover.
 - **[Compare before and after](docs/guide.en.md#compare-two-images)**. Select two screenshots in History and click **Compare images**. Copy the side-by-side view, move the slider, or highlight changes in red.
