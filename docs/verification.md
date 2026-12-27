@@ -89,6 +89,16 @@ clang -fobjc-arc -fblocks -mmacosx-version-min=13.0 -framework Foundation \
   -framework AppKit -framework CoreGraphics scripts/recording/scroll.m -o "$out/scroll" && "$out/scroll"
 ```
 
+### Mac の配布用バイナリを確認する
+
+新しい OS での単体テストだけでは、macOS 13 向けのバージョン判定に必要な Clang ランタイムのリンク漏れを検出できないことがあります。Apple シリコンと Intel の Rust ターゲットを用意し、配布と同じ最小対応バージョンで両方をリンクします。インストーラーの作成と更新用の署名は行いません。
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=13.0 pnpm tauri build --target universal-apple-darwin \
+  --config src-tauri/tauri.release.conf.json --no-bundle --ci
+lipo "${CARGO_TARGET_DIR:-src-tauri/target}/universal-apple-darwin/release/pasharu" -verify_arch arm64 x86_64
+```
+
 ## 実画面を使うテスト
 
 ロックされていないテスト用デスクトップで 1 本ずつ実行します。専用ウィンドウの内側を使うため、実行中はウィンドウを動かしたりほかの画面を重ねたりしないでください。macOS は実行元の画面収録の許可が必要です。

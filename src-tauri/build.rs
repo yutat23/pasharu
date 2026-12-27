@@ -14,7 +14,8 @@ fn main() {
             println!("cargo:rerun-if-changed=src/recording/reader.m");
             println!("cargo:rerun-if-changed=src/ocr/macos.m");
             println!("cargo:rerun-if-changed=src/login.m");
-            cc::Build::new()
+            let mut native = cc::Build::new();
+            native
                 .file("src/login.m")
                 .file("src/recording/macos.m")
                 .file("src/recording/window/macos.m")
@@ -24,6 +25,21 @@ fn main() {
                 .file("src/ocr/macos.m")
                 .flags(["-fobjc-arc", "-fblocks", "-Wno-deprecated-declarations"])
                 .compile("pasharu_native");
+            // Rust は -nodefaultlibs でリンクする。macOS 13 向けの @available が使う
+            // __isPlatformVersionAtLeast を、コンパイルに使った Clang のランタイムから補う。
+            let runtime = native
+                .get_compiler()
+                .to_command()
+                .arg("--print-file-name=libclang_rt.osx.a")
+                .output()
+                .expect("Clang のランタイムを検索できません");
+            let path = String::from_utf8(runtime.stdout).expect("Clang の出力が不正です");
+            let path = path.trim();
+            assert!(
+                runtime.status.success() && std::path::Path::new(path).is_file(),
+                "macOS 用の Clang ランタイムが見つかりません: {path}"
+            );
+            println!("cargo:rustc-link-arg={path}");
             for framework in [
                 "Foundation",
                 "AppKit",
