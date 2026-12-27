@@ -86,7 +86,7 @@ clang -fobjc-arc -fblocks -mmacosx-version-min=13.0 -Wno-deprecated-declarations
   -framework Foundation -framework ScreenCaptureKit -framework CoreGraphics \
   -framework CoreMedia -framework CoreVideo scripts/recording/window.m -o "$out/window" && "$out/window"
 clang -fobjc-arc -fblocks -mmacosx-version-min=13.0 -framework Foundation \
-  -framework CoreGraphics scripts/recording/scroll.m -o "$out/scroll" && "$out/scroll"
+  -framework AppKit -framework CoreGraphics scripts/recording/scroll.m -o "$out/scroll" && "$out/scroll"
 ```
 
 ## 実画面を使うテスト

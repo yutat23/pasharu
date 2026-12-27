@@ -66,7 +66,7 @@ impl Anchor {
 mod native {
     use super::*;
     extern "C" {
-        fn pasharu_scroll_down(x: i32, y: i32, pid: u32, amount: i32) -> i32;
+        fn pasharu_scroll_down(x: i32, y: i32, window: u32, pid: u32, amount: i32) -> i32;
     }
 
     pub fn at(point: (i32, i32)) -> Option<Anchor> {
@@ -81,7 +81,8 @@ mod native {
 
     pub fn scroll(a: Anchor, height: u32) -> Result<()> {
         let delta = (height / 2).clamp(1, 600) as i32;
-        match unsafe { pasharu_scroll_down(a.point.0, a.point.1, a.pid, delta) } {
+        let (x, y) = (a.point.0 - a.rect[0], a.point.1 - a.rect[1]);
+        match unsafe { pasharu_scroll_down(x, y, a.window, a.pid, delta) } {
             0 => Ok(()),
             1 => Err(tr!(
                 "自動で動かすには「プライバシーとセキュリティ」→「アクセシビリティ」で pasharu を許可してください。手動の「追加」も使えます",

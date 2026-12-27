@@ -25,7 +25,14 @@ fn main() {
                 .flags(["-fobjc-arc", "-fblocks", "-Wno-deprecated-declarations"])
                 .compile("pasharu_native");
             for framework in [
-                "Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "ScreenCaptureKit", "Vision",
+                "Foundation",
+                "AppKit",
+                "AVFoundation",
+                "CoreMedia",
+                "CoreVideo",
+                "CoreGraphics",
+                "ScreenCaptureKit",
+                "Vision",
                 "ServiceManagement",
             ] {
                 println!("cargo:rustc-link-lib=framework={framework}");

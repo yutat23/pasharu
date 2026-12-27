@@ -1,5 +1,5 @@
 // 実際のウィンドウや権限設定は使わず、スクロール先と送信するイベントを確認する。
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <assert.h>
 
@@ -31,7 +31,8 @@ static CFArrayRef windows(CGWindowListOption options, CGWindowID relative) {
 
 static void post(pid_t pid, CGEventRef event) {
     assert(pid == 103 && CGEventGetType(event) == kCGEventScrollWheel);
-    assert(CGPointEqualToPoint(CGEventGetLocation(event), CGPointMake(-400, 300)));
+    assert([NSEvent eventWithCGEvent:event].windowNumber == 3);
+    assert(CGPointEqualToPoint(CGEventGetLocation(event), CGPointMake(400, 200)));
     assert(CGEventGetFlags(event) == 0);
     assert(CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1) == -180);
     assert(CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) == 0);
@@ -52,9 +53,10 @@ int main(void) {
         assert(pasharu_window_at(-680, 150, &wid, &pid, rect) && wid == 2 && pid == 102);
         assert(pasharu_window_at(-400, 300, &wid, &pid, rect) && wid == 3 && pid == 103);
         assert(rect[0] == -800 && rect[1] == 100 && rect[2] == 640 && rect[3] == 360);
-        assert(pasharu_scroll_down(-400, 300, pid, 180) == 1 && sent == 0 && requested == 1);
+        int32_t x = -400 - rect[0], y = 300 - rect[1];
+        assert(pasharu_scroll_down(x, y, wid, pid, 180) == 1 && sent == 0 && requested == 1);
         granted = true;
-        assert(pasharu_scroll_down(-400, 300, pid, 180) == 0 && sent == 1 && requested == 1);
+        assert(pasharu_scroll_down(x, y, wid, pid, 180) == 0 && sent == 1 && requested == 1);
         puts("CoreGraphics: hit test, permission, recipient, location, direction and scroll amount passed");
     }
 }
