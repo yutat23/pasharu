@@ -6,18 +6,28 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Listener, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Listener, Manager};
 
 use crate::{
-    bridge, capture,
+    capture,
     recording::{self, Control, Phase},
-    store::Store,
     Action, AppState, Result,
 };
 
 const SESSION: u64 = 41;
 
-fn check(handle: &AppHandle) -> Result<()> {
+pub(super) fn check(handle: &AppHandle) -> Result<()> {
+    let result = record(handle);
+    if result.is_err() {
+        handle
+            .state::<AppState>()
+            .recorder
+            .control(Some(SESSION), Control::Stop);
+    }
+    result
+}
+
+fn record(handle: &AppHandle) -> Result<()> {
     assert!(super::panel_fixture());
     let (_, display, region) = capture::fixture("Pasharu Recording Fixture")?;
     let x = (region.x * f64::from(display.width)).round() as u32;
@@ -161,43 +171,4 @@ fn check(handle: &AppHandle) -> Result<()> {
         max - min
     );
     Ok(())
-}
-
-pub(super) fn run() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let store = Store::open(dir.path())?;
-    // テスト用プロセスで最初の WebView を作成する前にプロファイルを分離する。
-    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.path().join("profile"));
-    let (tx, rx) = mpsc::channel();
-    let app = bridge(tauri::Builder::default())
-        .manage(AppState::new(store))
-        .setup(move |app| {
-            WebviewWindowBuilder::new(app, "library", WebviewUrl::App("index.html".into()))
-                .visible(false)
-                .build()?;
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                let result = if std::env::var("PASHARU_TEST_PANEL").as_deref() == Ok("auto") {
-                    crate::scroll::fixture(&handle)
-                } else {
-                    check(&handle)
-                };
-                if result.is_err() {
-                    handle
-                        .state::<AppState>()
-                        .recorder
-                        .control(Some(SESSION), Control::Stop);
-                }
-                let _ = tx.send(result);
-                handle.exit(0);
-            });
-            Ok(())
-        })
-        .build(tauri::generate_context!())?;
-    app.run_return(|_, event| {
-        if let RunEvent::ExitRequested { code: None, api, .. } = event {
-            api.prevent_exit();
-        }
-    });
-    rx.recv_timeout(Duration::from_secs(1))?
 }

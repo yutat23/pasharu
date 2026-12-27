@@ -5,6 +5,36 @@ use tauri::Listener;
 
 pub(crate) fn check(app: &AppHandle) -> Result<()> {
     let (window, display, region) = capture::fixture("Pasharu Auto Scroll Fixture")?;
+    #[cfg(target_os = "macos")]
+    let (scale, count) = {
+        extern "C" {
+            fn CGPreflightPostEventAccess() -> bool;
+        }
+        if !platform::can_capture() || !unsafe { CGPreflightPostEventAccess() } {
+            return Err("画面収録とアクセシビリティの許可が必要です".into());
+        }
+        (display.monitor()?.scale_factor()?.round() as u32, 4)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (scale, count) = (1, 6);
+    if !(1..=2).contains(&scale)
+        || region.x < 0.
+        || region.y < 0.
+        || region.x + region.width > 1.
+        || region.y + region.height > 1.
+    {
+        return Err(format!("見本を画面内に表示してください。{display:?} 倍率 {scale} 範囲 {region:?}").into());
+    }
+    #[cfg(target_os = "macos")]
+    let sample = |x: u32, y: u32| {
+        // scroll-pattern.m と同じ白黒のタイル。色補正による中間色の揺れを避ける。
+        let x = (x / scale + 80) / 20 * 20;
+        let y = (y / scale + 70) / 6 * 6;
+        let c = (x * 17 + y * 59 + (x + y * 7) * (y + 11) + (y % 41) * 17) & 255;
+        let l = if c < 128 { 0 } else { 255 };
+        Rgba([l, l, l, 255])
+    };
+    #[cfg(not(target_os = "macos"))]
     let sample = |x: u32, y: u32| {
         let (x, y) = (x + 80, y + 70);
         Rgba([
@@ -16,19 +46,20 @@ pub(crate) fn check(app: &AppHandle) -> Result<()> {
     };
     let id = 42;
     // 最初の選択だけを合成する。撮影対象の外側の画面は使わない。
-    let mut image = RgbaImage::new(display.width, display.height);
+    let (w, h) = (display.width * scale, display.height * scale);
+    let mut image = RgbaImage::new(w, h);
     image::imageops::replace(
         &mut image,
-        &RgbaImage::from_fn(400, 220, sample),
-        (region.x * f64::from(display.width)).round() as i64,
-        (region.y * f64::from(display.height)).round() as i64,
+        &RgbaImage::from_fn(400 * scale, 220 * scale, sample),
+        (region.x * f64::from(w)).round() as i64,
+        (region.y * f64::from(h)).round() as i64,
     );
     let state = app.state::<AppState>();
     *lock(&state.session) = Some(crate::Session {
         info: crate::Overlay {
             id,
             mode: crate::Action::Scroll,
-            mac: false,
+            mac: cfg!(target_os = "macos"),
             photo: state.settings.photo(),
         },
         frames: vec![Arc::new(capture::Frame { image, display })],
@@ -96,7 +127,7 @@ pub(crate) fn check(app: &AppHandle) -> Result<()> {
     }
     {
         let strip = lock(&session.strip);
-        if strip.count() != 6 || *strip.image() != RgbaImage::from_fn(400, 521, sample) {
+        if strip.count() != count || *strip.image() != RgbaImage::from_fn(400 * scale, 521 * scale, sample) {
             return Err(format!(
                 "自動撮影結果が不正です。{} 枚、{:?}",
                 strip.count(),
@@ -106,6 +137,9 @@ pub(crate) fn check(app: &AppHandle) -> Result<()> {
         }
     }
     close(app, id);
-    println!("下端での自動停止と再開後の停止ボタンを確認、6 枚を連結した 400×521 の全画素が一致");
+    println!(
+        "下端での自動停止と再開後の停止ボタンを確認、{count} 枚を連結した {}×{} の全画素が一致",
+        400 * scale, 521 * scale
+    );
     Ok(())
 }

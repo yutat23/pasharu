@@ -1,8 +1,8 @@
 //! 先頭は範囲選択時の静止画。手動でも自動でも同じ範囲を撮り、同じ継ぎ目を検証する。
 mod auto;
-#[cfg(all(windows, feature = "webview-test"))]
+#[cfg(feature = "webview-test")]
 mod fixture;
-#[cfg(all(windows, feature = "webview-test"))]
+#[cfg(feature = "webview-test")]
 pub(crate) use fixture::check as fixture;
 mod input;
 mod strip;

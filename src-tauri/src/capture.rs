@@ -333,7 +333,7 @@ pub fn take_region(frame: Arc<Frame>, r: Region) -> Result<RgbaImage> {
 }
 
 /// 検証用プロセスの専用ウィンドウの内側 400×220 に限ってテストする。
-#[cfg(any(test, all(windows, feature = "webview-test")))]
+#[cfg(any(test, feature = "webview-test"))]
 pub(crate) fn fixture(title: &str) -> Result<(Target, Display, Region)> {
     let pid: u32 = std::env::var("PASHARU_TEST_PATTERN_PID")?.parse()?;
     let pattern = Window::all()?

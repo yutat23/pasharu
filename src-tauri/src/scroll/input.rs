@@ -19,7 +19,7 @@ fn changed() -> Error {
 }
 
 impl Anchor {
-    #[cfg(all(windows, feature = "webview-test"))]
+    #[cfg(feature = "webview-test")]
     pub fn matches(self, target: crate::capture::Target) -> bool {
         (self.window, self.pid) == target.identity()
     }

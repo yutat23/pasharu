@@ -606,6 +606,41 @@ pub(crate) fn panel_fixture() -> bool {
     *PANEL.get_or_init(|| std::env::var_os("PASHARU_TEST_PANEL").is_some())
 }
 
+/// 録画または自動スクロールの検証専用に、実際の操作パネルを起動する。
+fn run_panel(check: fn(&tauri::AppHandle) -> Result<()>) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = store::Store::open(dir.path())?;
+    // テスト用プロセスで最初の WebView を作成する前にプロファイルを分離する。
+    #[cfg(windows)]
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.path().join("profile"));
+    let (tx, rx) = mpsc::channel();
+    let app = bridge(tauri::Builder::default())
+        .manage(AppState::new(store))
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(windows)]
+            WebviewWindowBuilder::new(app, "library", WebviewUrl::App("index.html".into()))
+                .visible(false)
+                .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&handle)))
+                    .unwrap_or_else(|_| Err("操作パネルの検証中にパニックが発生しました".into()));
+                let _ = tx.send(result);
+                handle.exit(0);
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())?;
+    app.run_return(|_, event| {
+        if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+            api.prevent_exit();
+        }
+    });
+    rx.recv_timeout(Duration::from_secs(1))?
+}
+
 /// ユーザーのクリップボードを変更せずに、完成した画素を照合する。
 #[derive(Default)]
 pub(crate) struct Clipboard(pub std::sync::Mutex<Option<image::RgbaImage>>);
@@ -614,9 +649,12 @@ pub fn run() -> Result<()> {
     if std::env::var("PASHARU_TEST_LANG").as_deref() == Ok("en") {
         crate::i18n::Language::En.apply();
     }
+    if std::env::var("PASHARU_TEST_PANEL").as_deref() == Ok("auto") {
+        return run_panel(crate::scroll::fixture);
+    }
     #[cfg(windows)]
     if panel_fixture() {
-        return recorder::run();
+        return run_panel(recorder::check);
     }
     if std::env::var_os("PASHARU_TEST_RESIDENT").is_some() {
         return resident::run();
