@@ -1,4 +1,4 @@
-//! 文字認識は要求されたときだけ OS の機能で行う。結果を履歴やログに保存しない。
+//! 文字と QR コードは要求されたときだけ端末上で読み取る。結果を履歴やログに保存しない。
 
 use std::sync::Mutex;
 
@@ -10,6 +10,8 @@ use crate::{
     capture::{self, Region},
     lock, AppState, Result,
 };
+
+pub mod qr;
 
 #[cfg(windows)]
 mod windows;
@@ -50,13 +52,15 @@ pub async fn recognize_text(
     language: OcrLanguage,
 ) -> std::result::Result<Vec<OcrLine>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        recognize(&window, source, language).map_err(|e| e.to_string())
+        source_image(&window, source)
+            .and_then(|image| read_lines(image, language))
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -> Result<Vec<OcrLine>> {
+fn source_image(window: &WebviewWindow, source: OcrSource) -> Result<RgbaImage> {
     let state = window.state::<AppState>();
     let image = match source {
         OcrSource::Shot { id } => {
@@ -80,7 +84,7 @@ fn recognize(window: &WebviewWindow, source: OcrSource, language: OcrLanguage) -
             capture::crop(&frame.image, region)?
         }
     };
-    read_lines(image, language)
+    Ok(image)
 }
 
 /// 一時編集の現在の見た目だけを読み取る。原画も編集結果もファイルにしない。
@@ -127,7 +131,7 @@ fn read_lines(image: RgbaImage, language: OcrLanguage) -> Result<Vec<OcrLine>> {
 }
 
 /// 透明な画素の裏にある文字を読まない。RGBA の領域をそのままグレースケールに使う。
-fn prepare(image: RgbaImage) -> GrayImage {
+fn grayscale(image: RgbaImage) -> GrayImage {
     let (w, h) = image.dimensions();
     let mut bytes = image.into_raw();
     for i in 0..bytes.len() / 4 {
@@ -136,7 +140,12 @@ fn prepare(image: RgbaImage) -> GrayImage {
         bytes[i] = (255 - ((255 - value) * u32::from(px[3]) + 127) / 255) as u8;
     }
     bytes.truncate(bytes.len() / 4);
-    let gray = GrayImage::from_raw(w, h, bytes).expect("RGBA と同じ画素数");
+    GrayImage::from_raw(w, h, bytes).expect("RGBA と同じ画素数")
+}
+
+fn prepare(image: RgbaImage) -> GrayImage {
+    let gray = grayscale(image);
+    let (w, h) = gray.dimensions();
     let longest = w.max(h);
     if longest > 4096 {
         let fit = |n| (u64::from(n) * 4096 / u64::from(longest)).max(1) as u32;

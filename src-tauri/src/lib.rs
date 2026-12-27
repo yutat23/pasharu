@@ -560,6 +560,7 @@ fn bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
             transform::transform_image,
             commands::copy_text,
             ocr::recognize_text,
+            ocr::qr::read_qr,
             ocr::recognize_rendered,
             commands::load_edits,
             commands::save_edits,

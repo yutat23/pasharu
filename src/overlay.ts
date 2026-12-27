@@ -3,6 +3,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { api, find, imageUrl, type Overlay, type PhotoOutput, type PhotoPreferences, type RecordingAudio, type Region } from './api';
 import { icon } from './dom';
 import { showOcr } from './ocr';
+import { showQr } from './qr';
 import { HANDLES, between, isUsable, move, recordingSize, rescaleRect, resize, type Handle, type Point, type Rect } from './selection';
 
 const index = Number(new URLSearchParams(location.search).get('index'));
@@ -22,6 +23,7 @@ const copy = find<HTMLButtonElement>('#copy');
 const editCopy = find<HTMLButtonElement>('#edit-copy');
 const edit = find<HTMLButtonElement>('#edit');
 const ocr = find<HTMLButtonElement>('#ocr');
+const qr = find<HTMLButtonElement>('#qr');
 const regionMode = find<HTMLButtonElement>('#region');
 const windowMode = find<HTMLButtonElement>('#window');
 const video = find<HTMLButtonElement>('#video');
@@ -38,6 +40,7 @@ const pen = lens.getContext('2d', { willReadFrequently: true })!;
 regionMode.prepend(icon('region'));
 windowMode.prepend(icon('window'));
 full.prepend(icon('screen'));
+qr.prepend(icon('qr'));
 
 box.append(
   ...HANDLES.map((h) => {
@@ -127,8 +130,8 @@ function renderBar() {
   copy.title = tr('{0}履歴に残さずコピー（{1}）', subject, copyKey);
   editCopy.title = tr('{0}履歴に残さず編集してコピー（{1}）', subject, editCopy.dataset.key);
   edit.title = tr('{0}履歴に保存して編集（E）', subject);
-  ocr.disabled = !isUsable(rect);
-  ocr.hidden = picking || recording || scrolling;
+  qr.disabled = ocr.disabled = !isUsable(rect);
+  qr.hidden = ocr.hidden = picking || recording || scrolling;
   scrollMode.hidden = picking || recording;
   scrollMode.textContent = scrolling ? tr('静止画') : tr('スクロール');
   video.hidden = scrolling;
@@ -286,11 +289,11 @@ function cancel() {
   void api.cancelRegion(session);
 }
 
-function extractText() {
-  if (done || drag || picking || recording || scrolling || !isUsable(rect)) return;
+function readSelection(show: typeof showQr) {
+  if (done || modal?.open || drag || picking || recording || scrolling || !isUsable(rect)) return;
   const id = session;
   loupe.hidden = true;
-  modal = showOcr({ kind: 'region', session, index, region: normalized(rect) }, () => {
+  modal = show({ kind: 'region', session, index, region: normalized(rect) }, () => {
     if (session === id) cancel();
   });
 }
@@ -417,7 +420,8 @@ addEventListener('keydown', (e) => {
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
     if (!recording && !scrolling) void finish('copyOnly');
   }
-  else if (e.key.toLowerCase() === 't') extractText();
+  else if (e.key.toLowerCase() === 't') readSelection(showOcr);
+  else if (e.key.toLowerCase() === 'q' && !e.metaKey && !e.ctrlKey && !e.altKey) readSelection(showQr);
   else if (!picking && e.key.toLowerCase() === 'c' && color) {
     void api.copyText(color).then(() => (colorText.textContent = tr('{0}　コピーしました', color)));
   } else if (!picking && arrow && rect) {
@@ -455,7 +459,8 @@ void listen<{ session: number; index: number; output: PhotoOutput | null }>('ove
   render();
 });
 for (const b of [precise, size]) b.onclick = () => { b.blur(); void specifySize(); };
-ocr.addEventListener('click', extractText);
+ocr.addEventListener('click', () => readSelection(showOcr));
+qr.addEventListener('click', () => readSelection(showQr));
 regionMode.addEventListener('click', () => { regionMode.blur(); chooseMode('region'); });
 windowMode.addEventListener('click', () => { windowMode.blur(); chooseMode('window'); });
 video.addEventListener('click', () => { video.blur(); toggleSpecial('record'); });

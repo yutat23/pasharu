@@ -805,6 +805,7 @@ pub fn run() -> Result<()> {
                     crate::commands::delete_forever(handle.clone(), handle.state(), id)?;
                     check_photo(&handle, &wait)?;
                     images::check_draft(&handle, &wait)?;
+                    images::check_qr(&handle, &wait)?;
                     images::check_comparison(&handle, &wait)?;
                     if test_keys {
                         check_shortcuts(&handle)?;

@@ -54,6 +54,7 @@ body.windows #selection i { display: none; }
 #hint { padding: 0 10px 0 4px; color: var(--sub); white-space: nowrap; }
 #bar .actions, #bar .modes, #bar .confirm { display: contents; }
 #bar button { flex: none; white-space: nowrap; }
+#bar #qr { display: inline-flex; align-items: center; gap: 5px; }
 #bar select { flex: none; color: inherit; font: inherit; font-weight: 500; height: 32px; padding: 0 9px; border: 0; border-radius: 16px; background-color: var(--fill); }
 #bar select option { background: var(--panel); color: var(--ink); }
 #bar.above { bottom: auto; top: 40px; }

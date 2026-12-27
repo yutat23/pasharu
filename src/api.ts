@@ -117,8 +117,8 @@ export interface Region {
   height: number;
 }
 
-export type OcrSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region }
-  | { kind: 'draft'; png: Uint8Array };
+export type ScanSource = { kind: 'shot'; id: number } | { kind: 'region'; session: number; index: number; region: Region };
+export type OcrSource = ScanSource | { kind: 'draft'; png: Uint8Array };
 export type OcrLanguage = 'auto' | 'japanese' | 'english';
 export interface OcrLine {
   text: string;
@@ -174,6 +174,7 @@ export const api = {
   installUpdate: () => invoke<void>('install_update'),
   setAutoUpdate: (on: boolean) => invoke<void>('set_auto_update', { on }),
   copyText: (value: string) => invoke<void>('copy_text', { value }),
+  readQr: (source: ScanSource) => invoke<string[]>('read_qr', { source }),
   recognizeText: (source: OcrSource, language: OcrLanguage) => source.kind === 'draft'
     ? invoke<OcrLine[]>('recognize_rendered', source.png, { headers: { 'x-ocr-language': language } })
     : invoke<OcrLine[]>('recognize_text', { source, language }),

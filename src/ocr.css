@@ -7,3 +7,7 @@ dialog.ocr textarea { display: block; width: 100%; height: min(240px, 42vh); res
 dialog.ocr p { font-size: 12px; color: var(--sub); margin: 10px 0 18px; }
 dialog.ocr > div:last-child { justify-content: flex-end; }
 dialog.ocr button { display: flex; gap: 5px; align-items: center; }
+dialog.qr textarea { height: min(140px, 34vh); overflow-wrap: anywhere; }
+@supports (field-sizing: content) {
+  dialog.qr textarea { field-sizing: content; height: auto; min-height: 88px; max-height: 42vh; }
+}

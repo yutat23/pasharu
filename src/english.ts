@@ -512,6 +512,14 @@ export const english = {
   '1 件だけ選択してください': 'Select one item.',
 
   // ocr.ts
+  'QR コードを読み取る': 'Scan QR code',
+  '画像を保存せずに QR コードを読み取る（Q）': 'Scan QR codes without saving the image (Q)',
+  'この端末で QR コードを読み取っています…': 'Scanning for QR codes on this device…',
+  'QR コードの内容': 'QR code contents',
+  '読み取ったコードを選択': 'Select a QR code',
+  'コード {0} / {1}': 'Code {0} of {1}',
+  'リンクは自動で開きません。コピーする内容を確認してください。': 'Links won’t open automatically. Check the contents before copying.',
+  'QR コードを読み取れません。コードの周りに少し余白を入れてお試しください。': 'Couldn’t read a QR code. Try including a little space around it.',
   '読み取った文字': 'Recognized text',
   '自動': 'Automatic',
   '日本語': 'Japanese',

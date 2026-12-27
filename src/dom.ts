@@ -54,6 +54,7 @@ export const ICONS = {
   minus: 'M5 12h14',
   close: 'M6 6l12 12M6 18L18 6',
   ocr: 'M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4M8 9V8h8v1m-4-1v8m-2 0h4',
+  qr: 'M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM6 6h.1M18 6h.1M6 18h.1M13 13h3v3h-3v5m7-8v3m-3 4h4',
   lock: 'M6 10h12a1 1 0 011 1v9H5v-9a1 1 0 011-1M8 10V7a4 4 0 118 0v3M12 14v2',
   unlock: 'M6 10h12a1 1 0 011 1v9H5v-9a1 1 0 011-1M8 10V7a4 4 0 018-1M12 14v2',
   eye: 'M2 12Q12 -3 22 12Q12 27 2 12ZM9 12a3 3 0 106 0a3 3 0 10-6 0',

@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { api, audioLabel, find, imageUrl, keyLabel, type CaptureMode, type Shot, type Status, type UpdateStatus } from './api';
 import { el, icon, toaster } from './dom';
 import { showOcr } from './ocr';
+import { showQr } from './qr';
 import { gallery } from './gallery';
 import { dropImages } from './drop-images';
 import { comparisonIds } from './compare-layout';
@@ -363,8 +364,9 @@ function renderDetail() {
       : [el('div', { className: 'open' },
         el('button', { className: 'primary', textContent: shot.video ? tr('再生') : shot.editedAt ? tr('編集を続ける') : tr('編集'), onclick: () => openShot(shot) }),
         ...(shot.video ? [] : [
-          el('button', { title: tr('画像を最前面にピン留め'), onclick: () => run(() => api.pin(id)) }, icon('pin'), tr('ピン留め')),
+          el('button', { title: tr('画像を最前面にピン留め'), onclick: () => run(() => api.pin(id)) }, icon('pin')),
           el('button', { className: 'ocr-button', title: tr('文字を抽出（OCR）'), onclick: () => showOcr({ kind: 'shot', id }) }, icon('ocr')),
+          el('button', { className: 'qr-button', title: tr('QR コードを読み取る'), onclick: () => showQr({ kind: 'shot', id }) }, icon('qr')),
         ]))]),
     tools,
     el(
