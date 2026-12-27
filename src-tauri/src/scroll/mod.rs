@@ -1,9 +1,18 @@
-//! スクロール撮影。先頭は範囲選択時の静止画で、以後は「追加」の時だけ同じ範囲を撮る。
+//! 先頭は範囲選択時の静止画。手動でも自動でも同じ範囲を撮り、同じ継ぎ目を検証する。
+mod auto;
+#[cfg(all(windows, feature = "webview-test"))]
+mod fixture;
+#[cfg(all(windows, feature = "webview-test"))]
+pub(crate) use fixture::check as fixture;
+mod input;
 mod strip;
 
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -17,6 +26,8 @@ use strip::Strip;
 pub struct Session {
     id: u64,
     target: LastRegion,
+    anchor: Option<input::Anchor>,
+    automatic: AtomicBool,
     from_library: bool,
     strip: Mutex<Strip>,
     ready: Mutex<Option<mpsc::Sender<()>>>,
@@ -27,6 +38,8 @@ pub struct Session {
 pub enum Control {
     Ready,
     Add,
+    Auto,
+    StopAuto,
     Undo,
     Finish,
     Cancel,
@@ -40,6 +53,8 @@ struct Progress {
     mac: bool,
     key: Option<String>,
     message: String,
+    automatic: bool,
+    error: bool,
 }
 
 fn label(id: u64) -> String {
@@ -76,6 +91,7 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
             output: crate::photo::Output::Edit,
         };
         let strip = Strip::new(capture::take_region(frame, region)?)?;
+        let anchor = input::Anchor::locate(target);
         let state = app.state::<AppState>();
         let (ready, receiver) = mpsc::channel();
         {
@@ -90,12 +106,16 @@ pub fn start_scroll(app: AppHandle, session: u64, index: usize, region: Region) 
             *active = Some(Arc::new(Session {
                 id: session,
                 target,
+                anchor,
+                automatic: AtomicBool::new(false),
                 from_library,
                 strip: Mutex::new(strip),
                 ready: Mutex::new(Some(ready)),
             }));
         }
-        if let Err(e) = windows::open_controls(&app, session, target.display, windows::Controls::Scroll(region)) {
+        if let Err(e) =
+            windows::open_controls(&app, session, target.display, windows::Controls::Scroll(region))
+        {
             close(&app, session);
             return Err(e);
         }
@@ -146,6 +166,12 @@ impl Session {
 
     fn control(&self, panel: &WebviewWindow, control: Control) {
         let app = panel.app_handle();
+        // 自動撮影が連結画像を使用中でも、停止ボタンと撮影キーはすぐに受け付ける。
+        if control == Control::StopAuto || (control == Control::Add && self.automatic.load(Ordering::Acquire))
+        {
+            self.automatic.store(false, Ordering::Release);
+            return;
+        }
         // キーの長押しやダブルクリックで同じページが二重に追加されないようにする。
         let Ok(mut strip) = self.strip.try_lock() else {
             return;
@@ -168,6 +194,51 @@ impl Session {
                 return;
             }
             Control::Undo => strip.undo(),
+            Control::StopAuto => unreachable!(),
+            Control::Auto => {
+                self.automatic.store(true, Ordering::Release);
+                self.progress(panel, &strip, String::new(), false);
+                let count = strip.count();
+                let result = auto::capture(self, panel, &mut strip);
+                self.automatic.store(false, Ordering::Release);
+                let (message, error) = match result {
+                    Ok(auto::End::Stopped) => (
+                        tr!(
+                            "自動撮影を停止しました。手動で追加するか「完了」で保存できます",
+                            "Stopped. Add sections manually or click Done to save."
+                        )
+                        .to_owned(),
+                        false,
+                    ),
+                    Ok(auto::End::Unchanged) if strip.count() > count => (
+                        tr!(
+                            "画面が動かなくなったため停止しました。「完了」で保存できます",
+                            "The page stopped moving. Click Done to save."
+                        )
+                        .to_owned(),
+                        false,
+                    ),
+                    Ok(auto::End::Unchanged) => (
+                        tr!(
+                            "画面が動きません。下端でなければ手動でスクロールし「追加」を押してください",
+                            "No movement detected. If there’s more, scroll manually and click Add."
+                        )
+                        .to_owned(),
+                        false,
+                    ),
+                    Ok(auto::End::Limit) => (
+                        tr!(
+                            "自動で 80 回追加しました。続けるにはもう一度「自動撮影」を押してください",
+                            "Added 80 sections. Click Auto to continue."
+                        )
+                        .to_owned(),
+                        false,
+                    ),
+                    Err(e) => (e.to_string(), true),
+                };
+                self.progress(panel, &strip, message, error);
+                return;
+            }
             Control::Add => {
                 // パネルは移動できるため、撮影範囲と重なる場合も写り込まないようにする。
                 let result = (|| -> Result<u32> {
@@ -201,6 +272,11 @@ impl Session {
                 }
             }
         }
+        let error = !message.is_empty();
+        self.progress(panel, &strip, message, error);
+    }
+
+    fn progress(&self, panel: &WebviewWindow, strip: &Strip, message: String, error: bool) {
         let (width, height) = strip.image().dimensions();
         let _ = panel.emit_to(
             panel.label(),
@@ -210,8 +286,10 @@ impl Session {
                 width,
                 height,
                 mac: cfg!(target_os = "macos"),
-                key: app.state::<AppState>().settings.key(crate::Action::Scroll),
+                key: panel.state::<AppState>().settings.key(crate::Action::Scroll),
                 message,
+                automatic: self.automatic.load(Ordering::Acquire),
+                error,
             },
         );
     }
@@ -221,16 +299,18 @@ impl Session {
 pub fn scroll_control(window: WebviewWindow, session: u64, control: Control) {
     if window.label() == label(session) {
         if let Some(active) = current(window.app_handle()).filter(|s| s.id == session) {
-            active.control(&window, control);
+            if control == Control::Auto {
+                tauri::async_runtime::spawn_blocking(move || active.control(&window, control));
+            } else {
+                active.control(&window, control);
+            }
         }
     }
 }
 
 pub fn destroyed(app: &AppHandle, name: &str) {
-    if lock(&app.state::<AppState>().scroll)
-        .take_if(|s| label(s.id) == name)
-        .is_some()
-    {
+    if let Some(session) = lock(&app.state::<AppState>().scroll).take_if(|s| label(s.id) == name) {
+        session.automatic.store(false, Ordering::Release);
         let _ = app.emit("status-changed", ());
     }
 }

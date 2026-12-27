@@ -667,12 +667,16 @@ export const english = {
 
   // scroll.ts
   '破棄する': 'Discard',
+  '停止しています…': 'Stopping…',
+  '自動撮影': 'Auto',
   'ほかの操作に移る前に、スクロール撮影を完了または中止してください。': 'Finish or cancel scrolling capture first.',
   '{0} 枚　{1} × {2} px': '{0} captured · {1} × {2} px',
   '追加　': 'Add ',
   '追加': 'Add',
   '追加（{0}）': 'Add ({0})',
-  '半画面ほど下へスクロールし、画面が止まったら「追加」を押します。「完了」で編集画面が開きます。': 'Scroll down half a screen. Click Add once the page stops moving. Done opens the editor.',
+  '自動撮影中です。画面を動かさずにお待ちください。「停止」または {0} で止められます。': 'Capturing automatically. Keep the view still. Click Stop or press {0} to stop.',
+  '自動撮影中です。画面を動かさずにお待ちください。「停止」で止められます。': 'Capturing automatically. Keep the view still. Click Stop to stop.',
+  '「自動撮影」で下へスクロールしながら撮影します。手動で動かす場合は半画面ずつ「追加」を押し、最後に「完了」を押します。': 'Click Auto to scroll and capture. For manual capture, scroll down half a screen and click Add. Click Done to finish.',
 
   // shots.ts
   '今日': 'Today',

@@ -185,7 +185,7 @@ pub fn open_controls(app: &AppHandle, id: u64, display: Display, controls: Contr
         Controls::Scroll(r) => (
             "scroll",
             tr!("スクロール撮影", "Scrolling capture"),
-            (408., 140.),
+            (466., 154.),
             Some(r),
         ),
         Controls::Countdown => (

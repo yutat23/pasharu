@@ -43,6 +43,15 @@ impl Strip {
         self.heights.len()
     }
 
+    /// 連結済み画像の末尾 1 画面と比べる。下端の判定では継ぎ目を推測しない。
+    pub fn at_end(&self, page: &RgbaImage) -> bool {
+        if page.dimensions() != (self.image.width(), self.page) {
+            return false;
+        }
+        let start = self.image.as_raw().len() - page.as_raw().len();
+        similar(&self.image.as_raw()[start..], page)
+    }
+
     pub fn append(&mut self, next: RgbaImage) -> Result<u32> {
         let (width, height) = self.image.dimensions();
         if next.dimensions() != (width, self.page) {
@@ -81,6 +90,32 @@ impl Strip {
         bytes.truncate(height as usize * width as usize * 4);
         self.image = RgbaImage::from_raw(width, height, bytes).expect("行単位で取り消し");
     }
+}
+
+/// スクロールバーや点滅するカーソルの影響を避けて描画の停止を確認する。
+pub(super) fn similar(previous: &[u8], next: &RgbaImage) -> bool {
+    if previous.len() != next.as_raw().len() {
+        return false;
+    }
+    let width = next.width() as usize;
+    let stride = width * 4;
+    let sample = (width / 240).max(1);
+    let left = width / 32;
+    let mut budget = next.height() as usize * (width - 2 * left) / sample / 250;
+    for (a, b) in previous
+        .chunks_exact(stride)
+        .zip(next.as_raw().chunks_exact(stride))
+    {
+        for x in (left..width - left).step_by(sample) {
+            if (0..3).any(|c| a[4 * x + c].abs_diff(b[4 * x + c]) > 18) {
+                if budget == 0 {
+                    return false;
+                }
+                budget -= 1;
+            }
+        }
+    }
+    true
 }
 
 fn check_size(width: u32, height: u32) -> Result<()> {
@@ -161,7 +196,7 @@ fn distance(previous: &[u8], next: &[u8], stride: usize) -> Result<u32> {
         }
     }
     let (shift, score) = best;
-    if shift < 2 || score < 0.72 || score - second < 0.08 {
+    if shift == 0 || score < 0.72 || score - second < 0.08 {
         return Err(tr!(
             "継ぎ目が見つかりません。前の画面を半分ほど残してもう一度お試しください",
             "No overlap found. Leave about half the previous screen visible and try again.",

@@ -2,16 +2,18 @@ import { tr } from './i18n.ts';
 import { listen } from '@tauri-apps/api/event';
 import { api, find, keyLabel } from './api';
 
-type Progress = { count: number; width: number; height: number; mac: boolean; key: string | null; message: string };
+type Progress = { count: number; width: number; height: number; mac: boolean; key: string | null; message: string; automatic: boolean; error: boolean };
 const id = Number(new URLSearchParams(location.search).get('session'));
 const size = find('header span');
 const message = find('p');
 const add = find<HTMLButtonElement>('#add');
+const auto = find<HTMLButtonElement>('#auto');
 const finish = find<HTMLButtonElement>('#finish');
 const cancel = find<HTMLButtonElement>('#cancel');
 const undo = find<HTMLButtonElement>('#undo');
 let pages = 0;
 let busy = false;
+let automatic = false;
 let confirmation = 0;
 
 function reset() {
@@ -23,9 +25,10 @@ function reset() {
 
 function enable(enabled: boolean) {
   busy = !enabled;
-  cancel.disabled = !enabled;
-  add.disabled = finish.disabled = !enabled || !pages;
-  undo.disabled = !enabled || pages < 2;
+  cancel.disabled = !enabled || automatic;
+  auto.disabled = !enabled || !pages;
+  add.disabled = finish.disabled = !enabled || !pages || automatic;
+  undo.disabled = !enabled || pages < 2 || automatic;
 }
 
 async function send(action: Parameters<typeof api.scrollControl>[1]) {
@@ -33,6 +36,7 @@ async function send(action: Parameters<typeof api.scrollControl>[1]) {
   reset();
   enable(false);
   if (action === 'finish') message.textContent = tr('保存しています…');
+  if (action === 'stopAuto') message.textContent = tr('停止しています…');
   try {
     await api.scrollControl(id, action);
   } catch (e) {
@@ -43,6 +47,7 @@ async function send(action: Parameters<typeof api.scrollControl>[1]) {
 
 function dismiss() {
   if (busy) return;
+  if (automatic) return void send('stopAuto');
   if (pages < 2 || confirmation) return void send('cancel');
   cancel.textContent = tr('破棄する');
   cancel.classList.add('confirm');
@@ -51,6 +56,7 @@ function dismiss() {
 
 cancel.onclick = dismiss;
 add.onclick = () => void send('add');
+auto.onclick = () => void send(automatic ? 'stopAuto' : 'auto');
 finish.onclick = () => void send('finish');
 undo.onclick = () => void send('undo');
 addEventListener('keydown', (e) => {
@@ -65,12 +71,18 @@ await listen('scroll-remind', () => {
 await listen<Progress>('scroll-progress', ({ payload: state }) => {
   reset();
   pages = state.count;
+  automatic = state.automatic;
   size.textContent = tr('{0} 枚　{1} × {2} px', pages, state.width, state.height);
   const key = state.key ? keyLabel(state.key, state.mac) : '';
-  add.textContent = key && key.length <= 12 ? tr('追加　') + key : tr('追加');
-  add.title = key ? tr('追加（{0}）', key) : tr('追加');
-  message.classList.toggle('error', !!state.message);
-  message.textContent = state.message || tr('半画面ほど下へスクロールし、画面が止まったら「追加」を押します。「完了」で編集画面が開きます。');
+  add.textContent = !automatic && key && key.length <= 12 ? tr('追加　') + key : tr('追加');
+  add.title = !automatic && key ? tr('追加（{0}）', key) : tr('追加');
+  auto.textContent = automatic ? tr('停止') : tr('自動撮影');
+  auto.classList.toggle('running', automatic);
+  message.classList.toggle('error', state.error);
+  message.textContent = state.message || (automatic
+    ? key ? tr('自動撮影中です。画面を動かさずにお待ちください。「停止」または {0} で止められます。', key)
+      : tr('自動撮影中です。画面を動かさずにお待ちください。「停止」で止められます。')
+    : tr('「自動撮影」で下へスクロールしながら撮影します。手動で動かす場合は半画面ずつ「追加」を押し、最後に「完了」を押します。'));
   enable(true);
 });
 await send('ready');

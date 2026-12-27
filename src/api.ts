@@ -197,7 +197,7 @@ export const api = {
     invoke<void>('finish_region', { session, index, region, target, output }),
   startScroll: (session: number, index: number, region: Region) =>
     invoke<void>('start_scroll', { session, index, region }),
-  scrollControl: (session: number, control: 'ready' | 'add' | 'undo' | 'finish' | 'cancel') =>
+  scrollControl: (session: number, control: 'ready' | 'add' | 'auto' | 'stopAuto' | 'undo' | 'finish' | 'cancel') =>
     invoke<void>('scroll_control', { session, control }),
   startRecording: (session: number, index: number, region: Region, target: number | null, options: RecordingOptions) =>
     invoke<void>('start_recording', { session, index, region, target, options }),

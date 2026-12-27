@@ -177,7 +177,11 @@ pub(super) fn run() -> Result<()> {
                 .build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let result = check(&handle);
+                let result = if std::env::var("PASHARU_TEST_PANEL").as_deref() == Ok("auto") {
+                    crate::scroll::fixture(&handle)
+                } else {
+                    check(&handle)
+                };
                 if result.is_err() {
                     handle
                         .state::<AppState>()
